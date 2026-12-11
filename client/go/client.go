@@ -12,23 +12,65 @@ import (
 
 // Client is an HTTP client for the Pylon service registry API.
 type Client struct {
-	http    http.Client
+	http    *http.Client
 	baseURL string
-	apiKey  string
+	token   string
 }
 
-// New creates a Pylon client that authenticates with a Passport API key
-// (Authorization: ApiKey-v1 <key>). API keys are recognizable by the
-// wf-agent_ or wf-svc_ prefix.
-//
-// Pylon's outbound clients are API-key-only — JWTs are reserved for
-// browser-routed traffic which never originates here.
-func New(pylonURL, apiKey string) *Client {
-	return &Client{
-		http:    http.Client{Timeout: 10 * time.Second},
-		baseURL: strings.TrimRight(pylonURL, "/"),
-		apiKey:  apiKey,
+// Option configures optional Client behavior.
+type Option func(*Client)
+
+// WithHTTPClient overrides the underlying HTTP client (for example, to supply
+// a custom TLS root CA or client certificate transport).
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) {
+		if hc != nil {
+			c.http = hc
+		}
 	}
+}
+
+// New creates a Pylon client that authenticates with a bearer JWT
+// (Authorization: Bearer <token>). Callers that only query Discovery may pass
+// an empty token.
+func New(pylonURL, token string, opts ...Option) *Client {
+	c := &Client{
+		http:    &http.Client{Timeout: 10 * time.Second},
+		baseURL: strings.TrimRight(pylonURL, "/"),
+		token:   token,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	return c
+}
+
+// Discovery returns the fort's public OIDC sign-in configuration without
+// sending an Authorization header.
+func (c *Client) Discovery(ctx context.Context) (*Discovery, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/discovery", nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("pylon request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, decodeAPIError(resp)
+	}
+
+	var out Discovery
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return &out, nil
 }
 
 // Services returns all registered services from Pylon.
@@ -38,8 +80,8 @@ func (c *Client) Services(ctx context.Context) ([]Service, error) {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "ApiKey-v1 "+c.apiKey)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
 	resp, err := c.http.Do(req)

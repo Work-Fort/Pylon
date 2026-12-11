@@ -12,13 +12,49 @@ import (
 	"github.com/Work-Fort/Pylon/client/go"
 )
 
+func TestDiscovery_Success(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/discovery" {
+			t.Errorf("path = %q, want /api/discovery", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("Authorization = %q, want empty on discovery", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"fort": "example-fort",
+			"oidc": map[string]any{
+				"issuer_url": "https://id.example.com",
+				"client_id":  "scope-client",
+				"scopes":     []string{"openid", "profile", "email", "groups"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := client.New(srv.URL, "should-not-be-sent")
+	disc, err := c.Discovery(context.Background())
+	if err != nil {
+		t.Fatalf("Discovery() error: %v", err)
+	}
+	if disc.Fort != "example-fort" {
+		t.Errorf("fort = %q, want example-fort", disc.Fort)
+	}
+	if disc.OIDC.IssuerURL != "https://id.example.com" || disc.OIDC.ClientID != "scope-client" {
+		t.Errorf("unexpected OIDC discovery: %+v", disc.OIDC)
+	}
+	if len(disc.OIDC.Scopes) != 4 {
+		t.Errorf("scopes = %v, want 4 entries", disc.OIDC.Scopes)
+	}
+}
+
 func TestServices_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/services" {
 			t.Errorf("path = %q, want /api/services", r.URL.Path)
 		}
-		if got := r.Header.Get("Authorization"); got != "ApiKey-v1 test-token" {
-			t.Errorf("auth = %q, want ApiKey-v1 test-token", got)
+		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+			t.Errorf("auth = %q, want Bearer test-token", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
@@ -27,7 +63,7 @@ func TestServices_Success(t *testing.T) {
 					"name":      "sharkfin",
 					"label":     "Chat",
 					"route":     "/chat",
-					"base_url":  "http://sharkfin:16000",
+					"base_url":  "https://chat.example.com",
 					"ui":        true,
 					"connected": true,
 					"display":   "nav",
@@ -36,7 +72,7 @@ func TestServices_Success(t *testing.T) {
 					"name":      "hive",
 					"label":     "Hive",
 					"route":     "/hive",
-					"base_url":  "http://hive:17000",
+					"base_url":  "https://hive.example.com",
 					"ui":        true,
 					"connected": true,
 					"display":   "menu",
@@ -57,7 +93,7 @@ func TestServices_Success(t *testing.T) {
 	if services[0].Name != "sharkfin" {
 		t.Errorf("name = %q, want sharkfin", services[0].Name)
 	}
-	if services[0].BaseURL != "http://sharkfin:16000" {
+	if services[0].BaseURL != "https://chat.example.com" {
 		t.Errorf("base_url = %q", services[0].BaseURL)
 	}
 }
@@ -93,8 +129,8 @@ func TestServiceByName_Found(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"services": []map[string]any{
-				{"name": "hive", "label": "Hive", "base_url": "http://hive:17000", "connected": true},
-				{"name": "sharkfin", "label": "Chat", "base_url": "http://sharkfin:16000", "connected": true},
+				{"name": "hive", "label": "Hive", "base_url": "https://hive.example.com", "connected": true},
+				{"name": "sharkfin", "label": "Chat", "base_url": "https://chat.example.com", "connected": true},
 			},
 		})
 	}))
@@ -108,7 +144,7 @@ func TestServiceByName_Found(t *testing.T) {
 	if svc.Name != "sharkfin" {
 		t.Errorf("name = %q, want sharkfin", svc.Name)
 	}
-	if svc.BaseURL != "http://sharkfin:16000" {
+	if svc.BaseURL != "https://chat.example.com" {
 		t.Errorf("base_url = %q", svc.BaseURL)
 	}
 }
@@ -118,7 +154,7 @@ func TestServiceByName_NotFound(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"services": []map[string]any{
-				{"name": "hive", "label": "Hive", "base_url": "http://hive:17000"},
+				{"name": "hive", "label": "Hive", "base_url": "https://hive.example.com"},
 			},
 		})
 	}))
@@ -148,18 +184,19 @@ func TestServiceByName_EmptyList(t *testing.T) {
 	}
 }
 
-func TestClient_APIKeySendsApiKeyV1(t *testing.T) {
-	gotAuth := ""
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		w.WriteHeader(http.StatusOK)
+func TestWithHTTPClient(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"services":[]}`))
 	}))
 	defer srv.Close()
 
-	c := client.New(srv.URL, "wf-svc_secret")
-	_, _ = c.Services(context.Background())
-	if gotAuth != "ApiKey-v1 wf-svc_secret" {
-		t.Errorf("Authorization = %q, want %q", gotAuth, "ApiKey-v1 wf-svc_secret")
+	c := client.New(srv.URL, "jwt-token", client.WithHTTPClient(srv.Client()))
+	svcs, err := c.Services(context.Background())
+	if err != nil {
+		t.Fatalf("Services() with custom HTTP client: %v", err)
+	}
+	if len(svcs) != 0 {
+		t.Fatalf("got %d services, want 0", len(svcs))
 	}
 }

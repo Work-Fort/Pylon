@@ -16,6 +16,19 @@ type Service struct {
 	NotificationPath *string  `json:"notification_path,omitempty"`
 }
 
+// OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.
+type OIDCDiscovery struct {
+	IssuerURL string   `json:"issuer_url"`
+	ClientID  string   `json:"client_id"`
+	Scopes    []string `json:"scopes"`
+}
+
+// Discovery is the fort's public sign-in discovery payload returned by GET /api/discovery.
+type Discovery struct {
+	Fort string        `json:"fort,omitempty"`
+	OIDC OIDCDiscovery `json:"oidc"`
+}
+
 // servicesResponse is the JSON envelope returned by GET /api/services.
 type servicesResponse struct {
 	Services []Service `json:"services"`
