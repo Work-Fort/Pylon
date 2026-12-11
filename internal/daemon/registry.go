@@ -17,8 +17,9 @@ type Registry struct {
 	prober  domain.Prober
 	targets []domain.ServiceTarget
 
-	mu       sync.RWMutex
-	services []domain.ServiceEntry
+	mu           sync.RWMutex
+	services     []domain.ServiceEntry
+	lastManifest []domain.HealthManifest
 }
 
 // NewRegistry creates a registry for the given service targets.
@@ -26,8 +27,9 @@ func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry
 	copied := make([]domain.ServiceTarget, len(targets))
 	copy(copied, targets)
 	return &Registry{
-		prober:  prober,
-		targets: copied,
+		prober:       prober,
+		targets:      copied,
+		lastManifest: make([]domain.HealthManifest, len(copied)),
 	}
 }
 
@@ -72,28 +74,38 @@ func (r *Registry) Poll(ctx context.Context) {
 	wg.Wait()
 
 	entries := make([]domain.ServiceEntry, len(r.targets))
+
+	r.mu.Lock()
 	for _, res := range results {
 		pr := res.result
 		t := res.target
-		name := pr.Manifest.Name
+
+		manifest := pr.Manifest
+		if manifest.Name != "" {
+			r.lastManifest[res.idx] = cloneManifest(manifest)
+		} else if r.lastManifest[res.idx].Name != "" {
+			manifest = cloneManifest(r.lastManifest[res.idx])
+		}
+
+		name := manifest.Name
 		if name == "" {
 			name = t.Name
 		}
-		label := pr.Manifest.Label
+		label := manifest.Label
 		if label == "" {
 			label = t.Label
 			if label == "" {
 				label = t.Name
 			}
 		}
-		route := pr.Manifest.Route
+		route := manifest.Route
 		if route == "" {
 			route = t.Route
 			if route == "" && t.Name != "" {
 				route = "/" + t.Name
 			}
 		}
-		display := pr.Manifest.Display
+		display := manifest.Display
 		if display == "" {
 			display = t.Display
 			if display == "" && name != "" {
@@ -107,19 +119,28 @@ func (r *Registry) Poll(ctx context.Context) {
 			BaseURL:          t.URL,
 			UI:               pr.UI,
 			Connected:        pr.Connected,
-			SetupMode:        pr.Manifest.SetupMode,
-			AdminOnly:        pr.Manifest.AdminOnly,
+			SetupMode:        manifest.SetupMode,
+			AdminOnly:        manifest.AdminOnly,
 			Display:          display,
-			WSPaths:          pr.Manifest.WSPaths,
-			NotificationPath: pr.Manifest.NotificationPath,
+			WSPaths:          manifest.WSPaths,
+			NotificationPath: manifest.NotificationPath,
 		}
 	}
-
-	r.mu.Lock()
 	r.services = entries
 	r.mu.Unlock()
 
 	log.Debug("poll complete", "services", len(entries))
+}
+
+func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
+	if m.WSPaths != nil {
+		m.WSPaths = append([]string(nil), m.WSPaths...)
+	}
+	if m.NotificationPath != nil {
+		v := *m.NotificationPath
+		m.NotificationPath = &v
+	}
+	return m
 }
 
 // Start runs the poll loop at the given interval until ctx is cancelled.

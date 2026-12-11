@@ -165,3 +165,88 @@ func TestRegistry_StartStop(t *testing.T) {
 
 	cancel()
 }
+
+type dynamicProber struct {
+	fn func(baseURL string) domain.ProbeResult
+}
+
+func (d *dynamicProber) Probe(_ context.Context, baseURL string) domain.ProbeResult {
+	return d.fn(baseURL)
+}
+
+func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
+	notif1 := "/notifications/subscribe"
+	notif2 := "/v2/notifications"
+	state := "online-v1"
+	prober := &dynamicProber{
+		fn: func(_ string) domain.ProbeResult {
+			switch state {
+			case "online-v1":
+				return domain.ProbeResult{
+					Manifest: domain.HealthManifest{
+						Name:             "nexus",
+						Label:            "Nexus",
+						Route:            "/nexus",
+						Display:          "menu",
+						WSPaths:          []string{"/ws", "/events"},
+						NotificationPath: &notif1,
+					},
+					Connected: true,
+					UI:        true,
+				}
+			case "offline":
+				return domain.ProbeResult{}
+			default:
+				return domain.ProbeResult{
+					Manifest: domain.HealthManifest{
+						Name:             "nexus",
+						Label:            "Nexus Cluster",
+						Route:            "/nexus",
+						Display:          "nav",
+						WSPaths:          []string{"/ws"},
+						NotificationPath: &notif2,
+					},
+					Connected: true,
+					UI:        true,
+				}
+			}
+		},
+	}
+
+	reg := daemon.NewRegistry(prober, []domain.ServiceTarget{{URL: "https://nexus.example.com"}})
+
+	// Poll 1: online v1.
+	reg.Poll(context.Background())
+	got := reg.Services()[0]
+	if !got.Connected || !got.UI || got.Name != "nexus" || got.Display != "menu" || len(got.WSPaths) != 2 {
+		t.Fatalf("poll 1 unexpected: %+v", got)
+	}
+
+	// Poll 2: offline — Connected/UI flip false, manifest fields preserved.
+	state = "offline"
+	reg.Poll(context.Background())
+	got = reg.Services()[0]
+	if got.Connected || got.UI {
+		t.Fatalf("poll 2 expected Connected=false UI=false, got %+v", got)
+	}
+	if got.Name != "nexus" || got.Label != "Nexus" || got.Route != "/nexus" || got.Display != "menu" {
+		t.Fatalf("poll 2 lost manifest metadata: %+v", got)
+	}
+	if len(got.WSPaths) != 2 || got.WSPaths[0] != "/ws" || got.WSPaths[1] != "/events" {
+		t.Fatalf("poll 2 lost ws_paths: %v", got.WSPaths)
+	}
+	if got.NotificationPath == nil || *got.NotificationPath != notif1 {
+		t.Fatalf("poll 2 lost notification_path: %v", got.NotificationPath)
+	}
+
+	// Poll 3: back online with updated manifest — fresh fields take effect.
+	state = "online-v2"
+	reg.Poll(context.Background())
+	got = reg.Services()[0]
+	if !got.Connected || !got.UI || got.Label != "Nexus Cluster" || got.Display != "nav" || len(got.WSPaths) != 1 {
+		t.Fatalf("poll 3 unexpected: %+v", got)
+	}
+	if got.NotificationPath == nil || *got.NotificationPath != notif2 {
+		t.Fatalf("poll 3 notification_path = %v, want %q", got.NotificationPath, notif2)
+	}
+}

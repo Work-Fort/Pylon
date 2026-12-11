@@ -406,6 +406,86 @@ func TestServices_CustomHealthPath(t *testing.T) {
 	}
 }
 
+func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
+	fakeSvc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"name":     "nexus",
+			"label":    "Nexus",
+			"route":    "/nexus",
+			"display":  "menu",
+			"ws_paths": []string{"/ws"},
+		})
+	}))
+
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr,
+		harness.WithServiceTargets([]harness.ServiceTarget{
+			{
+				URL:      "https://nexus.example.com",
+				ProbeURL: fakeSvc.URL,
+			},
+		}),
+		harness.WithPollInterval("1s"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	time.Sleep(2 * time.Second)
+
+	token := d.SignJWT("uuid-alice", "alice", "Alice")
+	query := func() (name, label, route, display string, wsPaths []string, connected, ui bool) {
+		req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET /api/services: %v", err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Services []struct {
+				Name      string   `json:"name"`
+				Label     string   `json:"label"`
+				Route     string   `json:"route"`
+				Display   string   `json:"display"`
+				WSPaths   []string `json:"ws_paths"`
+				Connected bool     `json:"connected"`
+				UI        bool     `json:"ui"`
+			} `json:"services"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(body.Services) != 1 {
+			t.Fatalf("expected 1 service, got %d", len(body.Services))
+		}
+		s := body.Services[0]
+		return s.Name, s.Label, s.Route, s.Display, s.WSPaths, s.Connected, s.UI
+	}
+
+	name, label, route, display, wsPaths, connected, ui := query()
+	if !connected || !ui || name != "nexus" || display != "menu" || len(wsPaths) != 1 {
+		t.Fatalf("online check failed: conn=%v ui=%v name=%q display=%q ws=%v", connected, ui, name, display, wsPaths)
+	}
+
+	// Shut down the fake service and wait for the next poll cycle.
+	fakeSvc.Close()
+	time.Sleep(2 * time.Second)
+
+	name, label, route, display, wsPaths, connected, ui = query()
+	if connected || ui {
+		t.Fatalf("offline check expected connected=false ui=false, got connected=%v ui=%v", connected, ui)
+	}
+	if name != "nexus" || label != "Nexus" || route != "/nexus" || display != "menu" || len(wsPaths) != 1 || wsPaths[0] != "/ws" {
+		t.Fatalf("offline check lost cached manifest fields: name=%q label=%q route=%q display=%q ws=%v", name, label, route, display, wsPaths)
+	}
+}
+
 func TestServices_InvalidToken(t *testing.T) {
 	addr, err := harness.FreePort()
 	if err != nil {
