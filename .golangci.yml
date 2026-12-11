@@ -57,6 +57,11 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not
                 depend on the httpprober adapter. Accept domain.Prober as a
                 parameter instead of constructing a concrete prober.
+            - pkg: github.com/Work-Fort/Pylon/internal/infra/oidc
+              desc: >
+                Production code outside internal/infra/ and cmd/ must not
+                depend on the oidc adapter. Accept domain.TokenValidator as a
+                parameter instead of constructing a concrete validator.
 
     forbidigo:
       # Forbid the qualified concrete type httpprober.Prober in function
@@ -81,6 +86,10 @@ linters:
             the concrete *httpprober.Prober.
             See skills/lead/go-service-architecture/references/
             architecture-reference.md §"Test Fixture Return Types".
+        - pattern: 'oidc\.Validator'
+          msg: >
+            Use domain.TokenValidator as the function parameter/return type — not
+            the concrete *oidc.Validator.
 
 issues:
   max-issues-per-linter: 0
