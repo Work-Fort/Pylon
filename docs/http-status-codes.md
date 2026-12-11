@@ -5,9 +5,19 @@ Pylon, and Scope. It is the single source of truth for this contract.
 
 ## Inbound: Services → Pylon
 
-Pylon polls each service at `GET /ui/health`. When configured with both an
-advertised `url` and an internal `probe_url`, Pylon polls `probe_url/ui/health`
-and returns `url` as `base_url` in `/api/services`.
+Pylon polls each service at `GET /ui/health` by default. Services can be
+configured in YAML (`services:`) or `PYLON_SERVICES` (comma-separated
+`<url>[|<probe_url>[|<health_path>[|<name>]]]`).
+
+- If `probe_url` is set, Pylon probes `probe_url` internally while advertising
+  `url` as `base_url` in `/api/services`.
+- If `health_path` is set (or `probe_url` includes a non-root path such as
+  `http://service:17000/v1/health`), Pylon polls that path instead of
+  `/ui/health`. On non-`/ui/health` endpoints, `200`/`218` maps to
+  `connected: true, ui: false`, and any other status (e.g. `503`) maps to
+  `connected: false, ui: false`; optional `name`/`label`/`route`/`display`
+  fields provide fallback catalog metadata when the endpoint does not return
+  a UI manifest.
 
 | Status | Meaning                          | Pylon interpretation          |
 |--------|----------------------------------|-------------------------------|

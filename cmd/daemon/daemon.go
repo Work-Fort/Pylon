@@ -121,8 +121,13 @@ func run(opts runOptions) error {
 	targets := make([]domain.ServiceTarget, len(services))
 	for i, svc := range services {
 		targets[i] = domain.ServiceTarget{
-			URL:      svc.URL,
-			ProbeURL: svc.ProbeURL,
+			URL:        svc.URL,
+			ProbeURL:   svc.ProbeURL,
+			HealthPath: svc.HealthPath,
+			Name:       svc.Name,
+			Label:      svc.Label,
+			Route:      svc.Route,
+			Display:    svc.Display,
 		}
 	}
 

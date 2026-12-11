@@ -107,6 +107,38 @@ func TestRegistry_SeparateProbeURL(t *testing.T) {
 	}
 }
 
+func TestRegistry_HealthPathAndFallbackMetadata(t *testing.T) {
+	prober := &fakeProber{results: map[string]domain.ProbeResult{
+		"http://hive:17000/v1/health": {
+			Connected: true,
+			UI:        false,
+		},
+	}}
+
+	targets := []domain.ServiceTarget{
+		{
+			URL:        "https://hive.example.com",
+			ProbeURL:   "http://hive:17000",
+			HealthPath: "/v1/health",
+			Name:       "hive",
+		},
+	}
+	reg := daemon.NewRegistry(prober, targets)
+	reg.Poll(context.Background())
+
+	services := reg.Services()
+	if len(services) != 1 {
+		t.Fatalf("got %d services, want 1", len(services))
+	}
+	got := services[0]
+	if !got.Connected || got.UI {
+		t.Fatalf("got Connected=%v UI=%v, want true/false", got.Connected, got.UI)
+	}
+	if got.BaseURL != "https://hive.example.com" || got.Name != "hive" || got.Label != "hive" || got.Route != "/hive" || got.Display != "nav" {
+		t.Fatalf("unexpected service entry: %+v", got)
+	}
+}
+
 func TestRegistry_StartStop(t *testing.T) {
 	prober := &fakeProber{results: map[string]domain.ProbeResult{
 		"http://svc:3000": {

@@ -37,8 +37,13 @@ type ServiceEntry struct {
 
 // ServiceTarget describes a configured service to probe and advertise.
 type ServiceTarget struct {
-	URL      string // Advertised base_url returned to callers in ServiceEntry.BaseURL.
-	ProbeURL string // Internal URL polled at /ui/health; defaults to URL when empty.
+	URL        string // Advertised base_url returned to callers in ServiceEntry.BaseURL.
+	ProbeURL   string // Internal URL to probe; defaults to URL when empty. May include a full path.
+	HealthPath string // Optional health path appended to ProbeURL (default "/ui/health").
+	Name       string // Optional fallback service name if the health endpoint returns no manifest.
+	Label      string // Optional fallback display label.
+	Route      string // Optional fallback route.
+	Display    string // Optional fallback display mode (default "nav").
 }
 
 // Claims represents verified identity claims extracted from a bearer JWT.

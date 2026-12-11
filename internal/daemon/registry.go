@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,25 +44,29 @@ func (r *Registry) Services() []domain.ServiceEntry {
 // Poll probes all services concurrently and updates the cache.
 func (r *Registry) Poll(ctx context.Context) {
 	type indexed struct {
-		idx     int
-		result  domain.ProbeResult
-		baseURL string
+		idx    int
+		result domain.ProbeResult
+		target domain.ServiceTarget
 	}
 
 	results := make([]indexed, len(r.targets))
 	var wg sync.WaitGroup
 
 	for i, target := range r.targets {
-		probeURL := target.ProbeURL
-		if probeURL == "" {
-			probeURL = target.URL
+		base := target.ProbeURL
+		if base == "" {
+			base = target.URL
 		}
-		results[i] = indexed{idx: i, baseURL: target.URL}
+		probeTarget := base
+		if target.HealthPath != "" {
+			probeTarget = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(target.HealthPath, "/")
+		}
+		results[i] = indexed{idx: i, target: target}
 		wg.Add(1)
 		go func(ix int, u string) {
 			defer wg.Done()
 			results[ix].result = r.prober.Probe(ctx, u)
-		}(i, probeURL)
+		}(i, probeTarget)
 	}
 
 	wg.Wait()
@@ -69,16 +74,42 @@ func (r *Registry) Poll(ctx context.Context) {
 	entries := make([]domain.ServiceEntry, len(r.targets))
 	for _, res := range results {
 		pr := res.result
+		t := res.target
+		name := pr.Manifest.Name
+		if name == "" {
+			name = t.Name
+		}
+		label := pr.Manifest.Label
+		if label == "" {
+			label = t.Label
+			if label == "" {
+				label = t.Name
+			}
+		}
+		route := pr.Manifest.Route
+		if route == "" {
+			route = t.Route
+			if route == "" && t.Name != "" {
+				route = "/" + t.Name
+			}
+		}
+		display := pr.Manifest.Display
+		if display == "" {
+			display = t.Display
+			if display == "" && name != "" {
+				display = "nav"
+			}
+		}
 		entries[res.idx] = domain.ServiceEntry{
-			Name:             pr.Manifest.Name,
-			Label:            pr.Manifest.Label,
-			Route:            pr.Manifest.Route,
-			BaseURL:          res.baseURL,
+			Name:             name,
+			Label:            label,
+			Route:            route,
+			BaseURL:          t.URL,
 			UI:               pr.UI,
 			Connected:        pr.Connected,
 			SetupMode:        pr.Manifest.SetupMode,
 			AdminOnly:        pr.Manifest.AdminOnly,
-			Display:          pr.Manifest.Display,
+			Display:          display,
 			WSPaths:          pr.Manifest.WSPaths,
 			NotificationPath: pr.Manifest.NotificationPath,
 		}

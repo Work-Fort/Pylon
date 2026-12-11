@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -321,6 +322,87 @@ func TestServices_SeparateProbeURL(t *testing.T) {
 	}
 	if !svc.Connected || !svc.UI {
 		t.Fatalf("expected connected=true ui=true, got %+v", svc)
+	}
+}
+
+func TestServices_CustomHealthPath(t *testing.T) {
+	var healthy atomic.Bool
+	healthy.Store(true)
+	fakeHeadless := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if healthy.Load() {
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(map[string]string{"status": "healthy"})
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		json.NewEncoder(w).Encode(map[string]string{"status": "unhealthy"})
+	}))
+	defer fakeHeadless.Close()
+
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr,
+		harness.WithServiceTargets([]harness.ServiceTarget{
+			{
+				URL:        "https://api.example.com",
+				ProbeURL:   fakeHeadless.URL,
+				HealthPath: "/v1/health",
+				Name:       "headless-api",
+			},
+		}),
+		harness.WithPollInterval("1s"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	time.Sleep(2 * time.Second)
+
+	token := d.SignJWT("uuid-alice", "alice", "Alice")
+	fetch := func() (bool, bool, string, string) {
+		req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET /api/services: %v", err)
+		}
+		defer resp.Body.Close()
+		var body struct {
+			Services []struct {
+				Name      string `json:"name"`
+				BaseURL   string `json:"base_url"`
+				Connected bool   `json:"connected"`
+				UI        bool   `json:"ui"`
+			} `json:"services"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(body.Services) != 1 {
+			t.Fatalf("expected 1 service, got %d", len(body.Services))
+		}
+		s := body.Services[0]
+		return s.Connected, s.UI, s.Name, s.BaseURL
+	}
+
+	conn, ui, name, baseURL := fetch()
+	if !conn || ui || name != "headless-api" || baseURL != "https://api.example.com" {
+		t.Fatalf("healthy /v1/health: got conn=%v ui=%v name=%q base=%q", conn, ui, name, baseURL)
+	}
+
+	healthy.Store(false)
+	time.Sleep(2 * time.Second)
+	conn, ui, _, _ = fetch()
+	if conn || ui {
+		t.Fatalf("unhealthy 503 /v1/health: got conn=%v ui=%v, want false/false", conn, ui)
 	}
 }
 

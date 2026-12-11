@@ -15,10 +15,12 @@ import (
 
 // --- Daemon ---
 
-// ServiceTarget configures a service URL and optional internal probe URL.
+// ServiceTarget configures a service URL, optional probe URL, health path, and fallback name.
 type ServiceTarget struct {
-	URL      string
-	ProbeURL string
+	URL        string
+	ProbeURL   string
+	HealthPath string
+	Name       string
 }
 
 type daemonConfig struct {
@@ -136,6 +138,12 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 			buf.WriteString(fmt.Sprintf("  - url: %q\n", t.URL))
 			if t.ProbeURL != "" {
 				buf.WriteString(fmt.Sprintf("    probe_url: %q\n", t.ProbeURL))
+			}
+			if t.HealthPath != "" {
+				buf.WriteString(fmt.Sprintf("    health_path: %q\n", t.HealthPath))
+			}
+			if t.Name != "" {
+				buf.WriteString(fmt.Sprintf("    name: %q\n", t.Name))
 			}
 		}
 		configPath := filepath.Join(configDir, "config.yaml")

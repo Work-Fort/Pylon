@@ -122,3 +122,59 @@ func TestProbe_HTTPSWithCACert(t *testing.T) {
 		t.Fatalf("unexpected probe result with custom CA: %+v", res)
 	}
 }
+
+func TestProbe_CustomHealthPath(t *testing.T) {
+	status := http.StatusOK
+	gotPath := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]any{"status": "healthy"})
+	}))
+	defer srv.Close()
+
+	p := httpprober.New(5 * time.Second)
+
+	// 200 on /v1/health -> Connected=true, UI=false.
+	res := p.Probe(context.Background(), srv.URL+"/v1/health")
+	if gotPath != "/v1/health" {
+		t.Fatalf("path = %q, want /v1/health", gotPath)
+	}
+	if !res.Connected || res.UI {
+		t.Fatalf("200 /v1/health: got Connected=%v UI=%v, want true/false", res.Connected, res.UI)
+	}
+
+	// 218 degraded -> Connected=true, UI=false.
+	status = 218
+	res = p.Probe(context.Background(), srv.URL+"/v1/health")
+	if !res.Connected || res.UI {
+		t.Fatalf("218 /v1/health: got Connected=%v UI=%v, want true/false", res.Connected, res.UI)
+	}
+
+	// 503 unhealthy -> Connected=false, UI=false.
+	status = http.StatusServiceUnavailable
+	res = p.Probe(context.Background(), srv.URL+"/v1/health")
+	if res.Connected || res.UI {
+		t.Fatalf("503 /v1/health: got Connected=%v UI=%v, want false/false", res.Connected, res.UI)
+	}
+}
+
+func TestProbe_TrailingSlashDefaultsToUIHealth(t *testing.T) {
+	gotPath := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"name": "svc", "label": "Svc", "route": "/svc"})
+	}))
+	defer srv.Close()
+
+	p := httpprober.New(5 * time.Second)
+	res := p.Probe(context.Background(), srv.URL+"/")
+	if gotPath != "/ui/health" {
+		t.Fatalf("path = %q, want /ui/health", gotPath)
+	}
+	if !res.Connected || !res.UI {
+		t.Fatalf("got Connected=%v UI=%v, want true/true", res.Connected, res.UI)
+	}
+}

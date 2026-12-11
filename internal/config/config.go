@@ -21,8 +21,13 @@ const (
 
 // ServiceConfig is a single service entry from config or PYLON_SERVICES.
 type ServiceConfig struct {
-	URL      string `mapstructure:"url"`
-	ProbeURL string `mapstructure:"probe_url"`
+	URL        string `mapstructure:"url"`
+	ProbeURL   string `mapstructure:"probe_url"`
+	HealthPath string `mapstructure:"health_path"`
+	Name       string `mapstructure:"name"`
+	Label      string `mapstructure:"label"`
+	Route      string `mapstructure:"route"`
+	Display    string `mapstructure:"display"`
 }
 
 // Paths holds XDG-compliant directory paths.
@@ -153,19 +158,29 @@ func ParseCSV(s string) []string {
 }
 
 // Services returns the configured services from YAML or PYLON_SERVICES env.
-// Each PYLON_SERVICES item may be "<url>" or "<url>|<probe_url>".
+// Each PYLON_SERVICES item is pipe-delimited:
+// "<url>[|<probe_url>[|<health_path>[|<name>]]]".
 func Services() []ServiceConfig {
 	var services []ServiceConfig
-	if err := viper.UnmarshalKey("services", &services); err == nil && len(services) > 0 {
-		return services
+	if _, isStr := viper.Get("services").(string); !isStr {
+		if err := viper.UnmarshalKey("services", &services); err == nil && len(services) > 0 {
+			return services
+		}
+		services = nil
 	}
 
 	raw := viper.GetString("services")
 	for _, entry := range ParseCSV(raw) {
-		urlPart, probePart, hasPipe := strings.Cut(entry, "|")
-		svc := ServiceConfig{URL: strings.TrimSpace(urlPart)}
-		if hasPipe {
-			svc.ProbeURL = strings.TrimSpace(probePart)
+		parts := strings.SplitN(entry, "|", 4)
+		svc := ServiceConfig{URL: strings.TrimSpace(parts[0])}
+		if len(parts) > 1 {
+			svc.ProbeURL = strings.TrimSpace(parts[1])
+		}
+		if len(parts) > 2 {
+			svc.HealthPath = strings.TrimSpace(parts[2])
+		}
+		if len(parts) > 3 {
+			svc.Name = strings.TrimSpace(parts[3])
 		}
 		if svc.URL != "" {
 			services = append(services, svc)
