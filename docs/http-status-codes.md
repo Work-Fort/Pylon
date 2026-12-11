@@ -1,12 +1,13 @@
 # HTTP Status Code Contract
 
-This document defines the HTTP status codes used between services, Pylon,
-and Scope. It is the single source of truth for this contract.
+This document defines the HTTP status codes and API contract between services,
+Pylon, and Scope. It is the single source of truth for this contract.
 
 ## Inbound: Services → Pylon
 
-Pylon polls each service at `GET /ui/health`. These are the expected
-responses:
+Pylon polls each service at `GET /ui/health`. When configured with both an
+advertised `url` and an internal `probe_url`, Pylon polls `probe_url/ui/health`
+and returns `url` as `base_url` in `/api/services`.
 
 | Status | Meaning                          | Pylon interpretation          |
 |--------|----------------------------------|-------------------------------|
@@ -31,23 +32,30 @@ manifest:
 }
 ```
 
-## Outbound: Pylon → Scope
+## Public Sign-In Discovery: Pylon → Scope
 
-Scope calls `GET /api/services` on Pylon. Pylon advertises supported
-Authorization schemes in `WWW-Authenticate: Bearer, ApiKey-v1` on all
-401 responses.
+Scope calls `GET /api/discovery` (unauthenticated) with only the fort's base
+URL to discover how users sign in via OIDC (PKCE):
 
-| Condition                     | Status | Response body                       |
-|-------------------------------|--------|-------------------------------------|
-| No Authorization header       | 200    | `{"passport_url": "https://..."}`   |
-| Valid `Bearer <jwt>`          | 200    | `{"services": [...]}`               |
-| Valid `ApiKey-v1 <wf-svc_*>`  | 200    | `{"services": [...]}`               |
-| Invalid or wrong-scheme token | 401    | `{"error": "invalid token"}`        |
+| Status | Response body |
+|--------|---------------|
+| 200    | `{"fort": "example", "oidc": {"issuer_url": "https://id.example.com", "client_id": "scope-client-id", "scopes": ["openid", "profile", "email", "groups"]}}` |
 
-Scheme routing is strict: a `wf-svc_*` API key sent under `Bearer` is
-rejected (401) without forwarding to the API-key validator. Only web
-browser clients use JWT (`Bearer`); agents and services use API keys
-(`ApiKey-v1`).
+`fort` is omitted if unconfigured. `scopes` defaults to
+`["openid", "profile", "email", "groups"]`.
+
+## Service Catalog: Pylon → Scope
+
+Scope calls `GET /api/services` on Pylon with an OIDC bearer JWT (`id_token`
+or JWT `access_token` issued by `oidc.issuer_url` with a non-empty `sub` and
+matching `client_id` or configured audience). All `401` responses advertise
+`WWW-Authenticate: Bearer`.
+
+| Condition                     | Status | Response body                                                      |
+|-------------------------------|--------|--------------------------------------------------------------------|
+| No Authorization header       | 401    | `{"error": "authentication required", "discovery_url": "/api/discovery"}` |
+| Invalid or wrong-scheme token | 401    | `{"error": "invalid token"}`                                       |
+| Valid `Bearer <jwt>`          | 200    | `{"services": [...]}`                                              |
 
 ## Pylon health
 
@@ -57,8 +65,3 @@ Scope (or any monitoring tool) can check Pylon itself at
 | Status | Meaning |
 |--------|---------|
 | 200    | Healthy |
-
-## Migration note
-
-HTTP 267 replaces the previous convention of HTTP 503 for "registered but
-no UI." All services serving `/ui/health` must be updated accordingly.

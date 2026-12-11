@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 )
 
 // Prober implements domain.Prober via HTTP.
@@ -21,6 +22,16 @@ func New(timeout time.Duration) *Prober {
 	return &Prober{
 		client: &http.Client{Timeout: timeout},
 	}
+}
+
+// NewWithCACert creates a Prober that trusts system roots plus any PEM
+// certificates in caCertPath (when non-empty).
+func NewWithCACert(timeout time.Duration, caCertPath string) (*Prober, error) {
+	client, err := oidc.NewHTTPClientWithCACert(timeout, caCertPath)
+	if err != nil {
+		return nil, err
+	}
+	return &Prober{client: client}, nil
 }
 
 // Probe hits GET {baseURL}/ui/health and interprets the response.

@@ -7,3 +7,8 @@ import "context"
 type Prober interface {
 	Probe(ctx context.Context, baseURL string) ProbeResult
 }
+
+// TokenValidator validates a raw OIDC bearer JWT and returns its verified claims.
+type TokenValidator interface {
+	Validate(ctx context.Context, rawToken string) (Claims, error)
+}

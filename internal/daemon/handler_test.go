@@ -7,12 +7,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-func TestHandleServices_Authenticated(t *testing.T) {
+func TestHandleServices(t *testing.T) {
 	prober := &fakeProber{results: map[string]domain.ProbeResult{
 		"http://svc:3000": {
 			Manifest:  domain.HealthManifest{Name: "chat", Label: "Chat", Route: "/chat", Display: "nav"},
@@ -20,17 +19,12 @@ func TestHandleServices_Authenticated(t *testing.T) {
 			UI:        true,
 		},
 	}}
-	reg := daemon.NewRegistry(prober, []string{"http://svc:3000"})
+	reg := daemon.NewRegistry(prober, []domain.ServiceTarget{{URL: "http://svc:3000"}})
 	reg.Poll(t.Context())
 
-	handler := daemon.HandleServices(reg, "http://passport:3000")
+	handler := daemon.HandleServices(reg)
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
-
-	// Inject authenticated identity into context
-	id := auth.Identity{ID: "user-1", Username: "testuser", Name: "Test", Type: auth.TypeUser}
-	ctx := auth.ContextWithIdentity(req.Context(), id)
-	req = req.WithContext(ctx)
 
 	handler.ServeHTTP(rr, req)
 
@@ -52,26 +46,64 @@ func TestHandleServices_Authenticated(t *testing.T) {
 	}
 }
 
-func TestHandleServices_Unauthenticated(t *testing.T) {
-	reg := daemon.NewRegistry(&fakeProber{}, nil)
-	handler := daemon.HandleServices(reg, "http://passport:3000")
+func TestHandleDiscovery(t *testing.T) {
+	cfg := domain.DiscoveryResponse{
+		Fort: "acme",
+		OIDC: domain.OIDCDiscovery{
+			IssuerURL: "https://id.example.com",
+			ClientID:  "scope-client-123",
+			Scopes:    []string{"openid", "profile", "email", "groups"},
+		},
+	}
 
+	handler := daemon.HandleDiscovery(cfg)
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/discovery", nil)
 
 	handler.ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rr.Code)
 	}
-
-	var body struct {
-		PassportURL string `json:"passport_url"`
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
 	}
-	if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+	if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+
+	var got domain.DiscoveryResponse
+	if err := json.NewDecoder(rr.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if body.PassportURL != "http://passport:3000" {
-		t.Errorf("passport_url = %q", body.PassportURL)
+	if got.Fort != "acme" || got.OIDC.IssuerURL != "https://id.example.com" || got.OIDC.ClientID != "scope-client-123" {
+		t.Fatalf("unexpected discovery body: %+v", got)
+	}
+	if len(got.OIDC.Scopes) != 4 || got.OIDC.Scopes[0] != "openid" {
+		t.Fatalf("unexpected scopes: %v", got.OIDC.Scopes)
+	}
+}
+
+func TestHandleDiscovery_OmitsEmptyFort(t *testing.T) {
+	cfg := domain.DiscoveryResponse{
+		OIDC: domain.OIDCDiscovery{
+			IssuerURL: "https://id.example.com",
+			ClientID:  "scope-client-123",
+			Scopes:    []string{"openid"},
+		},
+	}
+
+	handler := daemon.HandleDiscovery(cfg)
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/discovery", nil)
+
+	handler.ServeHTTP(rr, req)
+
+	var raw map[string]any
+	if err := json.NewDecoder(rr.Body).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := raw["fort"]; exists {
+		t.Fatalf("expected empty fort to be omitted, got %v", raw)
 	}
 }

@@ -13,18 +13,20 @@ import (
 
 // Registry holds the cached service list and runs the fan-out poller.
 type Registry struct {
-	prober domain.Prober
-	urls   []string
+	prober  domain.Prober
+	targets []domain.ServiceTarget
 
 	mu       sync.RWMutex
 	services []domain.ServiceEntry
 }
 
-// NewRegistry creates a registry for the given service URLs.
-func NewRegistry(prober domain.Prober, urls []string) *Registry {
+// NewRegistry creates a registry for the given service targets.
+func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry {
+	copied := make([]domain.ServiceTarget, len(targets))
+	copy(copied, targets)
 	return &Registry{
-		prober: prober,
-		urls:   urls,
+		prober:  prober,
+		targets: copied,
 	}
 }
 
@@ -41,33 +43,37 @@ func (r *Registry) Services() []domain.ServiceEntry {
 // Poll probes all services concurrently and updates the cache.
 func (r *Registry) Poll(ctx context.Context) {
 	type indexed struct {
-		idx    int
-		result domain.ProbeResult
-		url    string
+		idx     int
+		result  domain.ProbeResult
+		baseURL string
 	}
 
-	results := make([]indexed, len(r.urls))
+	results := make([]indexed, len(r.targets))
 	var wg sync.WaitGroup
 
-	for i, url := range r.urls {
-		results[i] = indexed{idx: i, url: url}
+	for i, target := range r.targets {
+		probeURL := target.ProbeURL
+		if probeURL == "" {
+			probeURL = target.URL
+		}
+		results[i] = indexed{idx: i, baseURL: target.URL}
 		wg.Add(1)
 		go func(ix int, u string) {
 			defer wg.Done()
 			results[ix].result = r.prober.Probe(ctx, u)
-		}(i, url)
+		}(i, probeURL)
 	}
 
 	wg.Wait()
 
-	entries := make([]domain.ServiceEntry, len(r.urls))
+	entries := make([]domain.ServiceEntry, len(r.targets))
 	for _, res := range results {
 		pr := res.result
 		entries[res.idx] = domain.ServiceEntry{
 			Name:             pr.Manifest.Name,
 			Label:            pr.Manifest.Label,
 			Route:            pr.Manifest.Route,
-			BaseURL:          res.url,
+			BaseURL:          res.baseURL,
 			UI:               pr.UI,
 			Connected:        pr.Connected,
 			SetupMode:        pr.Manifest.SetupMode,

@@ -2,52 +2,43 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/log"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
-	authapikey "github.com/Work-Fort/Passport/go/service-auth/apikey"
-	authjwt "github.com/Work-Fort/Passport/go/service-auth/jwt"
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
 // ServerConfig holds configuration for the HTTP server.
 type ServerConfig struct {
-	Bind        string
-	Port        int
-	PassportURL string
-	Registry    *Registry
+	Bind      string
+	Port      int
+	Registry  *Registry
+	Discovery domain.DiscoveryResponse
+	Validator domain.TokenValidator
 }
 
 // NewServer creates and configures the HTTP server.
-func NewServer(ctx context.Context, cfg ServerConfig) (*http.Server, error) {
+func NewServer(cfg ServerConfig) (*http.Server, error) {
+	if cfg.Validator == nil {
+		return nil, fmt.Errorf("token validator is required")
+	}
+
 	mux := http.NewServeMux()
 
-	// Health — unauthenticated
+	// Unauthenticated routes
 	mux.HandleFunc("GET /v1/health", HandleHealth())
+	mux.HandleFunc("GET /api/discovery", HandleDiscovery(cfg.Discovery))
 
-	// Services endpoint
-	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry, cfg.PassportURL))
+	// Authenticated routes
+	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
 
-	// Set up Passport auth middleware.
-	opts := auth.DefaultOptions(cfg.PassportURL)
-	jwtV, err := authjwt.New(ctx, opts.JWKSURL, opts.JWKSRefreshInterval)
-	if err != nil {
-		return nil, fmt.Errorf("init JWT validator: %w", err)
-	}
-	akV := authapikey.New(opts.VerifyAPIKeyURL, opts.APIKeyCacheTTL)
-	mw := auth.NewSchemeDispatch(jwtV, akV)
-
-	// /api/services uses soft auth: inject identity if token is valid,
-	// pass through if not. The handler decides what to return based on
-	// whether an identity is present.
-	// All other /api/* paths use the hard auth middleware.
-	handler := routeAuth(mw(mux), softAuth(jwtV, akV)(mux), mux)
+	handler := requireBearerAuth(cfg.Validator)(mux)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
 
@@ -60,70 +51,54 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*http.Server, error) {
 	}, nil
 }
 
-// routeAuth selects the auth strategy per path:
-//   - /v1/health: no auth
-//   - /api/services: soft auth (inject identity if valid, pass through if not)
-//   - everything else: hard auth (401 if no valid token)
-func routeAuth(hardAuthed, softAuthed, unauthed http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/health":
-			unauthed.ServeHTTP(w, r)
-		case "/api/services":
-			softAuthed.ServeHTTP(w, r)
-		default:
-			hardAuthed.ServeHTTP(w, r)
-		}
-	})
-}
-
-// softAuth dispatches inbound auth by Authorization scheme: "Bearer <jwt>"
-// goes to jwtV, "ApiKey-v1 <key>" goes to akV. If no Authorization header
-// is present the request passes through unauthenticated (allowing handlers
-// to branch on identity presence). If a header is present but the scheme is
-// unknown, or validation fails, 401 is returned — no cross-scheme fallthrough.
-func softAuth(jwtV, akV auth.Validator) func(http.Handler) http.Handler {
+// requireBearerAuth bypasses authentication for public discovery and health
+// routes and enforces OIDC Bearer JWT validation on all other paths.
+func requireBearerAuth(v domain.TokenValidator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h := r.Header.Get("Authorization")
-			if h == "" {
+			switch r.URL.Path {
+			case "/v1/health", "/api/discovery":
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			var v auth.Validator
-			var token string
-			switch {
-			case len(h) > 7 && h[:7] == "Bearer ":
-				token = h[7:]
-				v = jwtV
-			case len(h) > 10 && h[:10] == "ApiKey-v1 ":
-				token = h[10:]
-				v = akV
-			default:
-				writeSoftAuthError(w)
+			authHeader := r.Header.Get("Authorization")
+			if authHeader == "" {
+				writeAuthError(w, map[string]string{
+					"error":         "authentication required",
+					"discovery_url": "/api/discovery",
+				})
 				return
 			}
 
-			id, err := v.Validate(r.Context(), token)
+			const prefix = "Bearer "
+			if !strings.HasPrefix(authHeader, prefix) {
+				writeAuthError(w, map[string]string{"error": "invalid token"})
+				return
+			}
+			rawToken := strings.TrimSpace(authHeader[len(prefix):])
+			if rawToken == "" {
+				writeAuthError(w, map[string]string{"error": "invalid token"})
+				return
+			}
+
+			claims, err := v.Validate(r.Context(), rawToken)
 			if err != nil {
-				writeSoftAuthError(w)
+				writeAuthError(w, map[string]string{"error": "invalid token"})
 				return
 			}
 
-			ctx := auth.ContextWithIdentity(r.Context(), id)
+			ctx := ContextWithClaims(r.Context(), claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
 
-// writeSoftAuthError writes a 401 Unauthorized response advertising the
-// supported Authorization schemes in WWW-Authenticate.
-func writeSoftAuthError(w http.ResponseWriter) {
+func writeAuthError(w http.ResponseWriter, body map[string]string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("WWW-Authenticate", "Bearer, ApiKey-v1")
+	w.Header().Set("WWW-Authenticate", "Bearer")
 	w.WriteHeader(http.StatusUnauthorized)
-	json.NewEncoder(w).Encode(map[string]string{"error": "invalid token"})
+	json.NewEncoder(w).Encode(body)
 }
 
 // ListenAndServe starts the server on the configured address.

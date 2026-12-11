@@ -19,9 +19,10 @@ const (
 	DefaultPort    = 18000
 )
 
-// ServiceConfig is a single service URL entry from the config file.
+// ServiceConfig is a single service entry from config or PYLON_SERVICES.
 type ServiceConfig struct {
-	URL string `mapstructure:"url"`
+	URL      string `mapstructure:"url"`
+	ProbeURL string `mapstructure:"probe_url"`
 }
 
 // Paths holds XDG-compliant directory paths.
@@ -83,9 +84,19 @@ func InitViper() {
 	viper.SetDefault("bind", DefaultBind)
 	viper.SetDefault("port", DefaultPort)
 	viper.SetDefault("log-level", "debug")
-	viper.SetDefault("passport-url", "")
+	viper.SetDefault("log-stderr", false)
+	viper.SetDefault("config", "")
+	viper.SetDefault("fort-name", "")
+	viper.SetDefault("oidc-issuer", "")
+	viper.SetDefault("oidc-client-id", "")
+	viper.SetDefault("oidc-audiences", "")
+	viper.SetDefault("oidc-scopes", "openid,profile,email,groups")
+	viper.SetDefault("oidc-ca-cert", "")
+	viper.SetDefault("probe-ca-cert", "")
+	viper.SetDefault("jwks-cache-file", "")
 	viper.SetDefault("poll-interval", "10s")
 	viper.SetDefault("probe-timeout", "5s")
+	viper.SetDefault("services", "")
 
 	viper.SetConfigName(ConfigFileName)
 	viper.SetConfigType(ConfigType)
@@ -96,8 +107,16 @@ func InitViper() {
 	viper.AutomaticEnv()
 }
 
-// LoadConfig reads the config file if present.
+// LoadConfig reads the explicit config file (if set) or the XDG config file if present.
 func LoadConfig() error {
+	if cfgPath := strings.TrimSpace(viper.GetString("config")); cfgPath != "" {
+		viper.SetConfigFile(cfgPath)
+		if err := viper.ReadInConfig(); err != nil {
+			return fmt.Errorf("read config %q: %w", cfgPath, err)
+		}
+		return nil
+	}
+
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
 			return nil
@@ -109,7 +128,7 @@ func LoadConfig() error {
 
 // BindFlags binds cobra flags to viper.
 func BindFlags(flags *pflag.FlagSet) error {
-	flagsToBind := []string{"log-level"}
+	flagsToBind := []string{"log-level", "log-stderr", "config"}
 	for _, name := range flagsToBind {
 		if err := viper.BindPFlag(name, flags.Lookup(name)); err != nil {
 			return fmt.Errorf("bind flag %s: %w", name, err)
@@ -118,9 +137,39 @@ func BindFlags(flags *pflag.FlagSet) error {
 	return nil
 }
 
-// Services returns the configured service URLs from the config file.
+// ParseCSV splits a comma-separated string into trimmed, non-empty items.
+func ParseCSV(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// Services returns the configured services from YAML or PYLON_SERVICES env.
+// Each PYLON_SERVICES item may be "<url>" or "<url>|<probe_url>".
 func Services() []ServiceConfig {
 	var services []ServiceConfig
-	viper.UnmarshalKey("services", &services)
+	if err := viper.UnmarshalKey("services", &services); err == nil && len(services) > 0 {
+		return services
+	}
+
+	raw := viper.GetString("services")
+	for _, entry := range ParseCSV(raw) {
+		urlPart, probePart, hasPipe := strings.Cut(entry, "|")
+		svc := ServiceConfig{URL: strings.TrimSpace(urlPart)}
+		if hasPipe {
+			svc.ProbeURL = strings.TrimSpace(probePart)
+		}
+		if svc.URL != "" {
+			services = append(services, svc)
+		}
+	}
 	return services
 }

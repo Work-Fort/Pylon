@@ -4,8 +4,11 @@ package httpprober_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -84,5 +87,38 @@ func TestProbe_Unreachable(t *testing.T) {
 	}
 	if result.UI {
 		t.Fatal("expected ui=false")
+	}
+}
+
+func TestProbe_HTTPSWithCACert(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"name":  "sharkfin",
+			"label": "Chat",
+			"route": "/chat",
+		})
+	}))
+	defer srv.Close()
+
+	// Without CA cert, TLS handshake fails so Connected=false.
+	pNoCA := httpprober.New(5 * time.Second)
+	if res := pNoCA.Probe(context.Background(), srv.URL); res.Connected {
+		t.Fatal("expected probe without CA cert to fail TLS verification")
+	}
+
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(caPath, certPEM, 0600); err != nil {
+		t.Fatalf("write CA cert: %v", err)
+	}
+
+	pWithCA, err := httpprober.NewWithCACert(5*time.Second, caPath)
+	if err != nil {
+		t.Fatalf("NewWithCACert: %v", err)
+	}
+	res := pWithCA.Probe(context.Background(), srv.URL)
+	if !res.Connected || !res.UI || res.Manifest.Name != "sharkfin" {
+		t.Fatalf("unexpected probe result with custom CA: %+v", res)
 	}
 }

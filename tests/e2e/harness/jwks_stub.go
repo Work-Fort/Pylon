@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"sync/atomic"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v2/jwa"
@@ -16,26 +15,27 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
-// StartJWKSStub starts a JWKS stub server that serves:
-//   - GET /v1/jwks — the public key in JWKS format
-//   - POST /v1/verify-api-key — accepts any key with wf_ prefix; rejects others
-//
-// It returns:
-//   - addr: the server address (host:port)
-//   - stop: function to stop the server
-//   - signJWT: function to create signed JWTs with the expected claims
-//   - apiKeyVerifyCount: function that returns the number of verify-api-key calls made
-func StartJWKSStub() (addr string, stop func(), signJWT func(id, username, displayName, userType string) string, apiKeyVerifyCount func() int32) {
-	// Generate RSA key pair.
+const defaultClientID = "test-scope-client"
+
+// OIDCStub is a lightweight in-process OIDC issuer serving discovery and JWKS.
+type OIDCStub struct {
+	addr    string
+	srv     *http.Server
+	privJWK jwk.Key
+}
+
+// StartOIDCStub starts an OIDC stub server serving:
+//   - GET /.well-known/openid-configuration
+//   - GET /jwks
+func StartOIDCStub() *OIDCStub {
 	rawKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		panic(fmt.Sprintf("jwks_stub: generate RSA key: %v", err))
+		panic(fmt.Sprintf("oidc_stub: generate RSA key: %v", err))
 	}
 
-	// Build JWK from the private key with kid and algorithm set.
 	privJWK, err := jwk.FromRaw(rawKey)
 	if err != nil {
-		panic(fmt.Sprintf("jwks_stub: create JWK from private key: %v", err))
+		panic(fmt.Sprintf("oidc_stub: create JWK from private key: %v", err))
 	}
 	_ = privJWK.Set(jwk.KeyIDKey, "test-key-1")
 	_ = privJWK.Set(jwk.AlgorithmKey, jwa.RS256)
@@ -45,98 +45,84 @@ func StartJWKSStub() (addr string, stop func(), signJWT func(id, username, displ
 
 	pubSet, err := jwk.PublicSetOf(privSet)
 	if err != nil {
-		panic(fmt.Sprintf("jwks_stub: derive public key set: %v", err))
+		panic(fmt.Sprintf("oidc_stub: derive public key set: %v", err))
 	}
 
-	// Pre-marshal the public JWKS response.
 	jwksBytes, err := json.Marshal(pubSet)
 	if err != nil {
-		panic(fmt.Sprintf("jwks_stub: marshal JWKS: %v", err))
+		panic(fmt.Sprintf("oidc_stub: marshal JWKS: %v", err))
 	}
 
-	// Default identity for API key verification.
-	apiKeyIdentity := map[string]any{
-		"valid": true,
-		"key": map[string]any{
-			"userId": "00000000-0000-0000-0000-000000000001",
-			"metadata": map[string]any{
-				"username":     "service",
-				"name":         "Service Account",
-				"display_name": "Service",
-				"type":         "service",
-			},
-		},
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(fmt.Sprintf("oidc_stub: listen: %v", err))
 	}
-
-	// Counter for verify-api-key calls (used by e2e tests to assert no fallthrough).
-	var verifyCount atomic.Int32
+	addr := ln.Addr().String()
+	issuer := "http://" + addr
 
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /v1/jwks", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"issuer":   issuer,
+			"jwks_uri": issuer + "/jwks",
+		})
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(jwksBytes)
 	})
 
-	mux.HandleFunc("POST /v1/verify-api-key", func(w http.ResponseWriter, r *http.Request) {
-		verifyCount.Add(1)
-		var req struct {
-			Key string `json:"key"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key == "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]any{"valid": false, "error": "invalid request"})
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		// Only accept keys with "wf_" prefix to simulate real Passport behaviour.
-		// Random tokens like "garbage" are rejected.
-		if len(req.Key) < 3 || req.Key[:3] != "wf_" {
-			json.NewEncoder(w).Encode(map[string]any{"valid": false, "error": "invalid key"})
-			return
-		}
-		json.NewEncoder(w).Encode(apiKeyIdentity)
-	})
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(fmt.Sprintf("jwks_stub: listen: %v", err))
-	}
-
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 
-	stopFn := func() {
-		srv.Close()
+	return &OIDCStub{
+		addr:    addr,
+		srv:     srv,
+		privJWK: privJWK,
+	}
+}
+
+// IssuerURL returns the stub's OIDC issuer URL.
+func (s *OIDCStub) IssuerURL() string {
+	return "http://" + s.addr
+}
+
+// Stop shuts down the OIDC stub server.
+func (s *OIDCStub) Stop() {
+	if s.srv != nil {
+		s.srv.Close()
+	}
+}
+
+// SignJWT creates a signed OIDC JWT valid for this stub's issuer and default client ID.
+func (s *OIDCStub) SignJWT(sub, username, displayName string) string {
+	return s.SignJWTWithOptions(sub, s.IssuerURL(), []string{defaultClientID}, username, displayName)
+}
+
+// SignJWTWithOptions creates a signed OIDC JWT with explicit issuer and audience claims.
+func (s *OIDCStub) SignJWTWithOptions(sub, iss string, aud []string, username, displayName string) string {
+	now := time.Now()
+	b := jwt.NewBuilder().
+		Issuer(iss).
+		IssuedAt(now).
+		Expiration(now.Add(1*time.Hour)).
+		Claim("preferred_username", username).
+		Claim("name", displayName)
+	if sub != "" {
+		b = b.Subject(sub)
+	}
+	if len(aud) > 0 {
+		b = b.Audience(aud)
+	}
+	tok, err := b.Build()
+	if err != nil {
+		panic(fmt.Sprintf("oidc_stub: build JWT: %v", err))
 	}
 
-	signFn := func(id, username, displayName, userType string) string {
-		now := time.Now()
-		tok, err := jwt.NewBuilder().
-			Subject(id).
-			Issuer("passport-stub").
-			IssuedAt(now).
-			Expiration(now.Add(1*time.Hour)).
-			Claim("username", username).
-			Claim("name", displayName).
-			Claim("display_name", displayName).
-			Claim("type", userType).
-			Build()
-		if err != nil {
-			panic(fmt.Sprintf("jwks_stub: build JWT: %v", err))
-		}
-
-		signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, privJWK))
-		if err != nil {
-			panic(fmt.Sprintf("jwks_stub: sign JWT: %v", err))
-		}
-		return string(signedBytes)
+	signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.privJWK))
+	if err != nil {
+		panic(fmt.Sprintf("oidc_stub: sign JWT: %v", err))
 	}
-
-	countFn := func() int32 {
-		return verifyCount.Load()
-	}
-
-	return ln.Addr().String(), stopFn, signFn, countFn
+	return string(signedBytes)
 }

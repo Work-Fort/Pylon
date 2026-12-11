@@ -9,65 +9,105 @@ import (
 	"sync/atomic"
 	"testing"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// --- stub validators for scheme-dispatch tests ---
-
-type stubJWTValidator struct {
+type stubTokenValidator struct {
 	callCount atomic.Int32
 }
 
-// Validate accepts any token starting with "jwt-", rejects everything else.
-func (s *stubJWTValidator) Validate(_ context.Context, token string) (auth.Identity, error) {
+func (s *stubTokenValidator) Validate(_ context.Context, rawToken string) (domain.Claims, error) {
 	s.callCount.Add(1)
-	if len(token) >= 4 && token[:4] == "jwt-" {
-		return auth.Identity{ID: "test-user", Username: "testuser", Name: "Test", Type: auth.TypeUser}, nil
+	if rawToken == "valid-oidc-jwt" {
+		return domain.Claims{
+			Subject:  "user-1",
+			Issuer:   "https://id.example.com",
+			Username: "alice",
+			Groups:   []string{"human"},
+		}, nil
 	}
-	return auth.Identity{}, auth.ErrInvalidToken
+	return domain.Claims{}, domain.ErrInvalidToken
 }
 
-type stubAPIKeyValidator struct {
-	callCount atomic.Int32
-}
-
-// Validate accepts any key starting with "wf-svc_", rejects everything else.
-func (s *stubAPIKeyValidator) Validate(_ context.Context, token string) (auth.Identity, error) {
-	s.callCount.Add(1)
-	if len(token) >= 7 && token[:7] == "wf-svc_" {
-		return auth.Identity{ID: "svc-acct", Username: "service", Name: "Service", Type: auth.TypeService}, nil
-	}
-	return auth.Identity{}, auth.ErrInvalidToken
-}
-
-// nopProber is a no-op service prober for tests.
 type nopProber struct{}
 
 func (n *nopProber) Probe(_ context.Context, _ string) domain.ProbeResult {
 	return domain.ProbeResult{}
 }
 
-// buildTestHandler constructs a handler using NewSchemeDispatch wired through
-// routeAuth+softAuth exactly as NewServer does. Allows unit tests to drive
-// the middleware without a real Passport URL or network.
-func buildTestHandler(jwtV auth.Validator, akV auth.Validator) http.Handler {
+func buildTestServerHandler(t *testing.T, v domain.TokenValidator) http.Handler {
+	t.Helper()
 	reg := NewRegistry(&nopProber{}, nil)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/health", HandleHealth())
-	mux.HandleFunc("GET /api/services", HandleServices(reg, "http://passport:3000"))
-
-	mw := auth.NewSchemeDispatch(jwtV, akV)
-	return routeAuth(mw(mux), softAuth(jwtV, akV)(mux), mux)
+	srv, err := NewServer(ServerConfig{
+		Bind:     "127.0.0.1",
+		Port:     18000,
+		Registry: reg,
+		Discovery: domain.DiscoveryResponse{
+			Fort: "example-fort",
+			OIDC: domain.OIDCDiscovery{
+				IssuerURL: "https://id.example.com",
+				ClientID:  "scope-client",
+				Scopes:    []string{"openid", "profile", "email", "groups"},
+			},
+		},
+		Validator: v,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	return srv.Handler
 }
 
-// TestServer_BearerMalformedJWTReturns401NoVerify verifies that sending a
-// Bearer token that fails JWT validation returns 401 and does NOT fall
-// through to the API-key validator — this is the Cluster 3b closure.
-func TestServer_BearerMalformedJWTReturns401NoVerify(t *testing.T) {
-	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	handler := buildTestHandler(jwtV, akV)
+func TestServer_PublicEndpointsBypassAuth(t *testing.T) {
+	v := &stubTokenValidator{}
+	handler := buildTestServerHandler(t, v)
+
+	for _, path := range []string{"/v1/health", "/api/discovery"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, rr.Code)
+		}
+	}
+	if v.callCount.Load() != 0 {
+		t.Errorf("validator called %d times for public routes, want 0", v.callCount.Load())
+	}
+}
+
+func TestServer_ServicesUnauthenticatedReturns401WithDiscoveryURL(t *testing.T) {
+	v := &stubTokenValidator{}
+	handler := buildTestServerHandler(t, v)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rr.Code)
+	}
+	if got := rr.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+	}
+
+	var body map[string]string
+	if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body["error"] != "authentication required" {
+		t.Errorf("error = %q, want authentication required", body["error"])
+	}
+	if body["discovery_url"] != "/api/discovery" {
+		t.Errorf("discovery_url = %q, want /api/discovery", body["discovery_url"])
+	}
+	if v.callCount.Load() != 0 {
+		t.Errorf("validator called %d times when header absent, want 0", v.callCount.Load())
+	}
+}
+
+func TestServer_ServicesInvalidBearerReturns401(t *testing.T) {
+	v := &stubTokenValidator{}
+	handler := buildTestServerHandler(t, v)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
 	req.Header.Set("Authorization", "Bearer not.a.real.jwt")
@@ -77,26 +117,44 @@ func TestServer_BearerMalformedJWTReturns401NoVerify(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if akV.callCount.Load() != 0 {
-		t.Errorf("api-key validator called %d times; expected 0 (no fallthrough)", akV.callCount.Load())
+	if got := rr.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("WWW-Authenticate = %q, want Bearer", got)
 	}
 }
 
-// TestServer_ApiKeyV1Routes verifies that a valid ApiKey-v1 token is accepted
-// and returns 200 with the service listing.
-func TestServer_ApiKeyV1Routes(t *testing.T) {
-	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	handler := buildTestHandler(jwtV, akV)
+func TestServer_ServicesNonBearerSchemeReturns401NoValidate(t *testing.T) {
+	v := &stubTokenValidator{}
+	handler := buildTestServerHandler(t, v)
+
+	for _, hdr := range []string{"ApiKey-v1 wf-svc_xxx", "Basic dXNlcjpwYXNz", "Bearer "} {
+		req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+		req.Header.Set("Authorization", hdr)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%q: status = %d, want 401", hdr, rr.Code)
+		}
+		if got := rr.Header().Get("WWW-Authenticate"); got != "Bearer" {
+			t.Errorf("%q: WWW-Authenticate = %q, want Bearer", hdr, got)
+		}
+	}
+	if v.callCount.Load() != 0 {
+		t.Errorf("validator called %d times for non-Bearer/empty headers, want 0", v.callCount.Load())
+	}
+}
+
+func TestServer_ServicesValidBearerReturns200(t *testing.T) {
+	v := &stubTokenValidator{}
+	handler := buildTestServerHandler(t, v)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
-	req.Header.Set("Authorization", "ApiKey-v1 wf-svc_xxx")
+	req.Header.Set("Authorization", "Bearer valid-oidc-jwt")
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusOK {
-		body := rr.Body.String()
-		t.Fatalf("status = %d, want 200; body: %s", rr.Code, body)
+		t.Fatalf("status = %d, want 200; body: %s", rr.Code, rr.Body.String())
 	}
 
 	var resp struct {
@@ -105,28 +163,7 @@ func TestServer_ApiKeyV1Routes(t *testing.T) {
 	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if jwtV.callCount.Load() != 0 {
-		t.Errorf("jwt validator called %d times; expected 0 for ApiKey-v1 request", jwtV.callCount.Load())
-	}
-}
-
-// TestServer_BearerForAPIKeyReturns401 verifies that an API key sent under
-// the Bearer scheme is rejected with 401 — no fallthrough to the API-key
-// validator. This is the load-bearing Cluster 3b regression-prevention test.
-func TestServer_BearerForAPIKeyReturns401(t *testing.T) {
-	jwtV := &stubJWTValidator{}
-	akV := &stubAPIKeyValidator{}
-	handler := buildTestHandler(jwtV, akV)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
-	req.Header.Set("Authorization", "Bearer wf-svc_xxx")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 (API key under Bearer must not be accepted)", rr.Code)
-	}
-	if akV.callCount.Load() != 0 {
-		t.Errorf("api-key validator called %d times; expected 0 (no fallthrough)", akV.callCount.Load())
+	if v.callCount.Load() != 1 {
+		t.Errorf("validator callCount = %d, want 1", v.callCount.Load())
 	}
 }

@@ -5,25 +5,23 @@ import (
 	"encoding/json"
 	"net/http"
 
-	auth "github.com/Work-Fort/Passport/go/service-auth"
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// HandleServices returns the service listing (authenticated) or
-// the passport URL (unauthenticated).
-func HandleServices(reg *Registry, passportURL string) http.HandlerFunc {
+// HandleDiscovery returns the fort's public OIDC sign-in configuration.
+func HandleDiscovery(cfg domain.DiscoveryResponse) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		json.NewEncoder(w).Encode(cfg)
+	}
+}
 
-		// Check if the request has an authenticated identity.
-		_, ok := auth.IdentityFromContext(r.Context())
-		if !ok {
-			// Unauthenticated — return passport URL for discovery.
-			json.NewEncoder(w).Encode(map[string]string{
-				"passport_url": passportURL,
-			})
-			return
-		}
-
+// HandleServices returns the cached service listing for authenticated callers.
+func HandleServices(reg *Registry) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"services": reg.Services(),
 		})

@@ -25,7 +25,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "create temp dir: %v\n", err)
 		os.Exit(1)
 	}
-	defer os.RemoveAll(tmpDir)
 
 	binPath := filepath.Join(tmpDir, "pylon")
 
@@ -33,6 +32,7 @@ func TestMain(m *testing.M) {
 	wd, err2 := os.Getwd()
 	if err2 != nil {
 		fmt.Fprintf(os.Stderr, "getwd: %v\n", err2)
+		os.RemoveAll(tmpDir)
 		os.Exit(1)
 	}
 	projectRoot := filepath.Join(wd, "..", "..")
@@ -42,11 +42,14 @@ func TestMain(m *testing.M) {
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "build pylon: %v\n", err)
+		os.RemoveAll(tmpDir)
 		os.Exit(1)
 	}
 
 	pylonBin = binPath
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(tmpDir)
+	os.Exit(code)
 }
 
 // --- Tests ---
@@ -81,6 +84,58 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+func TestDiscovery(t *testing.T) {
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr,
+		harness.WithFortName("example-fort"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	resp, err := http.Get(fmt.Sprintf("http://%s/api/discovery", addr))
+	if err != nil {
+		t.Fatalf("GET /api/discovery: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+	}
+
+	var body struct {
+		Fort string `json:"fort"`
+		OIDC struct {
+			IssuerURL string   `json:"issuer_url"`
+			ClientID  string   `json:"client_id"`
+			Scopes    []string `json:"scopes"`
+		} `json:"oidc"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Fort != "example-fort" {
+		t.Errorf("fort = %q, want example-fort", body.Fort)
+	}
+	if body.OIDC.IssuerURL != d.IssuerURL() {
+		t.Errorf("issuer_url = %q, want %q", body.OIDC.IssuerURL, d.IssuerURL())
+	}
+	if body.OIDC.ClientID != d.ClientID() {
+		t.Errorf("client_id = %q, want %q", body.OIDC.ClientID, d.ClientID())
+	}
+	if len(body.OIDC.Scopes) != 4 || body.OIDC.Scopes[0] != "openid" {
+		t.Errorf("scopes = %v, want default 4 OIDC scopes", body.OIDC.Scopes)
+	}
+}
+
 func TestServices_Unauthenticated(t *testing.T) {
 	addr, err := harness.FreePort()
 	if err != nil {
@@ -98,17 +153,23 @@ func TestServices_Unauthenticated(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusUnauthorized {
 		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
+		t.Fatalf("expected 401, got %d: %s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("WWW-Authenticate = %q, want Bearer", got)
 	}
 
 	var body map[string]string
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
-	if body["passport_url"] == "" {
-		t.Fatal("expected passport_url to be non-empty")
+	if body["error"] != "authentication required" {
+		t.Errorf("error = %q, want authentication required", body["error"])
+	}
+	if body["discovery_url"] != "/api/discovery" {
+		t.Errorf("discovery_url = %q, want /api/discovery", body["discovery_url"])
 	}
 }
 
@@ -141,7 +202,7 @@ func TestServices_Authenticated(t *testing.T) {
 	// Wait for at least one poll cycle to complete.
 	time.Sleep(2 * time.Second)
 
-	token := d.SignJWT("uuid-alice", "alice", "Alice", "user")
+	token := d.SignJWT("uuid-alice", "alice", "Alice")
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 	if err != nil {
@@ -190,6 +251,79 @@ func TestServices_Authenticated(t *testing.T) {
 	}
 }
 
+func TestServices_SeparateProbeURL(t *testing.T) {
+	fakeInternalSvc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"name":    "sharkfin",
+			"label":   "Chat",
+			"route":   "/chat",
+			"display": "nav",
+		})
+	}))
+	defer fakeInternalSvc.Close()
+
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr,
+		harness.WithServiceTargets([]harness.ServiceTarget{
+			{
+				URL:      "https://chat.example.com",
+				ProbeURL: fakeInternalSvc.URL,
+			},
+		}),
+		harness.WithPollInterval("1s"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	time.Sleep(2 * time.Second)
+
+	token := d.SignJWT("uuid-alice", "alice", "Alice")
+	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/services: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, body)
+	}
+
+	var body struct {
+		Services []struct {
+			Name      string `json:"name"`
+			BaseURL   string `json:"base_url"`
+			Connected bool   `json:"connected"`
+			UI        bool   `json:"ui"`
+		} `json:"services"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body.Services) != 1 {
+		t.Fatalf("expected 1 service, got %d", len(body.Services))
+	}
+	svc := body.Services[0]
+	if svc.BaseURL != "https://chat.example.com" {
+		t.Fatalf("base_url = %q, want https://chat.example.com", svc.BaseURL)
+	}
+	if !svc.Connected || !svc.UI {
+		t.Fatalf("expected connected=true ui=true, got %+v", svc)
+	}
+}
+
 func TestServices_InvalidToken(t *testing.T) {
 	addr, err := harness.FreePort()
 	if err != nil {
@@ -201,21 +335,112 @@ func TestServices_InvalidToken(t *testing.T) {
 	}
 	defer d.StopFatal(t)
 
-	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
+	cases := []struct {
+		name string
+		auth string
+	}{
+		{"malformed_bearer", "Bearer garbage"},
+		{"wrong_issuer", "Bearer " + d.SignJWTWithOptions("u1", "https://wrong.example.com", []string{d.ClientID()}, "u1", "U1")},
+		{"wrong_audience", "Bearer " + d.SignJWTWithOptions("u1", d.IssuerURL(), []string{"wrong-client"}, "u1", "U1")},
+		{"legacy_apikey_scheme", "ApiKey-v1 wf_svc-test"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", tc.auth)
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET /api/services: %v", err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusUnauthorized {
+				body, _ := io.ReadAll(resp.Body)
+				t.Fatalf("expected 401, got %d: %s", resp.StatusCode, body)
+			}
+			if got := resp.Header.Get("WWW-Authenticate"); got != "Bearer" {
+				t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+			}
+		})
+	}
+}
+
+func TestServices_JWKSCacheSurvivesIdPOutage(t *testing.T) {
+	cacheFile := filepath.Join(t.TempDir(), "jwks.json")
+
+	addr1, err := harness.FreePort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer garbage")
+	d1, err := harness.StartDaemon(pylonBin, addr1,
+		harness.WithJWKSCacheFile(cacheFile),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
+	token := d1.SignJWT("uuid-alice", "alice", "Alice")
+	deadIssuerURL := d1.IssuerURL()
+
+	// Verify live validation works.
+	req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr1), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
+		d1.StopFatal(t)
 		t.Fatalf("GET /api/services: %v", err)
 	}
-	defer resp.Body.Close()
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		d1.StopFatal(t)
+		t.Fatalf("expected 200 before outage, got %d", resp.StatusCode)
+	}
 
-	if resp.StatusCode != http.StatusUnauthorized {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("expected 401, got %d: %s", resp.StatusCode, body)
+	// Stop the IdP while daemon is running; validation must continue working.
+	d1.StopIdP()
+	req2, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr1), nil)
+	req2.Header.Set("Authorization", "Bearer "+token)
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		d1.StopFatal(t)
+		t.Fatalf("GET /api/services during outage: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		d1.StopFatal(t)
+		t.Fatalf("expected 200 during IdP outage, got %d", resp2.StatusCode)
+	}
+	d1.StopFatal(t)
+
+	// Start a second daemon pointing at the dead issuer URL with the persisted JWKS cache.
+	addr2, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := harness.StartDaemon(pylonBin, addr2,
+		harness.WithOIDCIssuerOverride(deadIssuerURL),
+		harness.WithJWKSCacheFile(cacheFile),
+	)
+	if err != nil {
+		t.Fatalf("StartDaemon with dead IdP + cache file: %v", err)
+	}
+	defer d2.StopFatal(t)
+
+	req3, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr2), nil)
+	req3.Header.Set("Authorization", "Bearer "+token)
+	resp3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatalf("GET /api/services after restart with cached JWKS: %v", err)
+	}
+	defer resp3.Body.Close()
+	if resp3.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp3.Body)
+		t.Fatalf("expected 200 from cached JWKS after restart, got %d: %s", resp3.StatusCode, body)
 	}
 }
 
@@ -246,10 +471,9 @@ func TestServices_267NoUI(t *testing.T) {
 	}
 	defer d.StopFatal(t)
 
-	// Wait for at least one poll cycle.
 	time.Sleep(2 * time.Second)
 
-	token := d.SignJWT("uuid-bob", "bob", "Bob", "user")
+	token := d.SignJWT("uuid-bob", "bob", "Bob")
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 	if err != nil {
@@ -296,7 +520,6 @@ func TestServices_267NoUI(t *testing.T) {
 }
 
 func TestServices_Unreachable(t *testing.T) {
-	// Get a free port that nothing is listening on.
 	deadAddr, err := harness.FreePort()
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +540,7 @@ func TestServices_Unreachable(t *testing.T) {
 
 	time.Sleep(2 * time.Second)
 
-	token := d.SignJWT("uuid-carol", "carol", "Carol", "user")
+	token := d.SignJWT("uuid-carol", "carol", "Carol")
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 	if err != nil {
@@ -356,7 +579,6 @@ func TestServices_Unreachable(t *testing.T) {
 }
 
 func TestServices_5xxError(t *testing.T) {
-	// Service that responds with 500 Internal Server Error.
 	fakeSvc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte("internal error"))
@@ -378,7 +600,7 @@ func TestServices_5xxError(t *testing.T) {
 
 	time.Sleep(2 * time.Second)
 
-	token := d.SignJWT("uuid-dave", "dave", "Dave", "user")
+	token := d.SignJWT("uuid-dave", "dave", "Dave")
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 	if err != nil {
@@ -408,7 +630,6 @@ func TestServices_5xxError(t *testing.T) {
 	}
 
 	svc := body.Services[0]
-	// Server responded (connected=true) but with an error, not a health manifest
 	if !svc.Connected {
 		t.Fatal("expected connected=true for 5xx service (server responded)")
 	}
@@ -417,88 +638,7 @@ func TestServices_5xxError(t *testing.T) {
 	}
 }
 
-// TestPylon_ApiKeyV1AcceptedAtServices verifies that a valid API key under
-// the ApiKey-v1 scheme is accepted at /api/services and returns 200 with
-// the service listing. This covers the new scheme-dispatch behavior added
-// to close Cluster 3b at Pylon's daemon boundary.
-func TestPylon_ApiKeyV1AcceptedAtServices(t *testing.T) {
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.StopFatal(t)
-
-	apiKey := d.MintServiceAPIKey("test-service")
-	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "ApiKey-v1 "+apiKey)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET /api/services: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
-
-	wwwAuth := resp.Header.Get("WWW-Authenticate")
-	_ = wwwAuth // presence checked in negative test; not emitted on 200
-}
-
-// TestPylon_BearerForAPIKeyReturns401AndDoesNotVerify verifies that an API
-// key sent under the Bearer scheme is rejected with 401 AND triggers no call
-// to verify-api-key on the Passport stub. This is the load-bearing Cluster 3b
-// regression-prevention test: no cross-scheme fallthrough at the daemon boundary.
-func TestPylon_BearerForAPIKeyReturns401AndDoesNotVerify(t *testing.T) {
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.StopFatal(t)
-
-	apiKey := d.MintServiceAPIKey("test-service")
-	beforeCount := d.APIKeyVerifyCount()
-
-	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey) // wrong scheme for an API key
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET /api/services: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusUnauthorized {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("status = %d, want 401 (API key under Bearer must not be accepted); body: %s", resp.StatusCode, body)
-	}
-	if got := d.APIKeyVerifyCount(); got != beforeCount {
-		t.Errorf("verify-api-key called %d→%d times; expected no advance (no fallthrough)", beforeCount, got)
-	}
-	if got := resp.Header.Get("WWW-Authenticate"); got != "Bearer, ApiKey-v1" {
-		t.Errorf("WWW-Authenticate = %q, want %q", got, "Bearer, ApiKey-v1")
-	}
-}
-
 func TestServices_Timeout(t *testing.T) {
-	// Start a server that accepts connections but never responds,
-	// causing the prober's 5-second timeout to fire.
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -506,14 +646,12 @@ func TestServices_Timeout(t *testing.T) {
 	defer listener.Close()
 	hangAddr := listener.Addr().String()
 
-	// Accept connections in background but never write a response.
 	go func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			// Hold the connection open — never respond.
 			go func(c net.Conn) {
 				buf := make([]byte, 1024)
 				for {
@@ -539,10 +677,9 @@ func TestServices_Timeout(t *testing.T) {
 	}
 	defer d.StopFatal(t)
 
-	// Wait for the prober's 5s timeout + poll cycle.
 	time.Sleep(8 * time.Second)
 
-	token := d.SignJWT("uuid-eve", "eve", "Eve", "user")
+	token := d.SignJWT("uuid-eve", "eve", "Eve")
 
 	req, err := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 	if err != nil {

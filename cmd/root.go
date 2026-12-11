@@ -28,14 +28,14 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
-		ll := viper.GetString("log-level")
-		if ll == "disabled" {
+		logLevel := viper.GetString("log-level")
+		if logLevel == "disabled" {
 			log.SetOutput(io.Discard)
 			return nil
 		}
 
 		var level log.Level
-		switch ll {
+		switch logLevel {
 		case "debug":
 			level = log.DebugLevel
 		case "info":
@@ -48,13 +48,19 @@ var rootCmd = &cobra.Command{
 			level = log.DebugLevel
 		}
 
-		logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-		if err != nil {
-			return fmt.Errorf("open log file: %w", err)
+		var out io.Writer
+		if viper.GetBool("log-stderr") {
+			out = os.Stderr
+		} else {
+			logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
+			f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+			if err != nil {
+				return fmt.Errorf("open log file: %w", err)
+			}
+			out = f
 		}
 
-		logger := log.NewWithOptions(f, log.Options{
+		logger := log.NewWithOptions(out, log.Options{
 			ReportTimestamp: true,
 			TimeFormat:      "2006-01-02T15:04:05.000Z07:00",
 			Level:           level,
@@ -79,6 +85,10 @@ func init() {
 
 	rootCmd.PersistentFlags().StringP("log-level", "l", "debug",
 		"Log level: disabled, debug, info, warn, error")
+	rootCmd.PersistentFlags().Bool("log-stderr", false,
+		"Write JSON logs to stderr instead of the state log file")
+	rootCmd.PersistentFlags().String("config", "",
+		"Path to YAML config file (overrides XDG config search)")
 
 	if err := config.BindFlags(rootCmd.PersistentFlags()); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %s\n", err)

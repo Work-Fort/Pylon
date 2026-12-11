@@ -15,17 +15,40 @@ import (
 
 // --- Daemon ---
 
+// ServiceTarget configures a service URL and optional internal probe URL.
+type ServiceTarget struct {
+	URL      string
+	ProbeURL string
+}
+
 type daemonConfig struct {
-	serviceURLs  []string
-	pollInterval string
+	targets            []ServiceTarget
+	pollInterval       string
+	fortName           string
+	audiences          string
+	scopes             string
+	jwksCacheFile      string
+	oidcIssuerOverride string
 }
 
 // DaemonOption configures the daemon process.
 type DaemonOption func(*daemonConfig)
 
-// WithServices configures the service URLs to write into the config file.
+// WithServices configures service URLs to write into the config file.
 func WithServices(urls []string) DaemonOption {
-	return func(c *daemonConfig) { c.serviceURLs = urls }
+	return func(c *daemonConfig) {
+		c.targets = make([]ServiceTarget, len(urls))
+		for i, u := range urls {
+			c.targets[i] = ServiceTarget{URL: u}
+		}
+	}
+}
+
+// WithServiceTargets configures service URLs and optional separate probe URLs.
+func WithServiceTargets(targets []ServiceTarget) DaemonOption {
+	return func(c *daemonConfig) {
+		c.targets = append([]ServiceTarget(nil), targets...)
+	}
 }
 
 // WithPollInterval configures the poll interval flag.
@@ -33,20 +56,44 @@ func WithPollInterval(d string) DaemonOption {
 	return func(c *daemonConfig) { c.pollInterval = d }
 }
 
-// Daemon wraps a running pylon daemon process.
-type Daemon struct {
-	cmd               *exec.Cmd
-	addr              string
-	xdgDir            string
-	stderrFile        *os.File // *os.File (not bytes.Buffer) — see hardening notes
-	stubStop          func()
-	signJWT           func(id, username, displayName, userType string) string
-	apiKeyVerifyCount func() int32
+// WithFortName configures the --fort-name flag.
+func WithFortName(name string) DaemonOption {
+	return func(c *daemonConfig) { c.fortName = name }
 }
 
-// StartDaemon builds a config file, starts the JWKS stub, and launches the
-// pylon daemon binary as a subprocess. It waits for the daemon to accept TCP
-// connections before returning.
+// WithAudiences configures the --oidc-audiences flag.
+func WithAudiences(auds string) DaemonOption {
+	return func(c *daemonConfig) { c.audiences = auds }
+}
+
+// WithScopes configures the --oidc-scopes flag.
+func WithScopes(scopes string) DaemonOption {
+	return func(c *daemonConfig) { c.scopes = scopes }
+}
+
+// WithJWKSCacheFile configures the --jwks-cache-file flag.
+func WithJWKSCacheFile(path string) DaemonOption {
+	return func(c *daemonConfig) { c.jwksCacheFile = path }
+}
+
+// WithOIDCIssuerOverride overrides the OIDC issuer URL (skipping starting a new stub).
+func WithOIDCIssuerOverride(issuerURL string) DaemonOption {
+	return func(c *daemonConfig) { c.oidcIssuerOverride = issuerURL }
+}
+
+// Daemon wraps a running pylon daemon process.
+type Daemon struct {
+	cmd        *exec.Cmd
+	addr       string
+	xdgDir     string
+	stderrFile *os.File // *os.File (not bytes.Buffer) — see hardening notes
+	stub       *OIDCStub
+	issuerURL  string
+}
+
+// StartDaemon builds a config file, starts the OIDC stub (unless overridden),
+// and launches the pylon daemon binary as a subprocess. It waits for the
+// daemon to accept TCP connections before returning.
 func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	cfg := &daemonConfig{
 		pollInterval: "10s",
@@ -55,58 +102,83 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 		o(cfg)
 	}
 
-	// Start JWKS stub server before the daemon so the initial JWKS fetch succeeds.
-	stubAddr, stubStop, signJWT, apiKeyVerifyCount := StartJWKSStub()
+	var stub *OIDCStub
+	issuerURL := cfg.oidcIssuerOverride
+	if issuerURL == "" {
+		stub = StartOIDCStub()
+		issuerURL = stub.IssuerURL()
+	}
+
+	stopStub := func() {
+		if stub != nil {
+			stub.Stop()
+		}
+	}
 
 	xdgDir, err := os.MkdirTemp("", "pylon-e2e-*")
 	if err != nil {
-		stubStop()
+		stopStub()
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
 
-	// Write config.yaml with service URLs into the temp config dir.
+	// Write config.yaml with service targets into the temp config dir.
 	configDir := filepath.Join(xdgDir, "config", "pylon")
 	if err := os.MkdirAll(configDir, 0755); err != nil {
 		os.RemoveAll(xdgDir)
-		stubStop()
+		stopStub()
 		return nil, fmt.Errorf("create config dir: %w", err)
 	}
 
-	if len(cfg.serviceURLs) > 0 {
+	if len(cfg.targets) > 0 {
 		var buf bytes.Buffer
 		buf.WriteString("services:\n")
-		for _, u := range cfg.serviceURLs {
-			buf.WriteString(fmt.Sprintf("  - url: %q\n", u))
+		for _, t := range cfg.targets {
+			buf.WriteString(fmt.Sprintf("  - url: %q\n", t.URL))
+			if t.ProbeURL != "" {
+				buf.WriteString(fmt.Sprintf("    probe_url: %q\n", t.ProbeURL))
+			}
 		}
 		configPath := filepath.Join(configDir, "config.yaml")
 		if err := os.WriteFile(configPath, buf.Bytes(), 0644); err != nil {
 			os.RemoveAll(xdgDir)
-			stubStop()
+			stopStub()
 			return nil, fmt.Errorf("write config: %w", err)
 		}
 	}
 
-	// Parse host:port from addr for --bind and --port flags.
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		os.RemoveAll(xdgDir)
-		stubStop()
+		stopStub()
 		return nil, fmt.Errorf("parse addr %q: %w", addr, err)
 	}
 
 	args := []string{
 		"daemon",
-		"--passport-url", "http://" + stubAddr,
+		"--oidc-issuer", issuerURL,
+		"--oidc-client-id", defaultClientID,
 		"--bind", host,
 		"--port", portStr,
 		"--log-level", "disabled",
 		"--poll-interval", cfg.pollInterval,
 	}
+	if cfg.fortName != "" {
+		args = append(args, "--fort-name", cfg.fortName)
+	}
+	if cfg.audiences != "" {
+		args = append(args, "--oidc-audiences", cfg.audiences)
+	}
+	if cfg.scopes != "" {
+		args = append(args, "--oidc-scopes", cfg.scopes)
+	}
+	if cfg.jwksCacheFile != "" {
+		args = append(args, "--jwks-cache-file", cfg.jwksCacheFile)
+	}
 
 	stderrFile, err := os.CreateTemp("", "pylon-e2e-stderr-*")
 	if err != nil {
 		os.RemoveAll(xdgDir)
-		stubStop()
+		stopStub()
 		return nil, fmt.Errorf("create stderr temp file: %w", err)
 	}
 
@@ -129,7 +201,7 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 		stderrFile.Close()
 		os.Remove(stderrFile.Name())
 		os.RemoveAll(xdgDir)
-		stubStop()
+		stopStub()
 		return nil, fmt.Errorf("start daemon: %w", err)
 	}
 
@@ -139,13 +211,12 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 		if err == nil {
 			conn.Close()
 			return &Daemon{
-				cmd:               cmd,
-				addr:              addr,
-				xdgDir:            xdgDir,
-				stderrFile:        stderrFile,
-				stubStop:          stubStop,
-				signJWT:           signJWT,
-				apiKeyVerifyCount: apiKeyVerifyCount,
+				cmd:        cmd,
+				addr:       addr,
+				xdgDir:     xdgDir,
+				stderrFile: stderrFile,
+				stub:       stub,
+				issuerURL:  issuerURL,
 			}, nil
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -157,7 +228,7 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	stderrFile.Close()
 	os.Remove(stderrFile.Name())
 	os.RemoveAll(xdgDir)
-	stubStop()
+	stopStub()
 	return nil, fmt.Errorf("daemon did not become ready on %s", addr)
 }
 
@@ -167,24 +238,27 @@ func (d *Daemon) Addr() string { return d.addr }
 // XDGDir returns the temporary XDG directory.
 func (d *Daemon) XDGDir() string { return d.xdgDir }
 
-// SignJWT creates a signed JWT with the given identity claims.
-// The token is valid for 1 hour and signed with the JWKS stub's private key.
-func (d *Daemon) SignJWT(id, username, displayName, userType string) string {
-	return d.signJWT(id, username, displayName, userType)
+// IssuerURL returns the OIDC issuer URL configured for this daemon.
+func (d *Daemon) IssuerURL() string { return d.issuerURL }
+
+// ClientID returns the OIDC client ID configured for this daemon.
+func (d *Daemon) ClientID() string { return defaultClientID }
+
+// StopIdP shuts down the OIDC stub server early (to simulate an IdP outage).
+func (d *Daemon) StopIdP() {
+	if d.stub != nil {
+		d.stub.Stop()
+	}
 }
 
-// MintServiceAPIKey returns a service API key string that the JWKS stub will
-// accept. The stub accepts any key with the "wf_" prefix, so any value
-// generated here is deterministically valid for the lifetime of this daemon.
-func (d *Daemon) MintServiceAPIKey(name string) string {
-	return "wf_svc-" + name
+// SignJWT creates a signed OIDC JWT valid for this daemon's OIDC stub.
+func (d *Daemon) SignJWT(sub, username, displayName string) string {
+	return d.stub.SignJWT(sub, username, displayName)
 }
 
-// APIKeyVerifyCount returns the total number of POST /v1/verify-api-key calls
-// received by the JWKS stub since it started. Use this to assert that the
-// API-key validator was (or was not) called for a given request.
-func (d *Daemon) APIKeyVerifyCount() int32 {
-	return d.apiKeyVerifyCount()
+// SignJWTWithOptions creates a signed OIDC JWT with custom issuer and audience claims.
+func (d *Daemon) SignJWTWithOptions(sub, iss string, aud []string, username, displayName string) string {
+	return d.stub.SignJWTWithOptions(sub, iss, aud, username, displayName)
 }
 
 // StopFatal stops the daemon and fails the test if a data race was
@@ -200,17 +274,16 @@ func (d *Daemon) StopFatal(t testing.TB) {
 	}
 }
 
-// Stop gracefully stops the daemon, JWKS stub, and cleans up the
+// Stop gracefully stops the daemon, OIDC stub, and cleans up the
 // temp directory. Sends SIGTERM to the daemon's process group, waits
 // up to 5s, then SIGKILLs the group. Returns the captured
 // stdout+stderr bytes (read after cmd.Wait so teardown writes are
 // included) alongside the wait error.
 func (d *Daemon) Stop() ([]byte, error) {
-	if d.stubStop != nil {
-		d.stubStop()
+	if d.stub != nil {
+		d.stub.Stop()
 	}
 	if d.cmd.Process == nil {
-		// Drain stderr file even if process is gone, for symmetry.
 		var stderrBytes []byte
 		if d.stderrFile != nil {
 			stderrBytes, _ = os.ReadFile(d.stderrFile.Name())
@@ -233,8 +306,6 @@ func (d *Daemon) Stop() ([]byte, error) {
 	}
 	var stderrBytes []byte
 	if d.stderrFile != nil {
-		// Read AFTER cmd.Wait so any teardown writes (panics, defer
-		// flushes, race-detector output) are captured.
 		stderrBytes, _ = os.ReadFile(d.stderrFile.Name())
 		d.stderrFile.Close()
 		os.Remove(d.stderrFile.Name())

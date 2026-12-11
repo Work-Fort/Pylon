@@ -35,8 +35,12 @@ func TestRegistry_Poll(t *testing.T) {
 		},
 	}}
 
-	urls := []string{"http://svc-a:3000", "http://svc-b:4000", "http://svc-c:5000"}
-	reg := daemon.NewRegistry(prober, urls)
+	targets := []domain.ServiceTarget{
+		{URL: "http://svc-a:3000"},
+		{URL: "http://svc-b:4000"},
+		{URL: "http://svc-c:5000"},
+	}
+	reg := daemon.NewRegistry(prober, targets)
 	reg.Poll(context.Background())
 
 	services := reg.Services()
@@ -73,6 +77,36 @@ func TestRegistry_Poll(t *testing.T) {
 	}
 }
 
+func TestRegistry_SeparateProbeURL(t *testing.T) {
+	prober := &fakeProber{results: map[string]domain.ProbeResult{
+		"http://sharkfin-internal:8080": {
+			Manifest:  domain.HealthManifest{Name: "sharkfin", Label: "Chat", Route: "/chat", Display: "nav"},
+			Connected: true,
+			UI:        true,
+		},
+	}}
+
+	targets := []domain.ServiceTarget{
+		{
+			URL:      "https://chat.example.com",
+			ProbeURL: "http://sharkfin-internal:8080",
+		},
+	}
+	reg := daemon.NewRegistry(prober, targets)
+	reg.Poll(context.Background())
+
+	services := reg.Services()
+	if len(services) != 1 {
+		t.Fatalf("got %d services, want 1", len(services))
+	}
+	if !services[0].Connected || !services[0].UI {
+		t.Fatalf("expected connected=true ui=true, got %+v", services[0])
+	}
+	if services[0].BaseURL != "https://chat.example.com" {
+		t.Errorf("base_url = %q, want https://chat.example.com", services[0].BaseURL)
+	}
+}
+
 func TestRegistry_StartStop(t *testing.T) {
 	prober := &fakeProber{results: map[string]domain.ProbeResult{
 		"http://svc:3000": {
@@ -82,7 +116,7 @@ func TestRegistry_StartStop(t *testing.T) {
 		},
 	}}
 
-	reg := daemon.NewRegistry(prober, []string{"http://svc:3000"})
+	reg := daemon.NewRegistry(prober, []domain.ServiceTarget{{URL: "http://svc:3000"}})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go reg.Start(ctx, 50*time.Millisecond)
