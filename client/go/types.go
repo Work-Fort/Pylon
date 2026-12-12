@@ -14,6 +14,8 @@ type Service struct {
 	Display          string   `json:"display"`
 	WSPaths          []string `json:"ws_paths"`
 	NotificationPath *string  `json:"notification_path,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	UIHash           string   `json:"ui_hash,omitempty"`
 }
 
 // OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.

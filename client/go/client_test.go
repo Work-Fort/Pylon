@@ -67,6 +67,8 @@ func TestServices_Success(t *testing.T) {
 					"ui":        true,
 					"connected": true,
 					"display":   "nav",
+					"version":   "v0.40.0",
+					"ui_hash":   "6a67c23a63640655",
 				},
 				{
 					"name":      "hive",
@@ -95,6 +97,9 @@ func TestServices_Success(t *testing.T) {
 	}
 	if services[0].BaseURL != "https://chat.example.com" {
 		t.Errorf("base_url = %q", services[0].BaseURL)
+	}
+	if services[0].Version != "v0.40.0" || services[0].UIHash != "6a67c23a63640655" {
+		t.Errorf("version/ui_hash = %q/%q", services[0].Version, services[0].UIHash)
 	}
 }
 
