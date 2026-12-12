@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 #MISE description="Run end-to-end tests"
 #MISE depends=["build:dev"]
 #MISE dir="tests/e2e"
