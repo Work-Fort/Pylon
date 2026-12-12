@@ -56,6 +56,7 @@ func (p *Prober) Probe(ctx context.Context, targetURL string) domain.ProbeResult
 	if err != nil {
 		return domain.ProbeResult{}
 	}
+	req.Header.Set("Cache-Control", "no-cache")
 
 	resp, err := p.client.Do(req)
 	if err != nil {

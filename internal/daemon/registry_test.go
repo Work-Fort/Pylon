@@ -190,6 +190,8 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 						Display:          "menu",
 						WSPaths:          []string{"/ws", "/events"},
 						NotificationPath: &notif1,
+						Version:          "v0.1.0",
+						UIHash:           "aaa1111122222222",
 					},
 					Connected: true,
 					UI:        true,
@@ -205,6 +207,8 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 						Display:          "nav",
 						WSPaths:          []string{"/ws"},
 						NotificationPath: &notif2,
+						Version:          "v0.2.0",
+						UIHash:           "bbb3333344444444",
 					},
 					Connected: true,
 					UI:        true,
@@ -221,6 +225,9 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 	if !got.Connected || !got.UI || got.Name != "nexus" || got.Display != "menu" || len(got.WSPaths) != 2 {
 		t.Fatalf("poll 1 unexpected: %+v", got)
 	}
+	if got.Version != "v0.1.0" || got.UIHash != "aaa1111122222222" {
+		t.Fatalf("poll 1 version/ui_hash = %q/%q", got.Version, got.UIHash)
+	}
 
 	// Poll 2: offline — Connected/UI flip false, manifest fields preserved.
 	state = "offline"
@@ -231,6 +238,9 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 	}
 	if got.Name != "nexus" || got.Label != "Nexus" || got.Route != "/nexus" || got.Display != "menu" {
 		t.Fatalf("poll 2 lost manifest metadata: %+v", got)
+	}
+	if got.Version != "v0.1.0" || got.UIHash != "aaa1111122222222" {
+		t.Fatalf("poll 2 lost version/ui_hash: %q/%q", got.Version, got.UIHash)
 	}
 	if len(got.WSPaths) != 2 || got.WSPaths[0] != "/ws" || got.WSPaths[1] != "/events" {
 		t.Fatalf("poll 2 lost ws_paths: %v", got.WSPaths)
@@ -245,6 +255,9 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 	got = reg.Services()[0]
 	if !got.Connected || !got.UI || got.Label != "Nexus Cluster" || got.Display != "nav" || len(got.WSPaths) != 1 {
 		t.Fatalf("poll 3 unexpected: %+v", got)
+	}
+	if got.Version != "v0.2.0" || got.UIHash != "bbb3333344444444" {
+		t.Fatalf("poll 3 version/ui_hash = %q/%q", got.Version, got.UIHash)
 	}
 	if got.NotificationPath == nil || *got.NotificationPath != notif2 {
 		t.Fatalf("poll 3 notification_path = %v, want %q", got.NotificationPath, notif2)

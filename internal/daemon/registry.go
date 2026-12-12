@@ -124,6 +124,8 @@ func (r *Registry) Poll(ctx context.Context) {
 			Display:          display,
 			WSPaths:          manifest.WSPaths,
 			NotificationPath: manifest.NotificationPath,
+			Version:          manifest.Version,
+			UIHash:           manifest.UIHash,
 		}
 	}
 	r.services = entries

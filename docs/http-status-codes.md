@@ -38,9 +38,14 @@ manifest:
   "admin_only": false,
   "display": "nav",
   "ws_paths": [],
-  "notification_path": null
+  "notification_path": null,
+  "version": "v0.1.0",
+  "ui_hash": "0123456789abcdef"
 }
 ```
+
+Optional `version` and `ui_hash` strings are forwarded directly into
+`/api/services` entries (omitted when empty) and cached across disconnects.
 
 ## Public Sign-In Discovery: Pylon → Scope
 

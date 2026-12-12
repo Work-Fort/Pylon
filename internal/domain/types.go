@@ -11,6 +11,8 @@ type HealthManifest struct {
 	Display          string   `json:"display"`
 	WSPaths          []string `json:"ws_paths"`
 	NotificationPath *string  `json:"notification_path,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	UIHash           string   `json:"ui_hash,omitempty"`
 }
 
 // ProbeResult is the outcome of probing a single service.
@@ -33,6 +35,8 @@ type ServiceEntry struct {
 	Display          string   `json:"display"`
 	WSPaths          []string `json:"ws_paths"`
 	NotificationPath *string  `json:"notification_path,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	UIHash           string   `json:"ui_hash,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.

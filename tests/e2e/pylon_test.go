@@ -415,6 +415,8 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 			"route":    "/nexus",
 			"display":  "menu",
 			"ws_paths": []string{"/ws"},
+			"version":  "v0.1.0",
+			"ui_hash":  "abcdef0123456789",
 		})
 	}))
 
@@ -439,7 +441,7 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 	time.Sleep(2 * time.Second)
 
 	token := d.SignJWT("uuid-alice", "alice", "Alice")
-	query := func() (name, label, route, display string, wsPaths []string, connected, ui bool) {
+	query := func() (name, label, route, display, version, uiHash string, wsPaths []string, connected, ui bool) {
 		req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
@@ -453,6 +455,8 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 				Label     string   `json:"label"`
 				Route     string   `json:"route"`
 				Display   string   `json:"display"`
+				Version   string   `json:"version"`
+				UIHash    string   `json:"ui_hash"`
 				WSPaths   []string `json:"ws_paths"`
 				Connected bool     `json:"connected"`
 				UI        bool     `json:"ui"`
@@ -465,24 +469,24 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 			t.Fatalf("expected 1 service, got %d", len(body.Services))
 		}
 		s := body.Services[0]
-		return s.Name, s.Label, s.Route, s.Display, s.WSPaths, s.Connected, s.UI
+		return s.Name, s.Label, s.Route, s.Display, s.Version, s.UIHash, s.WSPaths, s.Connected, s.UI
 	}
 
-	name, label, route, display, wsPaths, connected, ui := query()
-	if !connected || !ui || name != "nexus" || display != "menu" || len(wsPaths) != 1 {
-		t.Fatalf("online check failed: conn=%v ui=%v name=%q display=%q ws=%v", connected, ui, name, display, wsPaths)
+	name, label, route, display, version, uiHash, wsPaths, connected, ui := query()
+	if !connected || !ui || name != "nexus" || display != "menu" || version != "v0.1.0" || uiHash != "abcdef0123456789" || len(wsPaths) != 1 {
+		t.Fatalf("online check failed: conn=%v ui=%v name=%q display=%q ver=%q hash=%q ws=%v", connected, ui, name, display, version, uiHash, wsPaths)
 	}
 
 	// Shut down the fake service and wait for the next poll cycle.
 	fakeSvc.Close()
 	time.Sleep(2 * time.Second)
 
-	name, label, route, display, wsPaths, connected, ui = query()
+	name, label, route, display, version, uiHash, wsPaths, connected, ui = query()
 	if connected || ui {
 		t.Fatalf("offline check expected connected=false ui=false, got connected=%v ui=%v", connected, ui)
 	}
-	if name != "nexus" || label != "Nexus" || route != "/nexus" || display != "menu" || len(wsPaths) != 1 || wsPaths[0] != "/ws" {
-		t.Fatalf("offline check lost cached manifest fields: name=%q label=%q route=%q display=%q ws=%v", name, label, route, display, wsPaths)
+	if name != "nexus" || label != "Nexus" || route != "/nexus" || display != "menu" || version != "v0.1.0" || uiHash != "abcdef0123456789" || len(wsPaths) != 1 || wsPaths[0] != "/ws" {
+		t.Fatalf("offline check lost cached manifest fields: name=%q label=%q route=%q display=%q ver=%q hash=%q ws=%v", name, label, route, display, version, uiHash, wsPaths)
 	}
 }
 

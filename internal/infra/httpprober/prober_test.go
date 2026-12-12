@@ -20,6 +20,9 @@ func TestProbe_Healthy(t *testing.T) {
 		if r.URL.Path != "/ui/health" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
 		}
+		if got := r.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("Cache-Control = %q, want no-cache", got)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"name":              "sharkfin",
@@ -28,6 +31,8 @@ func TestProbe_Healthy(t *testing.T) {
 			"display":           "nav",
 			"ws_paths":          []string{"/ws"},
 			"notification_path": "/notifications/subscribe",
+			"version":           "v0.40.0",
+			"ui_hash":           "6a67c23a63640655",
 		})
 	}))
 	defer srv.Close()
@@ -46,6 +51,12 @@ func TestProbe_Healthy(t *testing.T) {
 	}
 	if result.Manifest.Display != "nav" {
 		t.Errorf("display = %q, want nav", result.Manifest.Display)
+	}
+	if result.Manifest.Version != "v0.40.0" {
+		t.Errorf("version = %q, want v0.40.0", result.Manifest.Version)
+	}
+	if result.Manifest.UIHash != "6a67c23a63640655" {
+		t.Errorf("ui_hash = %q, want 6a67c23a63640655", result.Manifest.UIHash)
 	}
 }
 
