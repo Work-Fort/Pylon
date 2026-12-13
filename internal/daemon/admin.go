@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// Admin applies the runtime store to the live registry and discovery document
+// and serves the management API. One Admin is shared by all listeners.
+type Admin struct {
+	store     domain.Store
+	registry  *Registry
+	bootstrap []domain.PrincipalRef
+
+	// writeMu serialises mutations with the reload that follows them, so an
+	// older snapshot can never overwrite a newer one.
+	writeMu sync.Mutex
+
+	mu       sync.RWMutex
+	fortName string
+}
+
+// NewAdmin creates the management layer. bootstrap principals are permanent
+// super admins that the API cannot remove.
+func NewAdmin(store domain.Store, registry *Registry, bootstrap []domain.PrincipalRef) *Admin {
+	return &Admin{store: store, registry: registry, bootstrap: bootstrap}
+}
+
+// Load applies the stored services and settings to the running daemon.
+func (a *Admin) Load(ctx context.Context) error {
+	settings, err := a.store.GetSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	if err := a.applySettings(settings); err != nil {
+		return fmt.Errorf("apply settings: %w", err)
+	}
+	return a.reloadServices(ctx)
+}
+
+// FortName returns the live fort display name.
+func (a *Admin) FortName() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.fortName
+}
+
+// ParseSettingDuration parses a setting that must be a positive Go duration.
+func ParseSettingDuration(name, value string) (time.Duration, error) {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", name, value, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: must be positive", name, value)
+	}
+	return d, nil
+}
+
+func (a *Admin) applySettings(s domain.Settings) error {
+	poll, err := ParseSettingDuration("poll_interval", s.PollInterval)
+	if err != nil {
+		return err
+	}
+	timeout, err := ParseSettingDuration("probe_timeout", s.ProbeTimeout)
+	if err != nil {
+		return err
+	}
+	a.registry.SetPollInterval(poll)
+	a.registry.SetProbeTimeout(timeout)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fortName = s.FortName
+	return nil
+}
+
+func (a *Admin) reloadServices(ctx context.Context) error {
+	records, err := a.store.ListServices(ctx)
+	if err != nil {
+		return fmt.Errorf("load services: %w", err)
+	}
+	targets := make([]domain.ServiceTarget, len(records))
+	for i, r := range records {
+		targets[i] = r.Target()
+	}
+	a.registry.SetTargets(targets)
+	return nil
+}
+
+// role resolves the caller's authorization tier from the current policy.
+func (a *Admin) role(ctx context.Context, claims domain.Claims) (domain.Role, error) {
+	grants, err := a.store.ListGrants(ctx)
+	if err != nil {
+		return domain.RoleNone, err
+	}
+	members, err := a.store.ListGroupMembers(ctx)
+	if err != nil {
+		return domain.RoleNone, err
+	}
+	return domain.ResolveRole(claims, a.bootstrap, grants, members), nil
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package client
 
+import "time"
+
 // Service represents a discovered WorkFort service.
 type Service struct {
 	Name             string   `json:"name"`
@@ -34,4 +36,68 @@ type Discovery struct {
 // servicesResponse is the JSON envelope returned by GET /api/services.
 type servicesResponse struct {
 	Services []Service `json:"services"`
+}
+
+// ServiceSpec is the writable part of a configured service. Only URL is
+// required.
+type ServiceSpec struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	ProbeURL   string `json:"probe_url"`
+	HealthPath string `json:"health_path"`
+	Label      string `json:"label"`
+	Route      string `json:"route"`
+	Display    string `json:"display"`
+}
+
+// ServiceRecord is a configured service in the catalog.
+type ServiceRecord struct {
+	ID string `json:"id"`
+	ServiceSpec
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Settings holds Pylon's runtime settings. Durations are Go duration strings.
+type Settings struct {
+	FortName     string `json:"fort_name"`
+	PollInterval string `json:"poll_interval"`
+	ProbeTimeout string `json:"probe_timeout"`
+}
+
+// SettingsPatch is a partial settings update; nil fields are left unchanged.
+type SettingsPatch struct {
+	FortName     *string `json:"fort_name,omitempty"`
+	PollInterval *string `json:"poll_interval,omitempty"`
+	ProbeTimeout *string `json:"probe_timeout,omitempty"`
+}
+
+// Grant binds a principal to a role ("operator" or "super_admin").
+type Grant struct {
+	ID            string    `json:"id"`
+	PrincipalType string    `json:"principal_type"`
+	Principal     string    `json:"principal"`
+	Role          string    `json:"role"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// PrincipalRef names a principal.
+type PrincipalRef struct {
+	PrincipalType string `json:"principal_type"`
+	Principal     string `json:"principal"`
+}
+
+// PolicyGrants is the grant listing. BootstrapAdmins are permanent super admins
+// configured at startup.
+type PolicyGrants struct {
+	Grants          []Grant        `json:"grants"`
+	BootstrapAdmins []PrincipalRef `json:"bootstrap_admins"`
+}
+
+// GroupMember is a locally managed group membership.
+type GroupMember struct {
+	Group         string    `json:"group"`
+	PrincipalType string    `json:"principal_type"`
+	Principal     string    `json:"principal"`
+	CreatedAt     time.Time `json:"created_at"`
 }

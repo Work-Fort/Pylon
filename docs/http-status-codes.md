@@ -5,9 +5,10 @@ Pylon, and Scope. It is the single source of truth for this contract.
 
 ## Inbound: Services → Pylon
 
-Pylon polls each service at `GET /ui/health` by default. Services can be
-configured in YAML (`services:`) or `PYLON_SERVICES` (comma-separated
-`<url>[|<probe_url>[|<health_path>[|<name>]]]`).
+Pylon polls each service at `GET /ui/health` by default. The service catalog
+lives in Pylon's database and is changed through the management API below.
+YAML (`services:`) or `PYLON_SERVICES` (comma-separated
+`<url>[|<probe_url>[|<health_path>[|<name>]]]`) only seed an empty database.
 
 - If `probe_url` is set, Pylon probes `probe_url` internally while advertising
   `url` as `base_url` in `/api/services`.
@@ -80,3 +81,81 @@ Scope (or any monitoring tool) can check Pylon itself at
 | Status | Meaning |
 |--------|---------|
 | 200    | Healthy |
+
+## Runtime store
+
+Services, settings and policy are stored in SQLite (`--db-path` / `--db`,
+default `<XDG_STATE_HOME>/pylon/pylon.db`). Keep that path on persistent
+storage.
+
+The first start against a new database seeds it from the startup
+configuration: the `services` list, `--fort-name`, `--poll-interval`,
+`--probe-timeout`, and an `operator` grant for `group:agent-operations`. Later
+starts ignore those values, so deleting every service does not bring the
+seeded ones back.
+
+## Listeners and authentication
+
+| Listener | Enabled by | Authentication |
+|----------|------------|----------------|
+| Public HTTP (`--bind`, `--port`) | always | OIDC bearer JWT, except `/v1/health` and `/api/discovery` |
+| Mutual TLS | `--mtls-addr`, or `--mtls-port` on `--bind` | Client certificate chaining to `--mtls-ca-cert` (alias `--mtls-client-ca`), except `/v1/health` |
+
+The mutual TLS listener also needs `--mtls-cert` and `--mtls-key`; renewed
+files are picked up without a restart. It requires TLS 1.2 or later and a
+client certificate on every connection, including health checks. With
+`--mtls-san-suffix .agents.example.com`, the caller is the single DNS label
+before that suffix (`ci.agents.example.com` is `ci`); without it, the
+certificate common name. A certificate with no usable identity gets `401`
+(without `WWW-Authenticate`).
+
+## Roles
+
+| Role | Allows | Held by |
+|------|--------|---------|
+| any authenticated caller | `GET /api/services` | everyone who passes authentication |
+| `operator` | plus `/api/admin/services*`, `/api/admin/settings` | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*` | `--bootstrap-admin` and `super_admin` grants |
+
+A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
+certificate name, or a `group`. `user` and `mtls` never match each other.
+Groups come from the OIDC `groups` claim and from memberships stored in Pylon;
+certificate callers have only the latter, so a `super_admin` must add an agent
+to `agent-operations` before it can onboard services.
+
+`--bootstrap-admin` takes a comma-separated list of `<username>`, `sub:<id>`,
+`mtls:<name>` or `group:<name>`. These cannot be removed through the API. Without
+one, deleting the last `super_admin` grant is refused with `409`; group
+memberships are not covered by that check.
+
+## Management API
+
+Errors are `{"error": "..."}`.
+
+| Route | Success |
+|-------|---------|
+| `GET /api/admin/services` | 200 `{"services": [...]}` |
+| `POST /api/admin/services` | 201 record |
+| `GET /api/admin/services/{id}` | 200 record |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields) |
+| `DELETE /api/admin/services/{id}` | 204 |
+| `GET /api/admin/settings` | 200 `{"fort_name", "poll_interval", "probe_timeout"}` |
+| `PATCH /api/admin/settings` | 200 settings |
+| `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
+| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`) |
+| `DELETE /api/admin/policy/grants/{id}` | 204 |
+| `GET /api/admin/policy/groups` | 200 `{"members": [...]}` |
+| `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`) |
+| `DELETE /api/admin/policy/groups/{group}/members/{principal}` | 204 (optional `?principal_type=`) |
+
+A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
+`route` and `display`. Only `url` is required; `url` and `probe_url` must be
+absolute http(s) URLs without credentials. Changes apply without a restart.
+
+| Status | Meaning |
+|--------|---------|
+| 400 | Invalid body, unknown field, URL, duration, principal or role |
+| 401 | Unauthenticated |
+| 403 | Authenticated without the required role |
+| 404 | No such record |
+| 409 | Duplicate service `url` or `name`, duplicate grant or membership, or last `super_admin` |

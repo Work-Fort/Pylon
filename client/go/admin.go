@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+)
+
+// The management API below requires the operator role (services, settings) or
+// the super_admin role (policy). Authenticate with a bearer JWT, or pass an
+// empty token and a client-certificate transport via WithHTTPClient.
+
+// ServiceRecords lists the configured service catalog.
+func (c *Client) ServiceRecords(ctx context.Context) ([]ServiceRecord, error) {
+	var out struct {
+		Services []ServiceRecord `json:"services"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/admin/services", nil, &out)
+	return out.Services, err
+}
+
+// ServiceRecord returns one configured service.
+func (c *Client) ServiceRecord(ctx context.Context, id string) (*ServiceRecord, error) {
+	out := new(ServiceRecord)
+	if err := c.do(ctx, http.MethodGet, "/api/admin/services/"+url.PathEscape(id), nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreateService adds a service to the catalog.
+func (c *Client) CreateService(ctx context.Context, spec ServiceSpec) (*ServiceRecord, error) {
+	out := new(ServiceRecord)
+	if err := c.do(ctx, http.MethodPost, "/api/admin/services", spec, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateService replaces every field of a configured service.
+func (c *Client) UpdateService(ctx context.Context, id string, spec ServiceSpec) (*ServiceRecord, error) {
+	out := new(ServiceRecord)
+	if err := c.do(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id), spec, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteService removes a service from the catalog.
+func (c *Client) DeleteService(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/api/admin/services/"+url.PathEscape(id), nil, nil)
+}
+
+// Settings returns the runtime settings.
+func (c *Client) Settings(ctx context.Context) (*Settings, error) {
+	out := new(Settings)
+	if err := c.do(ctx, http.MethodGet, "/api/admin/settings", nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateSettings changes the non-nil fields of patch.
+func (c *Client) UpdateSettings(ctx context.Context, patch SettingsPatch) (*Settings, error) {
+	out := new(Settings)
+	if err := c.do(ctx, http.MethodPatch, "/api/admin/settings", patch, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// PolicyGrants lists role grants and the configured bootstrap admins.
+func (c *Client) PolicyGrants(ctx context.Context) (*PolicyGrants, error) {
+	out := new(PolicyGrants)
+	if err := c.do(ctx, http.MethodGet, "/api/admin/policy/grants", nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreatePolicyGrant grants a role to a principal.
+func (c *Client) CreatePolicyGrant(ctx context.Context, principalType, principal, role string) (*Grant, error) {
+	in := map[string]string{"principal_type": principalType, "principal": principal, "role": role}
+	out := new(Grant)
+	if err := c.do(ctx, http.MethodPost, "/api/admin/policy/grants", in, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeletePolicyGrant revokes a grant.
+func (c *Client) DeletePolicyGrant(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/api/admin/policy/grants/"+url.PathEscape(id), nil, nil)
+}
+
+// PolicyGroupMembers lists locally managed group memberships.
+func (c *Client) PolicyGroupMembers(ctx context.Context) ([]GroupMember, error) {
+	var out struct {
+		Members []GroupMember `json:"members"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/admin/policy/groups", nil, &out)
+	return out.Members, err
+}
+
+// AddPolicyGroupMember adds a user or mtls principal to a group.
+func (c *Client) AddPolicyGroupMember(ctx context.Context, group, principalType, principal string) (*GroupMember, error) {
+	in := map[string]string{"principal_type": principalType, "principal": principal}
+	out := new(GroupMember)
+	if err := c.do(ctx, http.MethodPost, "/api/admin/policy/groups/"+url.PathEscape(group)+"/members", in, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// RemovePolicyGroupMember removes a principal from a group. An empty
+// principalType removes it whatever its type.
+func (c *Client) RemovePolicyGroupMember(ctx context.Context, group, principalType, principal string) error {
+	path := "/api/admin/policy/groups/" + url.PathEscape(group) + "/members/" + url.PathEscape(principal)
+	if principalType != "" {
+		path += "?principal_type=" + url.QueryEscape(principalType)
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// do performs an authenticated JSON request. Any 2xx status is success; out is
+// decoded when non-nil.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		buf, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("encode request: %w", err)
+		}
+		body = bytes.NewReader(buf)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("pylon request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return decodeAPIError(resp)
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}

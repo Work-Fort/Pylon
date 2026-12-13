@@ -31,6 +31,7 @@ type daemonConfig struct {
 	scopes             string
 	jwksCacheFile      string
 	oidcIssuerOverride string
+	extraArgs          []string
 }
 
 // DaemonOption configures the daemon process.
@@ -81,6 +82,11 @@ func WithJWKSCacheFile(path string) DaemonOption {
 // WithOIDCIssuerOverride overrides the OIDC issuer URL (skipping starting a new stub).
 func WithOIDCIssuerOverride(issuerURL string) DaemonOption {
 	return func(c *daemonConfig) { c.oidcIssuerOverride = issuerURL }
+}
+
+// WithArgs appends raw daemon flags.
+func WithArgs(args ...string) DaemonOption {
+	return func(c *daemonConfig) { c.extraArgs = append(c.extraArgs, args...) }
 }
 
 // Daemon wraps a running pylon daemon process.
@@ -182,6 +188,8 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	if cfg.jwksCacheFile != "" {
 		args = append(args, "--jwks-cache-file", cfg.jwksCacheFile)
 	}
+
+	args = append(args, cfg.extraArgs...)
 
 	stderrFile, err := os.CreateTemp("", "pylon-e2e-stderr-*")
 	if err != nil {

@@ -9,4 +9,13 @@ var (
 
 	// ErrInvalidToken is returned when a bearer token fails validation.
 	ErrInvalidToken = errors.New("invalid token")
+
+	// ErrNotFound is returned when a stored record does not exist.
+	ErrNotFound = errors.New("not found")
+
+	// ErrConflict is returned when a write collides with an existing record.
+	ErrConflict = errors.New("already exists")
+
+	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
+	ErrLastSuperAdmin = errors.New("cannot remove the last super_admin grant without a bootstrap admin")
 )

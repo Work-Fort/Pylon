@@ -5,14 +5,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/charmbracelet/log"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Pylon/internal/config"
@@ -20,6 +24,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 )
 
 type runOptions struct {
@@ -35,6 +40,15 @@ type runOptions struct {
 	jwksCacheFile string
 	pollInterval  string
 	probeTimeout  string
+
+	dbPath         string
+	bootstrapAdmin string
+	mtlsPort       int
+	mtlsAddr       string
+	mtlsCert       string
+	mtlsKey        string
+	mtlsCACert     string
+	mtlsSANSuffix  string
 }
 
 func NewCmd() *cobra.Command {
@@ -80,6 +94,30 @@ func NewCmd() *cobra.Command {
 			if !cmd.Flags().Changed("probe-timeout") {
 				opts.probeTimeout = viper.GetString("probe-timeout")
 			}
+			fromViper := func(dst *string, keys ...string) {
+				if cmd.Flags().Changed(keys[0]) {
+					return
+				}
+				for _, key := range keys {
+					if v := viper.GetString(key); v != "" {
+						*dst = v
+						return
+					}
+				}
+			}
+			fromViper(&opts.dbPath, "db-path", "db")
+			fromViper(&opts.bootstrapAdmin, "bootstrap-admin")
+			fromViper(&opts.mtlsAddr, "mtls-addr")
+			fromViper(&opts.mtlsCert, "mtls-cert")
+			fromViper(&opts.mtlsKey, "mtls-key")
+			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
+			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
+			if !cmd.Flags().Changed("mtls-port") {
+				opts.mtlsPort = viper.GetInt("mtls-port")
+			}
+			if opts.dbPath == "" {
+				opts.dbPath = filepath.Join(config.GlobalPaths.StateDir, "pylon.db")
+			}
 			if opts.oidcIssuer == "" {
 				return fmt.Errorf("--oidc-issuer is required")
 			}
@@ -103,24 +141,40 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", "10s", "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", "5s", "Per-service health probe timeout")
 
+	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
+	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "Comma-separated permanent super admins: <username>, sub:<id>, mtls:<name> or group:<name>")
+	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
+	cmd.Flags().StringVar(&opts.mtlsAddr, "mtls-addr", "", "mTLS listen address, overriding --bind and --mtls-port")
+	cmd.Flags().StringVar(&opts.mtlsCert, "mtls-cert", "", "PEM server certificate for the mTLS listener")
+	cmd.Flags().StringVar(&opts.mtlsKey, "mtls-key", "", "PEM server key for the mTLS listener")
+	cmd.Flags().StringVar(&opts.mtlsCACert, "mtls-ca-cert", "", "PEM CA bundle that client certificates must chain to (alias --mtls-client-ca)")
+	cmd.Flags().StringVar(&opts.mtlsSANSuffix, "mtls-san-suffix", "", "Required DNS SAN suffix of client certificates, e.g. .agents.example.com (default: identify by common name)")
+
+	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		switch name {
+		case "db":
+			name = "db-path"
+		case "mtls-client-ca":
+			name = "mtls-ca-cert"
+		}
+		return pflag.NormalizedName(name)
+	})
+
 	return cmd
 }
 
-func run(opts runOptions) error {
-	pollInterval, err := time.ParseDuration(opts.pollInterval)
+// openStore opens the runtime store and seeds it from the startup
+// configuration if it has never been seeded.
+func openStore(ctx context.Context, opts runOptions) (domain.Store, error) {
+	store, err := sqlite.Open(ctx, opts.dbPath)
 	if err != nil {
-		return fmt.Errorf("invalid poll-interval %q: %w", opts.pollInterval, err)
-	}
-
-	probeTimeout, err := time.ParseDuration(opts.probeTimeout)
-	if err != nil {
-		return fmt.Errorf("invalid probe-timeout %q: %w", opts.probeTimeout, err)
+		return nil, err
 	}
 
 	services := config.Services()
-	targets := make([]domain.ServiceTarget, len(services))
+	records := make([]domain.ServiceRecord, len(services))
 	for i, svc := range services {
-		targets[i] = domain.ServiceTarget{
+		records[i] = domain.ServiceRecord{
 			URL:        svc.URL,
 			ProbeURL:   svc.ProbeURL,
 			HealthPath: svc.HealthPath,
@@ -130,23 +184,67 @@ func run(opts runOptions) error {
 			Display:    svc.Display,
 		}
 	}
-
-	if len(targets) == 0 {
-		log.Warn("no services configured — pylon will serve an empty listing")
+	seeded, err := store.Seed(ctx, domain.Seed{
+		Services: records,
+		Settings: domain.Settings{
+			FortName:     opts.fortName,
+			PollInterval: opts.pollInterval,
+			ProbeTimeout: opts.probeTimeout,
+		},
+		Grants: []domain.Grant{{
+			PrincipalType: domain.PrincipalGroup,
+			Principal:     "agent-operations",
+			Role:          domain.RoleNameOperator,
+		}},
+	})
+	if err != nil {
+		store.Close()
+		return nil, fmt.Errorf("seed database: %w", err)
 	}
+	if seeded {
+		log.Info("seeded new database from startup configuration", "path", opts.dbPath, "services", len(records))
+	} else {
+		log.Info("using existing database; startup services and settings are ignored", "path", opts.dbPath)
+	}
+	return store, nil
+}
+
+func run(opts runOptions) error {
+	// Validate before seeding so a typo is never persisted.
+	pollInterval, err := pylonDaemon.ParseSettingDuration("poll-interval", opts.pollInterval)
+	if err != nil {
+		return err
+	}
+	if _, err := pylonDaemon.ParseSettingDuration("probe-timeout", opts.probeTimeout); err != nil {
+		return err
+	}
+
+	var bootstrap []domain.PrincipalRef
+	for _, id := range config.ParseCSV(opts.bootstrapAdmin) {
+		ref := domain.ParsePrincipalRef(id)
+		// An entry that can match nobody would still disable the guard
+		// against removing the last super_admin.
+		if ref.Principal == "" || ref.Principal == "sub:" {
+			return fmt.Errorf("invalid bootstrap-admin entry %q", id)
+		}
+		bootstrap = append(bootstrap, ref)
+	}
+	if len(bootstrap) == 0 {
+		log.Warn("no --bootstrap-admin configured; policy can only be managed by existing super_admin grants")
+	}
+
+	daemonCtx, daemonCancel := context.WithCancel(context.Background())
+	defer daemonCancel()
 
 	probeCA := opts.probeCACert
 	if probeCA == "" {
 		probeCA = opts.oidcCACert
 	}
-	prober, err := httpprober.NewWithCACert(probeTimeout, probeCA)
+	// No client timeout: the registry applies the live probe_timeout per probe.
+	prober, err := httpprober.NewWithCACert(0, probeCA)
 	if err != nil {
 		return fmt.Errorf("configure prober: %w", err)
 	}
-	registry := pylonDaemon.NewRegistry(prober, targets)
-
-	daemonCtx, daemonCancel := context.WithCancel(context.Background())
-	defer daemonCancel()
 
 	validator, err := oidc.New(daemonCtx, oidc.Config{
 		IssuerURL:     opts.oidcIssuer,
@@ -159,17 +257,33 @@ func run(opts runOptions) error {
 		return fmt.Errorf("init OIDC validator: %w", err)
 	}
 
+	store, err := openStore(daemonCtx, opts)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	registry := pylonDaemon.NewRegistry(prober, nil)
+	admin := pylonDaemon.NewAdmin(store, registry, bootstrap)
+	if err := admin.Load(daemonCtx); err != nil {
+		return err
+	}
+	if len(registry.Services()) == 0 {
+		if records, err := store.ListServices(daemonCtx); err == nil && len(records) == 0 {
+			log.Warn("no services configured — pylon will serve an empty listing")
+		}
+	}
+
 	scopes := config.ParseCSV(opts.oidcScopes)
 	if len(scopes) == 0 {
 		scopes = []string{"openid", "profile", "email", "groups"}
 	}
 
-	srv, err := pylonDaemon.NewServer(pylonDaemon.ServerConfig{
+	serverConfig := pylonDaemon.ServerConfig{
 		Bind:     opts.bind,
 		Port:     opts.port,
 		Registry: registry,
 		Discovery: domain.DiscoveryResponse{
-			Fort: opts.fortName,
 			OIDC: domain.OIDCDiscovery{
 				IssuerURL: opts.oidcIssuer,
 				ClientID:  opts.oidcClientID,
@@ -177,9 +291,35 @@ func run(opts runOptions) error {
 			},
 		},
 		Validator: validator,
-	})
+		Admin:     admin,
+	}
+	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
 		return fmt.Errorf("create server: %w", err)
+	}
+	servers := []*http.Server{srv}
+	serve := []func(*http.Server) error{pylonDaemon.ListenAndServe}
+
+	mtlsAddr := opts.mtlsAddr
+	if mtlsAddr == "" && opts.mtlsPort > 0 {
+		mtlsAddr = net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
+	}
+	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert != "" {
+		log.Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
+	}
+	if mtlsAddr != "" {
+		mtlsSrv, err := pylonDaemon.NewMTLSServer(serverConfig, pylonDaemon.MTLSConfig{
+			Addr:         mtlsAddr,
+			CertFile:     opts.mtlsCert,
+			KeyFile:      opts.mtlsKey,
+			ClientCAFile: opts.mtlsCACert,
+			SANSuffix:    opts.mtlsSANSuffix,
+		})
+		if err != nil {
+			return fmt.Errorf("create mTLS server: %w", err)
+		}
+		servers = append(servers, mtlsSrv)
+		serve = append(serve, pylonDaemon.ListenAndServeTLS)
 	}
 
 	go registry.Start(daemonCtx, pollInterval)
@@ -187,12 +327,14 @@ func run(opts runOptions) error {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
-	errCh := make(chan error, 1)
-	go func() {
-		if err := pylonDaemon.ListenAndServe(srv); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-	}()
+	errCh := make(chan error, len(servers))
+	for i, s := range servers {
+		go func() {
+			if err := serve[i](s); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
 
 	select {
 	case sig := <-sigCh:
@@ -206,8 +348,10 @@ func run(opts runOptions) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Error("http shutdown", "err", err)
+	for _, s := range servers {
+		if err := s.Shutdown(ctx); err != nil {
+			log.Error("http shutdown", "err", err)
+		}
 	}
 
 	return nil

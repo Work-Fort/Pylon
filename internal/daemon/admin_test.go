@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Work-Fort/Pylon/internal/daemon"
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+// tokens maps a bearer token to the identity it stands for.
+type tokens map[string]domain.Claims
+
+func (t tokens) Validate(_ context.Context, raw string) (domain.Claims, error) {
+	if c, ok := t[raw]; ok {
+		return c, nil
+	}
+	return domain.Claims{}, domain.ErrInvalidToken
+}
+
+type adminFixture struct {
+	handler  http.Handler
+	registry *daemon.Registry
+}
+
+func newAdminFixture(t *testing.T, bootstrap ...domain.PrincipalRef) adminFixture {
+	t.Helper()
+	operators := domain.Grant{PrincipalType: "group", Principal: "agent-operations", Role: "operator"}
+	return newAdminFixtureSeeded(t, []domain.Grant{operators}, bootstrap...)
+}
+
+func newAdminFixtureSeeded(t *testing.T, grants []domain.Grant, bootstrap ...domain.PrincipalRef) adminFixture {
+	t.Helper()
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Seed(ctx, domain.Seed{
+		Settings: domain.Settings{FortName: "first", PollInterval: "1h", ProbeTimeout: "1s"},
+		Grants:   grants,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := daemon.NewRegistry(&fakeProber{}, nil)
+	admin := daemon.NewAdmin(store, registry, bootstrap)
+	if err := admin.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := daemon.NewServer(daemon.ServerConfig{
+		Registry: registry,
+		Admin:    admin,
+		Validator: tokens{
+			"user":  {Subject: "1", Username: "alice"},
+			"op":    {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}},
+			"super": {Subject: "3", Username: "root"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return adminFixture{handler: srv.Handler, registry: registry}
+}
+
+func (f adminFixture) call(t *testing.T, token, method, path, body string, want int) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rr := httptest.NewRecorder()
+	f.handler.ServeHTTP(rr, req)
+	if rr.Code != want {
+		t.Fatalf("%s %s as %q = %d, want %d; body: %s", method, path, token, rr.Code, want, rr.Body.String())
+	}
+	out := map[string]any{}
+	_ = json.Unmarshal(rr.Body.Bytes(), &out)
+	return out
+}
+
+var root = domain.ParsePrincipalRef("root")
+
+var operatorRoutes = []struct{ method, path string }{
+	{"GET", "/api/admin/services"},
+	{"POST", "/api/admin/services"},
+	{"GET", "/api/admin/services/x"},
+	{"PUT", "/api/admin/services/x"},
+	{"DELETE", "/api/admin/services/x"},
+	{"GET", "/api/admin/settings"},
+	{"PATCH", "/api/admin/settings"},
+}
+
+var policyRoutes = []struct{ method, path string }{
+	{"GET", "/api/admin/policy/grants"},
+	{"POST", "/api/admin/policy/grants"},
+	{"DELETE", "/api/admin/policy/grants/x"},
+	{"GET", "/api/admin/policy/groups"},
+	{"POST", "/api/admin/policy/groups/admin/members"},
+	{"DELETE", "/api/admin/policy/groups/admin/members/x"},
+	{"GET", "/api/admin/policy/nothing"},
+	{"PUT", "/api/admin/policy/grants"},
+}
+
+func TestAdmin_Authorization(t *testing.T) {
+	f := newAdminFixture(t, root)
+
+	for _, r := range append(operatorRoutes, policyRoutes...) {
+		f.call(t, "", r.method, r.path, "{}", http.StatusUnauthorized)
+		f.call(t, "bogus", r.method, r.path, "{}", http.StatusUnauthorized)
+		f.call(t, "user", r.method, r.path, "{}", http.StatusForbidden)
+	}
+	for _, r := range policyRoutes {
+		f.call(t, "op", r.method, r.path,
+			`{"principal_type":"user","principal":"oscar","role":"super_admin"}`, http.StatusForbidden)
+	}
+	f.call(t, "user", "GET", "/api/services", "", http.StatusOK)
+	f.call(t, "op", "GET", "/api/admin/settings", "", http.StatusOK)
+	f.call(t, "super", "GET", "/api/admin/settings", "", http.StatusOK)
+	f.call(t, "super", "GET", "/api/admin/policy/nothing", "", http.StatusNotFound)
+}
+
+func TestAdmin_ServicesAndSettings(t *testing.T) {
+	f := newAdminFixture(t, root)
+
+	created := f.call(t, "op", "POST", "/api/admin/services", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
+	id := created["id"].(string)
+	f.call(t, "op", "POST", "/api/admin/services", `{"url":"https://a.example.com"}`, http.StatusConflict)
+	for _, body := range []string{
+		`{}`,
+		`{"url":"a.example.com"}`,
+		`{"url":"ftp://a.example.com"}`,
+		`{"url":"https://u:p@a.example.com"}`,
+		`{"url":"https://b.example.com","probe_url":"nope"}`,
+		`{"url":"https://b.example.com","urll":"x"}`,
+		`{"url":"https://b.example.com"}{}`,
+		`not json`,
+	} {
+		f.call(t, "op", "POST", "/api/admin/services", body, http.StatusBadRequest)
+	}
+	f.call(t, "op", "GET", "/api/admin/services/"+id, "", http.StatusOK)
+	f.call(t, "op", "PUT", "/api/admin/services/"+id, `{"name":"a2","url":"https://a.example.com"}`, http.StatusOK)
+	f.registry.Poll(context.Background())
+	if got := f.registry.Services(); len(got) != 1 || got[0].Name != "a2" {
+		t.Fatalf("registry = %+v, want a2", got)
+	}
+	f.call(t, "op", "DELETE", "/api/admin/services/"+id, "", http.StatusNoContent)
+	if got := f.registry.Services(); len(got) != 0 {
+		t.Fatalf("registry = %+v after delete, want empty", got)
+	}
+	f.call(t, "op", "DELETE", "/api/admin/services/"+id, "", http.StatusNotFound)
+
+	for _, body := range []string{`{"poll_interval":"0s"}`, `{"poll_interval":"-1s"}`, `{"probe_timeout":"soon"}`, `{"nope":1}`} {
+		f.call(t, "op", "PATCH", "/api/admin/settings", body, http.StatusBadRequest)
+	}
+	if got := f.call(t, "", "GET", "/api/discovery", "", http.StatusOK)["fort"]; got != "first" {
+		t.Fatalf("fort = %v, want first", got)
+	}
+	got := f.call(t, "op", "PATCH", "/api/admin/settings", `{"fort_name":"second"}`, http.StatusOK)
+	if got["fort_name"] != "second" || got["poll_interval"] != "1h" {
+		t.Fatalf("settings = %v, want partial update", got)
+	}
+	if got := f.call(t, "", "GET", "/api/discovery", "", http.StatusOK)["fort"]; got != "second" {
+		t.Fatalf("fort = %v, want second", got)
+	}
+	f.call(t, "op", "PATCH", "/api/admin/settings", `{"fort_name":""}`, http.StatusOK)
+	if _, present := f.call(t, "", "GET", "/api/discovery", "", http.StatusOK)["fort"]; present {
+		t.Fatal("empty fort name must be omitted from discovery")
+	}
+}
+
+func TestAdmin_PolicyManagement(t *testing.T) {
+	f := newAdminFixture(t, root)
+
+	f.call(t, "user", "GET", "/api/admin/services", "", http.StatusForbidden)
+	grant := f.call(t, "super", "POST", "/api/admin/policy/grants",
+		`{"principal_type":"user","principal":"alice","role":"operator"}`, http.StatusCreated)
+	f.call(t, "user", "GET", "/api/admin/services", "", http.StatusOK)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+grant["id"].(string), "", http.StatusNoContent)
+	f.call(t, "user", "GET", "/api/admin/services", "", http.StatusForbidden)
+
+	members := "/api/admin/policy/groups/agent-operations/members"
+	f.call(t, "super", "POST", members, `{"principal_type":"user","principal":"alice"}`, http.StatusCreated)
+	f.call(t, "super", "POST", members, `{"principal_type":"user","principal":"alice"}`, http.StatusConflict)
+	f.call(t, "user", "GET", "/api/admin/services", "", http.StatusOK)
+	f.call(t, "super", "GET", "/api/admin/policy/groups", "", http.StatusOK)
+	f.call(t, "super", "DELETE", members+"/alice", "", http.StatusNoContent)
+	f.call(t, "user", "GET", "/api/admin/services", "", http.StatusForbidden)
+
+	for _, body := range []string{
+		`{"principal_type":"robot","principal":"x","role":"operator"}`,
+		`{"principal_type":"user","principal":" ","role":"operator"}`,
+		`{"principal_type":"user","principal":"x","role":"god"}`,
+	} {
+		f.call(t, "super", "POST", "/api/admin/policy/grants", body, http.StatusBadRequest)
+	}
+	f.call(t, "super", "POST", members, `{"principal_type":"group","principal":"x"}`, http.StatusBadRequest)
+}
+
+func TestAdmin_LockoutGuard(t *testing.T) {
+	superGrant := `{"principal_type":"user","principal":"root","role":"super_admin"}`
+
+	// With a bootstrap admin the last stored super_admin may be removed.
+	f := newAdminFixture(t, root)
+	g := f.call(t, "super", "POST", "/api/admin/policy/grants", superGrant, http.StatusCreated)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+g["id"].(string), "", http.StatusNoContent)
+	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
+
+	// Without one, the last stored super_admin is protected.
+	f = newAdminFixtureSeeded(t, []domain.Grant{{PrincipalType: "user", Principal: "root", Role: "super_admin"}})
+	grants := f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)["grants"].([]any)
+	id := grants[0].(map[string]any)["id"].(string)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusConflict)
+	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
+}
+
+// recordingProber counts probes and reports whether each had a deadline.
+type recordingProber struct {
+	mu        sync.Mutex
+	calls     int
+	remaining time.Duration
+}
+
+func (p *recordingProber) Probe(ctx context.Context, address string) domain.ProbeResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if d, ok := ctx.Deadline(); ok {
+		p.remaining = time.Until(d)
+	}
+	return domain.ProbeResult{Manifest: domain.HealthManifest{Name: address}, Connected: true}
+}
+
+func (p *recordingProber) snapshot() (int, time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls, p.remaining
+}
+
+func TestRegistry_LiveReloadKeepsManifestsByID(t *testing.T) {
+	prober := &fakeProber{results: map[string]domain.ProbeResult{
+		"http://a": {Manifest: domain.HealthManifest{Name: "a", Label: "Alpha"}, Connected: true},
+		"http://b": {Manifest: domain.HealthManifest{Name: "b", Label: "Beta"}, Connected: true},
+	}}
+	a := domain.ServiceTarget{ID: "1", URL: "http://a"}
+	b := domain.ServiceTarget{ID: "2", URL: "http://b"}
+	reg := daemon.NewRegistry(prober, []domain.ServiceTarget{a, b})
+	reg.Poll(context.Background())
+
+	// Both services go away; only cached manifests remain.
+	prober.results = nil
+	c := domain.ServiceTarget{ID: "3", URL: "http://c", Name: "c"}
+	reg.SetTargets([]domain.ServiceTarget{c, b})
+	if got := reg.Services(); len(got) != 1 || got[0].Label != "Beta" {
+		t.Fatalf("immediately after reload = %+v, want only b", got)
+	}
+	reg.Poll(context.Background())
+	got := reg.Services()
+	if len(got) != 2 || got[0].Name != "c" || got[1].Label != "Beta" || got[1].Connected {
+		t.Fatalf("after poll = %+v, want c then cached b", got)
+	}
+
+	// Repointing a service drops the manifest cached for its old address.
+	b.URL = "http://elsewhere"
+	reg.SetTargets([]domain.ServiceTarget{b})
+	reg.Poll(context.Background())
+	if got := reg.Services(); len(got) != 1 || got[0].Label != "" {
+		t.Fatalf("after repoint = %+v, want no cached label", got)
+	}
+}
+
+func TestRegistry_LiveIntervalTimeoutAndTrigger(t *testing.T) {
+	prober := &recordingProber{}
+	reg := daemon.NewRegistry(prober, []domain.ServiceTarget{{ID: "1", URL: "http://a"}})
+	reg.SetProbeTimeout(time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { reg.Start(ctx, time.Hour); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitCalls := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if calls, _ := prober.snapshot(); calls >= n {
+				return
+			}
+		}
+		t.Fatalf("never reached %d probes", n)
+	}
+	waitCalls(1)
+	if _, remaining := prober.snapshot(); remaining < 59*time.Minute {
+		t.Fatalf("probe deadline = %v, want about 1h", remaining)
+	}
+
+	reg.SetProbeTimeout(time.Minute)
+	reg.Trigger()
+	waitCalls(2)
+	if _, remaining := prober.snapshot(); remaining > time.Minute {
+		t.Fatalf("probe deadline = %v, want at most 1m", remaining)
+	}
+
+	reg.SetPollInterval(10 * time.Millisecond)
+	waitCalls(4)
+}

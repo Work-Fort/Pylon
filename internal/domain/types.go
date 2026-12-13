@@ -41,6 +41,7 @@ type ServiceEntry struct {
 
 // ServiceTarget describes a configured service to probe and advertise.
 type ServiceTarget struct {
+	ID         string // Stable identity used to key cached manifests.
 	URL        string // Advertised base_url returned to callers in ServiceEntry.BaseURL.
 	ProbeURL   string // Internal URL to probe; defaults to URL when empty. May include a full path.
 	HealthPath string // Optional health path appended to ProbeURL (default "/ui/health").
@@ -50,12 +51,14 @@ type ServiceTarget struct {
 	Display    string // Optional fallback display mode (default "nav").
 }
 
-// Claims represents verified identity claims extracted from a bearer JWT.
+// Claims represents a verified caller identity from a bearer JWT or a client
+// certificate.
 type Claims struct {
-	Subject  string
-	Issuer   string
-	Username string
-	Groups   []string
+	AuthMethod string // AuthOIDC or AuthMTLS.
+	Subject    string
+	Issuer     string
+	Username   string
+	Groups     []string
 }
 
 // OIDCDiscovery is the public OIDC sign-in configuration served by GET /api/discovery.

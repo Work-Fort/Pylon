@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package sqlite implements domain.Store on a pure-Go SQLite database.
+package sqlite
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite" // database/sql driver
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS services (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	probe_url   TEXT NOT NULL,
+	health_path TEXT NOT NULL,
+	label       TEXT NOT NULL,
+	route       TEXT NOT NULL,
+	display     TEXT NOT NULL,
+	created_at  TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+	id            INTEGER PRIMARY KEY CHECK (id = 1),
+	fort_name     TEXT NOT NULL,
+	poll_interval TEXT NOT NULL,
+	probe_timeout TEXT NOT NULL,
+	updated_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policy_grants (
+	id             TEXT PRIMARY KEY,
+	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
+	principal      TEXT NOT NULL,
+	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator')),
+	created_at     TEXT NOT NULL,
+	UNIQUE (principal_type, principal, role)
+);
+CREATE TABLE IF NOT EXISTS policy_group_members (
+	group_name     TEXT NOT NULL,
+	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'mtls')),
+	principal      TEXT NOT NULL,
+	created_at     TEXT NOT NULL,
+	PRIMARY KEY (group_name, principal_type, principal)
+);
+INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
+`
+
+// Store is a SQLite-backed domain.Store.
+type Store struct {
+	db *sql.DB
+}
+
+var _ domain.Store = (*Store)(nil)
+
+// Open opens (creating if needed) the database at path and applies the schema.
+func Open(ctx context.Context, path string) (domain.Store, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path %q: %w", path, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+		return nil, fmt.Errorf("create database directory: %w", err)
+	}
+	// Create the file up front so it is never group or world readable.
+	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open database %q: %w", abs, err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("close database %q: %w", abs, err)
+	}
+
+	dsn := (&url.URL{Scheme: "file", Path: abs}).String() +
+		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database %q: %w", abs, err)
+	}
+	db.SetMaxOpenConns(1)
+
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply schema to %q: %w", abs, err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 8)
+	rand.Read(b) //nolint:errcheck // never fails
+	return prefix + hex.EncodeToString(b)
+}
+
+func now() time.Time { return time.Now().UTC() }
+
+func formatTime(t time.Time) string { return t.Format(time.RFC3339Nano) }
+
+func parseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+// affected maps a write that touched no rows to ErrNotFound.
+func affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// Seed writes the initial content once.
+func (s *Store) Seed(ctx context.Context, seed domain.Seed) (bool, error) {
+	seeded := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meta WHERE key = 'seeded_at'`).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		for _, svc := range seed.Services {
+			svc.ID, svc.CreatedAt = newID("svc_"), now()
+			svc.UpdatedAt = svc.CreatedAt
+			if err := insertService(ctx, tx, svc); err != nil {
+				return fmt.Errorf("seed service %q: %w", svc.URL, err)
+			}
+		}
+		if err := putSettings(ctx, tx, seed.Settings); err != nil {
+			return fmt.Errorf("seed settings: %w", err)
+		}
+		for _, g := range seed.Grants {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO policy_grants (id, principal_type, principal, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+				newID("grt_"), g.PrincipalType, g.Principal, g.Role, formatTime(now())); err != nil {
+				return fmt.Errorf("seed grant %q: %w", g.Principal, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('seeded_at', ?)`, formatTime(now())); err != nil {
+			return err
+		}
+		seeded = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return seeded, nil
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }

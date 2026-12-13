@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+const maxRequestBody = 1 << 20 // 1 MiB
+
+func (a *Admin) register(mux *http.ServeMux) {
+	operator := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleOperator, h) }
+	super := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleSuperAdmin, h) }
+
+	mux.HandleFunc("GET /api/admin/services", operator(a.listServices))
+	mux.HandleFunc("POST /api/admin/services", operator(a.createService))
+	mux.HandleFunc("GET /api/admin/services/{id}", operator(a.getService))
+	mux.HandleFunc("PUT /api/admin/services/{id}", operator(a.updateService))
+	mux.HandleFunc("DELETE /api/admin/services/{id}", operator(a.deleteService))
+
+	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
+	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
+
+	// Everything under /api/admin/policy is super-admin only, including
+	// paths that do not exist.
+	mux.HandleFunc("/api/admin/policy/", super(http.NotFound))
+	mux.HandleFunc("GET /api/admin/policy/grants", super(a.listGrants))
+	mux.HandleFunc("POST /api/admin/policy/grants", super(a.createGrant))
+	mux.HandleFunc("DELETE /api/admin/policy/grants/{id}", super(a.deleteGrant))
+	mux.HandleFunc("GET /api/admin/policy/groups", super(a.listGroups))
+	mux.HandleFunc("POST /api/admin/policy/groups/{group}/members", super(a.addGroupMember))
+	mux.HandleFunc("DELETE /api/admin/policy/groups/{group}/members/{principal}", super(a.removeGroupMember))
+}
+
+func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := ClaimsFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		role, err := a.role(r.Context(), claims)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if role < min {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body) //nolint:errcheck // client went away
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		log.Error("management request failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+// decodeBody strictly decodes a single JSON object, answering 400 on failure.
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body: trailing data")
+		return false
+	}
+	return true
+}
+
+// --- Services ---
+
+type serviceInput struct {
+	Name       string `json:"name"`
+	URL        string `json:"url"`
+	ProbeURL   string `json:"probe_url"`
+	HealthPath string `json:"health_path"`
+	Label      string `json:"label"`
+	Route      string `json:"route"`
+	Display    string `json:"display"`
+}
+
+func checkHTTPURL(field, value string) error {
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s must be an absolute http or https URL", field)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%s must not contain credentials", field)
+	}
+	return nil
+}
+
+func decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord, bool) {
+	var in serviceInput
+	if !decodeBody(w, r, &in) {
+		return domain.ServiceRecord{}, false
+	}
+	svc := domain.ServiceRecord{
+		Name:       strings.TrimSpace(in.Name),
+		URL:        strings.TrimSpace(in.URL),
+		ProbeURL:   strings.TrimSpace(in.ProbeURL),
+		HealthPath: strings.TrimSpace(in.HealthPath),
+		Label:      strings.TrimSpace(in.Label),
+		Route:      strings.TrimSpace(in.Route),
+		Display:    strings.TrimSpace(in.Display),
+	}
+	err := checkHTTPURL("url", svc.URL)
+	if err == nil && svc.ProbeURL != "" {
+		err = checkHTTPURL("probe_url", svc.ProbeURL)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return domain.ServiceRecord{}, false
+	}
+	return svc, true
+}
+
+func (a *Admin) listServices(w http.ResponseWriter, r *http.Request) {
+	records, err := a.store.ListServices(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"services": records})
+}
+
+func (a *Admin) getService(w http.ResponseWriter, r *http.Request) {
+	svc, err := a.store.GetService(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, svc)
+}
+
+// mutateServices runs a catalog write, then reloads the registry and polls.
+func (a *Admin) mutateServices(ctx context.Context, write func() error) error {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+
+	if err := write(); err != nil {
+		return err
+	}
+	// The write is committed: apply it even if the client has gone away.
+	if err := a.reloadServices(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	a.registry.Trigger()
+	return nil
+}
+
+func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
+	svc, ok := decodeService(w, r)
+	if !ok {
+		return
+	}
+	err := a.mutateServices(r.Context(), func() (err error) {
+		svc, err = a.store.CreateService(r.Context(), svc)
+		return err
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, svc)
+}
+
+func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
+	svc, ok := decodeService(w, r)
+	if !ok {
+		return
+	}
+	svc.ID = r.PathValue("id")
+	err := a.mutateServices(r.Context(), func() (err error) {
+		svc, err = a.store.UpdateService(r.Context(), svc)
+		return err
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, svc)
+}
+
+func (a *Admin) deleteService(w http.ResponseWriter, r *http.Request) {
+	err := a.mutateServices(r.Context(), func() error {
+		return a.store.DeleteService(r.Context(), r.PathValue("id"))
+	})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Settings ---
+
+func (a *Admin) getSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := a.store.GetSettings(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
+	var patch struct {
+		FortName     *string `json:"fort_name"`
+		PollInterval *string `json:"poll_interval"`
+		ProbeTimeout *string `json:"probe_timeout"`
+	}
+	if !decodeBody(w, r, &patch) {
+		return
+	}
+	for name, value := range map[string]*string{"poll_interval": patch.PollInterval, "probe_timeout": patch.ProbeTimeout} {
+		if value == nil {
+			continue
+		}
+		if _, err := ParseSettingDuration(name, *value); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+
+	settings, err := a.store.GetSettings(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	if patch.FortName != nil {
+		settings.FortName = strings.TrimSpace(*patch.FortName)
+	}
+	if patch.PollInterval != nil {
+		settings.PollInterval = *patch.PollInterval
+	}
+	if patch.ProbeTimeout != nil {
+		settings.ProbeTimeout = *patch.ProbeTimeout
+	}
+	if err := a.store.PutSettings(r.Context(), settings); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	if err := a.applySettings(settings); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+// --- Policy ---
+
+// checkPrincipal normalises a principal, stripping a redundant type prefix.
+func checkPrincipal(principalType, principal string, allowGroup bool) (string, error) {
+	switch principalType {
+	case domain.PrincipalUser, domain.PrincipalMTLS:
+	case domain.PrincipalGroup:
+		if !allowGroup {
+			return "", errors.New("principal_type must be user or mtls")
+		}
+	default:
+		return "", errors.New("invalid principal_type")
+	}
+	principal = strings.TrimSpace(principal)
+	if principalType != domain.PrincipalUser {
+		principal = strings.TrimPrefix(principal, principalType+":")
+	}
+	if principal == "" || principal == "sub:" {
+		return "", errors.New("principal is required")
+	}
+	return principal, nil
+}
+
+func (a *Admin) listGrants(w http.ResponseWriter, r *http.Request) {
+	grants, err := a.store.ListGrants(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	bootstrap := a.bootstrap
+	if bootstrap == nil {
+		bootstrap = []domain.PrincipalRef{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"grants": grants, "bootstrap_admins": bootstrap})
+}
+
+func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PrincipalType string `json:"principal_type"`
+		Principal     string `json:"principal"`
+		Role          string `json:"role"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	principal, err := checkPrincipal(in.PrincipalType, in.Principal, true)
+	if err == nil && in.Role != domain.RoleNameOperator && in.Role != domain.RoleNameSuperAdmin {
+		err = errors.New("role must be operator or super_admin")
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	grant, err := a.store.CreateGrant(r.Context(), domain.Grant{PrincipalType: in.PrincipalType, Principal: principal, Role: in.Role})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, grant)
+}
+
+func (a *Admin) deleteGrant(w http.ResponseWriter, r *http.Request) {
+	if err := a.store.DeleteGrant(r.Context(), r.PathValue("id"), len(a.bootstrap) == 0); err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *Admin) listGroups(w http.ResponseWriter, r *http.Request) {
+	members, err := a.store.ListGroupMembers(r.Context())
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": members})
+}
+
+func (a *Admin) addGroupMember(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PrincipalType string `json:"principal_type"`
+		Principal     string `json:"principal"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	principal, err := checkPrincipal(in.PrincipalType, in.Principal, false)
+	group := strings.TrimSpace(r.PathValue("group"))
+	if err == nil && group == "" {
+		err = errors.New("group is required")
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	member, err := a.store.AddGroupMember(r.Context(), domain.GroupMember{Group: group, PrincipalType: in.PrincipalType, Principal: principal})
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, member)
+}
+
+func (a *Admin) removeGroupMember(w http.ResponseWriter, r *http.Request) {
+	err := a.store.RemoveGroupMember(r.Context(), r.PathValue("group"),
+		r.URL.Query().Get("principal_type"), r.PathValue("principal"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

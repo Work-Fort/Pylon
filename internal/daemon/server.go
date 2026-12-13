@@ -21,6 +21,8 @@ type ServerConfig struct {
 	Registry  *Registry
 	Discovery domain.DiscoveryResponse
 	Validator domain.TokenValidator
+	// Admin enables the management API and live settings. Optional.
+	Admin *Admin
 }
 
 // NewServer creates and configures the HTTP server.
@@ -29,26 +31,39 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 		return nil, fmt.Errorf("token validator is required")
 	}
 
+	handler := requireBearerAuth(cfg.Validator)(newMux(cfg))
+	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), handler), nil
+}
+
+// newMux builds the routes shared by all listeners. Authentication is applied
+// by the caller.
+func newMux(cfg ServerConfig) *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// Unauthenticated routes
-	mux.HandleFunc("GET /v1/health", HandleHealth())
-	mux.HandleFunc("GET /api/discovery", HandleDiscovery(cfg.Discovery))
+	var fortName func() string
+	if cfg.Admin != nil {
+		fortName = cfg.Admin.FortName
+		cfg.Admin.register(mux)
+	}
 
-	// Authenticated routes
+	// Unauthenticated on the public listener
+	mux.HandleFunc("GET /v1/health", HandleHealth())
+	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
+
+	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
 
-	handler := requireBearerAuth(cfg.Validator)(mux)
+	return mux
+}
 
-	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
-
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:         addr,
 		Handler:      handler,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
-	}, nil
+	}
 }
 
 // requireBearerAuth bypasses authentication for public discovery and health
@@ -88,6 +103,7 @@ func requireBearerAuth(v domain.TokenValidator) func(http.Handler) http.Handler 
 				return
 			}
 
+			claims.AuthMethod = domain.AuthOIDC
 			ctx := ContextWithClaims(r.Context(), claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

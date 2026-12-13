@@ -12,3 +12,44 @@ type Prober interface {
 type TokenValidator interface {
 	Validate(ctx context.Context, rawToken string) (Claims, error)
 }
+
+// ServiceStore persists the service catalog.
+type ServiceStore interface {
+	ListServices(ctx context.Context) ([]ServiceRecord, error)
+	GetService(ctx context.Context, id string) (ServiceRecord, error)
+	// CreateService and UpdateService return ErrConflict when the url or a
+	// non-empty name is already used by another record.
+	CreateService(ctx context.Context, svc ServiceRecord) (ServiceRecord, error)
+	UpdateService(ctx context.Context, svc ServiceRecord) (ServiceRecord, error)
+	DeleteService(ctx context.Context, id string) error
+}
+
+// SettingsStore persists runtime settings.
+type SettingsStore interface {
+	GetSettings(ctx context.Context) (Settings, error)
+	PutSettings(ctx context.Context, s Settings) error
+}
+
+// PolicyStore persists policy grants and group memberships.
+type PolicyStore interface {
+	ListGrants(ctx context.Context) ([]Grant, error)
+	CreateGrant(ctx context.Context, g Grant) (Grant, error)
+	// DeleteGrant returns ErrLastSuperAdmin, deleting nothing, when
+	// keepSuperAdmin is set and id is the only remaining super_admin grant.
+	DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error
+	ListGroupMembers(ctx context.Context) ([]GroupMember, error)
+	AddGroupMember(ctx context.Context, m GroupMember) (GroupMember, error)
+	// RemoveGroupMember matches any principal type when principalType is empty.
+	RemoveGroupMember(ctx context.Context, group, principalType, principal string) error
+}
+
+// Store is the complete runtime store.
+type Store interface {
+	ServiceStore
+	SettingsStore
+	PolicyStore
+	// Seed writes the initial content once. It reports false, changing
+	// nothing, when the store was seeded before.
+	Seed(ctx context.Context, seed Seed) (bool, error)
+	Close() error
+}

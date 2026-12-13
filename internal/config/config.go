@@ -102,6 +102,15 @@ func InitViper() {
 	viper.SetDefault("poll-interval", "10s")
 	viper.SetDefault("probe-timeout", "5s")
 	viper.SetDefault("services", "")
+	// Empty defaults register the keys for PYLON_* environment binding. "db"
+	// and "mtls-client-ca" are accepted aliases.
+	for _, key := range []string{
+		"db-path", "db", "bootstrap-admin",
+		"mtls-addr", "mtls-cert", "mtls-key", "mtls-ca-cert", "mtls-client-ca", "mtls-san-suffix",
+	} {
+		viper.SetDefault(key, "")
+	}
+	viper.SetDefault("mtls-port", 0)
 
 	viper.SetConfigName(ConfigFileName)
 	viper.SetConfigType(ConfigType)

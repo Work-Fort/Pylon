@@ -121,6 +121,12 @@ func decodeAPIError(resp *http.Response) *APIError {
 		ae.sentinel = ErrUnauthorized
 	case http.StatusForbidden:
 		ae.sentinel = ErrForbidden
+	case http.StatusBadRequest:
+		ae.sentinel = ErrInvalid
+	case http.StatusNotFound:
+		ae.sentinel = ErrNotFound
+	case http.StatusConflict:
+		ae.sentinel = ErrConflict
 	}
 	return ae
 }

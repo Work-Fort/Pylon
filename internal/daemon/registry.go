@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,126 +13,219 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// Registry holds the cached service list and runs the fan-out poller.
+// Registry holds the cached service list and runs the fan-out poller. Targets,
+// poll interval and probe timeout can all be changed while it runs.
 type Registry struct {
-	prober  domain.Prober
-	targets []domain.ServiceTarget
+	prober domain.Prober
+
+	// trigger and reset wake the poll loop; both hold at most one signal.
+	trigger chan struct{}
+	reset   chan struct{}
 
 	mu           sync.RWMutex
-	services     []domain.ServiceEntry
-	lastManifest []domain.HealthManifest
+	targets      []domain.ServiceTarget
+	entries      map[string]domain.ServiceEntry   // by target ID
+	lastManifest map[string]domain.HealthManifest // by target ID
+	interval     time.Duration
+	probeTimeout time.Duration
 }
 
 // NewRegistry creates a registry for the given service targets.
 func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry {
-	copied := make([]domain.ServiceTarget, len(targets))
-	copy(copied, targets)
-	return &Registry{
+	r := &Registry{
 		prober:       prober,
-		targets:      copied,
-		lastManifest: make([]domain.HealthManifest, len(copied)),
+		trigger:      make(chan struct{}, 1),
+		reset:        make(chan struct{}, 1),
+		entries:      map[string]domain.ServiceEntry{},
+		lastManifest: map[string]domain.HealthManifest{},
+	}
+	r.SetTargets(targets)
+	return r
+}
+
+// SetTargets replaces the target list. Cached state is kept for every target
+// that remains; a target whose probe address changed loses its cached manifest,
+// and removed targets disappear immediately.
+func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
+	next := make([]domain.ServiceTarget, len(targets))
+	copy(next, targets)
+	for i := range next {
+		if next[i].ID == "" {
+			next[i].ID = "static-" + strconv.Itoa(i)
+		}
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	previous := make(map[string]domain.ServiceTarget, len(r.targets))
+	for _, t := range r.targets {
+		previous[t.ID] = t
+	}
+	entries := make(map[string]domain.ServiceEntry, len(next))
+	manifests := make(map[string]domain.HealthManifest, len(next))
+	for _, t := range next {
+		old, ok := previous[t.ID]
+		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL {
+			continue
+		}
+		if e, ok := r.entries[t.ID]; ok {
+			entries[t.ID] = e
+		}
+		if m, ok := r.lastManifest[t.ID]; ok {
+			manifests[t.ID] = m
+		}
+	}
+	r.targets, r.entries, r.lastManifest = next, entries, manifests
+}
+
+// SetPollInterval changes how often the running loop polls.
+func (r *Registry) SetPollInterval(d time.Duration) {
+	r.mu.Lock()
+	changed := r.interval != d
+	r.interval = d
+	r.mu.Unlock()
+	if changed {
+		signalOnce(r.reset)
 	}
 }
 
-// Services returns a snapshot of the current service list.
+// SetProbeTimeout changes the per-probe deadline used by subsequent polls.
+func (r *Registry) SetProbeTimeout(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.probeTimeout = d
+}
+
+// Trigger asks the running loop to poll as soon as possible.
+func (r *Registry) Trigger() { signalOnce(r.trigger) }
+
+func signalOnce(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// Services returns a snapshot of the current service list, in target order.
 func (r *Registry) Services() []domain.ServiceEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	out := make([]domain.ServiceEntry, len(r.services))
-	copy(out, r.services)
+	out := make([]domain.ServiceEntry, 0, len(r.targets))
+	for _, t := range r.targets {
+		if e, ok := r.entries[t.ID]; ok {
+			out = append(out, e)
+		}
+	}
 	return out
+}
+
+func probeAddress(t domain.ServiceTarget) string {
+	base := t.ProbeURL
+	if base == "" {
+		base = t.URL
+	}
+	if t.HealthPath != "" {
+		return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(t.HealthPath, "/")
+	}
+	return base
+}
+
+func (r *Registry) probe(ctx context.Context, address string, timeout time.Duration) domain.ProbeResult {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	return r.prober.Probe(ctx, address)
 }
 
 // Poll probes all services concurrently and updates the cache.
 func (r *Registry) Poll(ctx context.Context) {
-	type indexed struct {
-		idx    int
-		result domain.ProbeResult
-		target domain.ServiceTarget
-	}
+	r.mu.RLock()
+	targets := r.targets // replaced, never mutated, by SetTargets
+	timeout := r.probeTimeout
+	r.mu.RUnlock()
 
-	results := make([]indexed, len(r.targets))
+	results := make([]domain.ProbeResult, len(targets))
 	var wg sync.WaitGroup
-
-	for i, target := range r.targets {
-		base := target.ProbeURL
-		if base == "" {
-			base = target.URL
-		}
-		probeTarget := base
-		if target.HealthPath != "" {
-			probeTarget = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(target.HealthPath, "/")
-		}
-		results[i] = indexed{idx: i, target: target}
+	for i, target := range targets {
 		wg.Add(1)
-		go func(ix int, u string) {
+		go func(i int, address string) {
 			defer wg.Done()
-			results[ix].result = r.prober.Probe(ctx, u)
-		}(i, probeTarget)
+			results[i] = r.probe(ctx, address, timeout)
+		}(i, probeAddress(target))
 	}
-
 	wg.Wait()
 
-	entries := make([]domain.ServiceEntry, len(r.targets))
-
 	r.mu.Lock()
-	for _, res := range results {
-		pr := res.result
-		t := res.target
+	defer r.mu.Unlock()
 
-		manifest := pr.Manifest
-		if manifest.Name != "" {
-			r.lastManifest[res.idx] = cloneManifest(manifest)
-		} else if r.lastManifest[res.idx].Name != "" {
-			manifest = cloneManifest(r.lastManifest[res.idx])
+	current := make(map[string]domain.ServiceTarget, len(r.targets))
+	for _, t := range r.targets {
+		current[t.ID] = t
+	}
+	for i, t := range targets {
+		// Drop results for targets removed or edited while being probed.
+		if now, ok := current[t.ID]; !ok || now != t {
+			continue
 		}
+		r.entries[t.ID] = r.entry(t, results[i])
+	}
 
-		name := manifest.Name
-		if name == "" {
-			name = t.Name
-		}
-		label := manifest.Label
+	log.Debug("poll complete", "services", len(targets))
+}
+
+// entry builds the advertised entry for t. The caller holds r.mu.
+func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.ServiceEntry {
+	manifest := pr.Manifest
+	if manifest.Name != "" {
+		r.lastManifest[t.ID] = cloneManifest(manifest)
+	} else if last, ok := r.lastManifest[t.ID]; ok {
+		manifest = cloneManifest(last)
+	}
+
+	name := manifest.Name
+	if name == "" {
+		name = t.Name
+	}
+	label := manifest.Label
+	if label == "" {
+		label = t.Label
 		if label == "" {
-			label = t.Label
-			if label == "" {
-				label = t.Name
-			}
-		}
-		route := manifest.Route
-		if route == "" {
-			route = t.Route
-			if route == "" && t.Name != "" {
-				route = "/" + t.Name
-			}
-		}
-		display := manifest.Display
-		if display == "" {
-			display = t.Display
-			if display == "" && name != "" {
-				display = "nav"
-			}
-		}
-		entries[res.idx] = domain.ServiceEntry{
-			Name:             name,
-			Label:            label,
-			Route:            route,
-			BaseURL:          t.URL,
-			UI:               pr.UI,
-			Connected:        pr.Connected,
-			SetupMode:        manifest.SetupMode,
-			AdminOnly:        manifest.AdminOnly,
-			Display:          display,
-			WSPaths:          manifest.WSPaths,
-			NotificationPath: manifest.NotificationPath,
-			Version:          manifest.Version,
-			UIHash:           manifest.UIHash,
+			label = t.Name
 		}
 	}
-	r.services = entries
-	r.mu.Unlock()
-
-	log.Debug("poll complete", "services", len(entries))
+	route := manifest.Route
+	if route == "" {
+		route = t.Route
+		if route == "" && t.Name != "" {
+			route = "/" + t.Name
+		}
+	}
+	display := manifest.Display
+	if display == "" {
+		display = t.Display
+		if display == "" && name != "" {
+			display = "nav"
+		}
+	}
+	return domain.ServiceEntry{
+		Name:             name,
+		Label:            label,
+		Route:            route,
+		BaseURL:          t.URL,
+		UI:               pr.UI,
+		Connected:        pr.Connected,
+		SetupMode:        manifest.SetupMode,
+		AdminOnly:        manifest.AdminOnly,
+		Display:          display,
+		WSPaths:          manifest.WSPaths,
+		NotificationPath: manifest.NotificationPath,
+		Version:          manifest.Version,
+		UIHash:           manifest.UIHash,
+	}
 }
 
 func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
@@ -145,9 +239,16 @@ func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
 	return m
 }
 
-// Start runs the poll loop at the given interval until ctx is cancelled.
-// It performs an initial poll immediately.
+// Start runs the poll loop until ctx is cancelled, polling immediately. A value
+// set earlier with SetPollInterval takes precedence over interval.
 func (r *Registry) Start(ctx context.Context, interval time.Duration) {
+	r.mu.Lock()
+	if r.interval == 0 {
+		r.interval = interval
+	}
+	interval = r.interval
+	r.mu.Unlock()
+
 	r.Poll(ctx)
 
 	ticker := time.NewTicker(interval)
@@ -157,6 +258,13 @@ func (r *Registry) Start(ctx context.Context, interval time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-r.reset:
+			r.mu.RLock()
+			interval = r.interval
+			r.mu.RUnlock()
+			ticker.Reset(interval)
+		case <-r.trigger:
+			r.Poll(ctx)
 		case <-ticker.C:
 			r.Poll(ctx)
 		}

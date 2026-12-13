@@ -8,7 +8,7 @@ import (
 
 var (
 	// ErrNotFound is returned by ServiceByName when the named service
-	// is not in the registry.
+	// is not in the registry, and when Pylon responds with 404.
 	ErrNotFound = errors.New("service not found")
 
 	// ErrUnauthorized is returned when Pylon responds with 401.
@@ -16,6 +16,12 @@ var (
 
 	// ErrForbidden is returned when Pylon responds with 403.
 	ErrForbidden = errors.New("forbidden")
+
+	// ErrInvalid is returned when Pylon responds with 400.
+	ErrInvalid = errors.New("invalid request")
+
+	// ErrConflict is returned when Pylon responds with 409.
+	ErrConflict = errors.New("conflict")
 )
 
 // APIError is returned for non-2xx HTTP responses from Pylon.
