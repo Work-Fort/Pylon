@@ -162,7 +162,7 @@ without touching Pylon or Flow code.
 | Combine | prefix principal (`local-worker-*`) | `policy:admin`, limited to key mint/revoke | repo read/write |
 | Hive | prefix principal (`local-worker-*`) | grant including `agent:manage` | standard agent set |
 | Sharkfin | to confirm | `manage_roles` (key mint/revoke) | standard agent set |
-| Flow | to confirm | — (Flow is the minter) | standard agent set |
+| Flow | prefix principal (`local-worker-*`) (#scope#4340) | — (Flow is the minter) | `project:read`, `template:read`, `instance:read`, `work_item:read`, `work_item:write`, `vocabulary:read` |
 
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
