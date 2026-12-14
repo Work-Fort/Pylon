@@ -138,7 +138,7 @@ hyphens only: `local-worker-wi-<id>` (#scope#4321).
 |---|---|---|---|
 | Combine | `http://combine:<port>/api` | `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read`, `issue:write` | #scope#4331 |
 | Hive | `http://hive:<port>` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` | #scope#4333 |
-| Sharkfin | `http://sharkfin:<port>/api` | **Sharkfin lead to supply** | — |
+| Sharkfin | `http://sharkfin:<port>/api` | `agent-build` (key scopes map to Sharkfin groups) | #scope#4346 |
 
 Each peer seeds a policy rule for `local-worker-*` with the same capabilities, so the key scopes and the policy agree.
 `local-init` takes these lists from the stack manifest (`--worker-scopes <svc>=<a,b,…>`), so a lead can change them
@@ -161,7 +161,7 @@ without touching Pylon or Flow code.
 |---|---|---|---|
 | Combine | prefix principal (`local-worker-*`) | `policy:admin`, limited to key mint/revoke | repo read/write |
 | Hive | prefix principal (`local-worker-*`) | grant including `agent:manage` | standard agent set |
-| Sharkfin | to confirm | `manage_roles` (key mint/revoke) | standard agent set |
+| Sharkfin | prefix principal (`local-worker-*` member of `group:agent-build`) (#scope#4346) | `group:admin` (`manage_roles`; can't mint `admin`/`super_admin`) | built-in `agent` role via `group:agent-build` |
 | Flow | prefix principal (`local-worker-*`) (#scope#4340) | — (Flow is the minter) | `project:read`, `template:read`, `instance:read`, `work_item:read`, `work_item:write`, `vocabulary:read` |
 
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
@@ -181,7 +181,7 @@ pylon local-init \
   --peer-url sharkfin=http://sharkfin:<port>/api \
   --worker-scopes combine=repo:read,repo:write,pr:read,pr:write,issue:read,issue:write \
   --worker-scopes hive=role:read,memory:read,memory:write,task:read,task:write \
-  --worker-scopes sharkfin=<from Sharkfin lead> \
+  --worker-scopes sharkfin=agent-build \
   --owner sharkfin=<uid>:<gid> --owner hive=<uid>:<gid> --owner flow=<uid>:<gid> \
   --owner combine=<uid>:<gid> --owner scope=<uid>:<gid>
 ```
