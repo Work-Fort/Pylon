@@ -1,6 +1,6 @@
 # Local Mode Seed Schema (`workfort.local-seed/v1`)
 
-Status: **locked v1** (#scope#4324, #scope#4327, #scope#4328). Owner: Pylon.
+Status: **locked v1** (#scope#4324, #scope#4327, #scope#4328; revised for #scope#4329). Owner: Pylon.
 Context: `docs/local-mode-design.md` in the Scope repo (Bootstrap contract, dependency rows 2–4).
 
 ## Delivery
@@ -12,6 +12,10 @@ temporary named volume `workfort-seed-<consumer>`. The orchestrator mounts **onl
 
 Pylon doesn't write a seed for itself. `local-init` writes Pylon's signing key, the local user, the admin grant
 and the service registry directly into Pylon's own DB (`workfort-pylon-data`).
+
+**File permissions:** every `seed.json` is mode `0400`, owned by the consumer image's runtime UID/GID. The orchestrator
+passes these to `local-init` (`--owner <consumer>=<uid>:<gid>`) from the stack manifest. The consumer directory is
+`0500`, also owned by that UID/GID. A service refuses to import a seed that is group- or world-readable.
 
 After every service reports healthy, the orchestrator deletes all `workfort-seed-*` volumes.
 
@@ -38,7 +42,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 
   "oidc": {
     "issuer": "http://127.0.0.1:16180",
-    "jwks_url": "http://pylon:16180/.well-known/jwks.json",
+    "jwks_url": "http://pylon:18000/.well-known/jwks.json",
     "audience": "workfort-local",
     "client_id": "workfort-app"
   },
@@ -65,7 +69,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
     "role": "local-worker"
   },
 
-  "peer_keys": {},
+  "peers": {},
 
   "config": {}
 }
@@ -79,7 +83,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `service` | string | The consumer this file is for. |
 | `generated_at` | RFC 3339 | When `local-init` ran. Informational only. |
 | `oidc.issuer` | URL | The **expected** `iss` (host-published Pylon URL). Never fetch discovery from it. |
-| `oidc.jwks_url` | URL | Where to fetch JWKS on the container network. Maps to each service's explicit JWKS-URL setting (row 3). |
+| `oidc.jwks_url` | URL | Where to fetch JWKS on the container network, using Pylon's **container** port (not the host-published port in `issuer`). Maps to each service's explicit JWKS-URL setting (row 3). |
 | `oidc.audience` | string | Accepted `aud`. Always `workfort-local`. |
 | `oidc.client_id` | string | Public client ID (Scope's flow). Services usually don't need it. |
 | `human` | object | The single local OIDC user. Grant `role` to the identity whose token `sub` equals `human.sub`. Match on `sub`, not username. |
@@ -88,7 +92,10 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `identities[].role` | string | One of the **portable roles** below, which the service maps to its own built-in role. |
 | `identities[].keys[]` | string | Plaintext keys in the service's **native** format (see Key formats), always encoding 32 random bytes. The service hashes and stores them. |
 | `worker_policy` | object | Any principal whose username starts with `principal_prefix` gets `role` (see below). |
-| `peer_keys` | map | **Outbound** credentials this service uses to call other services, as `service name → plaintext key`. Only Flow gets entries in v1. Store them as secrets. |
+| `peers` | map | **Outbound** access this service uses to call other services, keyed by service name. Only Flow gets entries in v1. |
+| `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. |
+| `peers.<svc>.admin_key` | string | Plaintext admin key, the same one seeded into that peer's `flow` identity. Store it as a secret. |
+| `peers.<svc>.worker_scopes` | string[] | **Non-empty** scopes Flow sends when minting `local-worker-*` keys on that peer. Owned by the peer's lead. Flow refuses to mint if the list is empty (#scope#4311). |
 | `config` | object | Service-specific settings. Opaque to the schema and empty in v1. |
 
 ### Portable roles
@@ -114,15 +121,28 @@ Either way is fine. Each service lead confirms which one their service uses.
 
 ## What each consumer receives (v1)
 
-| Consumer | `identities` | `peer_keys` | Notes |
+| Consumer | `identities` | `peers` | Notes |
 |---|---|---|---|
-| `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-*` keys via `POST /api/v1/admin/identities/{username}/keys`. |
+| `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-wi-<id>` keys through the uniform `POST /v1/api-keys` (#scope#4321). |
 | `hive` | `flow` (`admin`, 1 × `hvk_`) | — | |
 | `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
-| `flow` | — | `sharkfin`: `sfk_…`, `hive`: `hvk_…`, `combine`: `cbk_…` | The same plaintext keys seeded into each peer's `flow` identity. Flow's worker `flk_` keys are minted by Flow itself. |
+| `flow` | — | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
 | `scope` | — | — | Only `oidc` and `human`. Scope signs in through OIDC and stores no service keys. |
 
-Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`.
+Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`. Worker identities are named with
+hyphens only: `local-worker-wi-<id>` (#scope#4321).
+
+### `worker_scopes` (v1 values)
+
+| Peer | `base_url` | `worker_scopes` | Source |
+|---|---|---|---|
+| Combine | `http://combine:<port>/api` | `repo:read`, `repo:write`, `pr:read`, `pr:write`, `issue:read`, `issue:write` | #scope#4331 |
+| Hive | `http://hive:<port>` | `role:read`, `memory:read`, `memory:write`, `task:read`, `task:write` | #scope#4333 |
+| Sharkfin | `http://sharkfin:<port>/api` | **Sharkfin lead to supply** | — |
+
+Each peer seeds a policy rule for `local-worker-*` with the same capabilities, so the key scopes and the policy agree.
+`local-init` takes these lists from the stack manifest (`--worker-scopes <svc>=<a,b,…>`), so a lead can change them
+without touching Pylon or Flow code.
 
 ## Key formats
 
@@ -153,10 +173,18 @@ pylon local-init \
   --db /data/pylon.db \
   --seed-out /seed/ \
   --issuer http://127.0.0.1:16180 \
-  --jwks-url http://pylon:16180/.well-known/jwks.json \
+  --jwks-url http://pylon:18000/.well-known/jwks.json \
   --user-name "$USER" --user-display-name "Local User" \
-  --services sharkfin,hive,flow,combine
+  --services sharkfin,hive,flow,combine \
+  --peer-url hive=http://hive:<port> \
+  --peer-url combine=http://combine:<port>/api \
+  --peer-url sharkfin=http://sharkfin:<port>/api \
+  --worker-scopes combine=repo:read,repo:write,pr:read,pr:write,issue:read,issue:write \
+  --worker-scopes hive=role:read,memory:read,memory:write,task:read,task:write \
+  --worker-scopes sharkfin=<from Sharkfin lead> \
+  --owner sharkfin=<uid>:<gid> --owner hive=<uid>:<gid> --owner flow=<uid>:<gid> \
+  --owner combine=<uid>:<gid> --owner scope=<uid>:<gid>
 ```
 
-The ports and hostnames above are the local-mode defaults from the design doc. The orchestrator passes the frozen
-port block.
+`--issuer` uses the frozen **host-published** Pylon port. `--jwks-url` and `--peer-url` use **container** ports on
+`workfort-local`. The orchestrator fills all of them, plus the UID/GIDs and scopes, from the stack manifest.
