@@ -35,6 +35,8 @@ jobs:
           fetch-depth: 0
 
       - name: Reject unauthorized breaking-change commits
+        env:
+          ALLOW_MAJOR_BUMP: ${{ vars.ALLOW_MAJOR_BUMP }}
         run: |
           last="$(git describe --tags --abbrev=0 --match 'client/go/v[0-9]*' HEAD 2>/dev/null || true)"
           if [ -n "$last" ]; then

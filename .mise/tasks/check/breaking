@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-#MISE description="Fail on unauthorized breaking-change commits (type!: or BREAKING CHANGE footer)"
+#MISE description="Fail on breaking-change commits (type!: or BREAKING CHANGE footer) unless a major bump is authorized"
 #USAGE arg "[range]" help="git revision range to check (default: origin/master..HEAD)"
 #
 # Conventional-commit auto-taggers turn a `type!:` subject or a
 # `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer into a MAJOR version bump.
-# Such commits require explicit maintainer authorization, recorded as a
-# trailer on the commit itself:
-#
-#   Breaking-Change-Authorized: <link to the approval>
+# A major bump needs explicit maintainer authorization: a repository admin
+# sets the repository variable ALLOW_MAJOR_BUMP=true for the approved release
+# (workflows pass it in from `vars`) and unsets it afterwards. Commit authors
+# cannot authorize their own breaking change.
 #
 # Usage: check/breaking [<range>]   (also: mise run check:breaking -- <range>)
 set -euo pipefail
@@ -17,40 +17,40 @@ range="${1:-${usage_range:-origin/master..HEAD}}"
 
 subject_re='^[A-Za-z]+(\([^)]*\))?!:'
 footer_re='^BREAKING[ -]CHANGE:'
-auth_re='^Breaking-Change-Authorized:[[:space:]]*[^[:space:]]+'
 
 if [[ "$range" != *..* ]]; then
   echo "check:breaking: expected a revision range like A..B, got '$range'" >&2
   exit 2
 fi
+if ! shas="$(git rev-list "$range")"; then
+  echo "check:breaking: invalid revision range '$range'" >&2
+  exit 2
+fi
 
-fail=0
+found=0
 checked=0
 while IFS= read -r sha; do
   [[ -n "$sha" ]] || continue
   checked=$((checked + 1))
   msg="$(git log -1 --format=%B "$sha")"
   subject="$(head -n1 <<<"$msg")"
-  breaking=0
-  grep -qE "$subject_re" <<<"$subject" && breaking=1
-  grep -qE "$footer_re" <<<"$msg" && breaking=1
-  [[ $breaking -eq 1 ]] || continue
-  if grep -qE "$auth_re" <<<"$msg"; then
-    echo "authorized breaking change: ${sha:0:12} $subject"
-    continue
+  if grep -qE "$subject_re" <<<"$subject" || grep -qE "$footer_re" <<<"$msg"; then
+    echo "::error::breaking-change commit ${sha:0:12}: $subject" >&2
+    found=1
   fi
-  echo "::error::unauthorized breaking-change commit ${sha:0:12}: $subject" >&2
-  fail=1
-done < <(git rev-list --no-merges "$range")
+done <<<"$shas"
 
-if [[ $fail -ne 0 ]]; then
+if [[ $found -ne 0 ]]; then
+  if [[ "${ALLOW_MAJOR_BUMP:-}" == "true" ]]; then
+    echo "::warning::ALLOW_MAJOR_BUMP=true: major version bump authorized" >&2
+    exit 0
+  fi
   cat >&2 <<'MSG'
 
 Breaking-change markers (`type!:` subjects or BREAKING CHANGE footers) cut a
-major release and need explicit maintainer authorization. Either reword the
-commit(s) to drop the marker, or add a trailer linking the approval:
-
-  Breaking-Change-Authorized: <link to the approval>
+major release and need explicit maintainer authorization. Reword the commit(s)
+to drop the marker, or have a repository admin set the repository variable
+ALLOW_MAJOR_BUMP=true for the approved release (and unset it afterwards).
 MSG
   exit 1
 fi
