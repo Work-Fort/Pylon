@@ -1,6 +1,6 @@
 # Local Mode Seed Schema (`workfort.local-seed/v1`)
 
-Status: draft for cross-service review. Owner: Pylon.
+Status: **locked v1** (#scope#4324, #scope#4327, #scope#4328). Owner: Pylon.
 Context: `docs/local-mode-design.md` in the Scope repo (Bootstrap contract, dependency rows 2–4).
 
 ## Delivery
@@ -86,7 +86,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `identities[]` | array | Non-human principals to create, each with zero or more caller-supplied keys in **this service's** key format. |
 | `identities[].type` | `service` \| `agent` | Maps to the service's identity type. |
 | `identities[].role` | string | One of the **portable roles** below, which the service maps to its own built-in role. |
-| `identities[].keys[]` | string | Plaintext keys, `<prefix>_<64 lowercase hex>` (32 random bytes). The service hashes and stores them. |
+| `identities[].keys[]` | string | Plaintext keys in the service's **native** format (see Key formats), always encoding 32 random bytes. The service hashes and stores them. |
 | `worker_policy` | object | Any principal whose username starts with `principal_prefix` gets `role` (see below). |
 | `peer_keys` | map | **Outbound** credentials this service uses to call other services, as `service name → plaintext key`. Only Flow gets entries in v1. Store them as secrets. |
 | `config` | object | Service-specific settings. Opaque to the schema and empty in v1. |
@@ -124,16 +124,27 @@ Either way is fine. Each service lead confirms which one their service uses.
 
 Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`.
 
-## Key formats (confirmed / to confirm)
+## Key formats
 
-| Service | Format | Status |
-|---|---|---|
-| Sharkfin | `sfk_<64-hex>`, stored as SHA-256 hex | confirmed #scope#4283 |
-| Flow | `flk_<64-hex>`, stored as SHA-256, key ID `flk_<12-hex>` | confirmed #scope#4263 |
-| Hive | `hvk_<64-hex>` assumed | **Hive lead to confirm** |
-| Combine | `cbk_<64-hex>` assumed | **Combine lead to confirm** |
+`local-init` generates every key in the consuming service's native format, from 32 bytes of CSPRNG output.
 
-If a service uses a different format, it states it here, and `local-init` generates that format.
+| Service | Native format `local-init` emits | Importer accepts | Stored as | Source |
+|---|---|---|---|---|
+| Sharkfin | `sfk_` + 64 lowercase hex (68 chars) | same | SHA-256 hex | #scope#4283 |
+| Hive | `hvk_` + 64 **lowercase** hex (68 chars) | `hvk_` + 64 hex | SHA-256 lowercase hex | #scope#4328 |
+| Flow | `flk_` + 64 lowercase hex (68 chars) | same | SHA-256, key ID `flk_<12-hex>` | #scope#4263 |
+| Combine | `cbk_` + 43 unpadded base64url chars (47 chars) | `cbk_` + ≥43 `[A-Za-z0-9_-]` | SHA-256 | #scope#4327 |
+
+## Worker policy and role mapping (per service)
+
+| Service | `worker_policy` mechanism | `admin` (Flow) maps to | `local-worker` maps to |
+|---|---|---|---|
+| Combine | prefix principal (`local-worker-*`) | `policy:admin`, limited to key mint/revoke | repo read/write |
+| Hive | prefix principal (`local-worker-*`) | grant including `agent:manage` | standard agent set |
+| Sharkfin | to confirm | `manage_roles` (key mint/revoke) | standard agent set |
+| Flow | to confirm | — (Flow is the minter) | standard agent set |
+
+The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
 ## Pylon `local-init` flags (row 2, for reference)
 
