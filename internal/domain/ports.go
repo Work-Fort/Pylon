@@ -47,11 +47,23 @@ type PolicyStore interface {
 	RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error
 }
 
+// LocalStore sets up single-host installs.
+type LocalStore interface {
+	// InitLocal writes the initial content and the identity provider state of a
+	// single-host install in one transaction. beforeCommit runs last inside it,
+	// while other writers are locked out; its error rolls everything back.
+	// InitLocal reports false, changing nothing and not calling beforeCommit,
+	// when it has completed before, and returns ErrNotLocal when the store was
+	// seeded by Seed.
+	InitLocal(ctx context.Context, seed Seed, auth LocalAuth, beforeCommit func() error) (bool, error)
+}
+
 // Store is the complete runtime store.
 type Store interface {
 	ServiceStore
 	SettingsStore
 	PolicyStore
+	LocalStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)

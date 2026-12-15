@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: Apache-2.0
+package localinit
+
+import (
+	"bytes"
+	"context"
+	"crypto/rsa"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+var consumers = []string{sharkfin, hive, flow, combine, scope}
+
+func openStore(t *testing.T, path string) domain.Store {
+	t.Helper()
+	s, err := sqlite.Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func parse(t *testing.T, f Flags) Options {
+	t.Helper()
+	o, err := f.Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := log.Default()
+	log.SetDefault(log.New(&buf))
+	t.Cleanup(func() { log.SetDefault(old) })
+	return &buf
+}
+
+func readSeeds(t *testing.T, out string) map[string][]byte {
+	t.Helper()
+	seeds := map[string][]byte{}
+	for _, c := range consumers {
+		data, err := os.ReadFile(filepath.Join(out, c, seedName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeds[c] = data
+	}
+	return seeds
+}
+
+func decode(t *testing.T, data []byte) seedFile {
+	t.Helper()
+	var s seedFile
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func localSubject(t *testing.T, path string) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var sub string
+	if err := db.QueryRow(`SELECT sub FROM local_user`).Scan(&sub); err != nil {
+		t.Fatal(err)
+	}
+	return sub
+}
+
+func TestRunWritesSeedsAndDatabase(t *testing.T) {
+	ctx, f, logs := context.Background(), testFlags(t), captureLog(t)
+	store := openStore(t, f.DBPath)
+	if err := Run(ctx, store, parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := readSeeds(t, f.SeedOut)
+	flowSeed := decode(t, raw[flow])
+	for _, c := range consumers {
+		for path, want := range map[string]os.FileMode{c: 0o500, filepath.Join(c, seedName): 0o400} {
+			info, err := os.Stat(filepath.Join(f.SeedOut, path))
+			if err != nil || info.Mode().Perm() != want {
+				t.Errorf("%s: %v, %v; want mode %o", path, info, err, want)
+			}
+		}
+		if entries, _ := os.ReadDir(filepath.Join(f.SeedOut, c)); len(entries) != 1 {
+			t.Errorf("%s: directory holds %v, want only the seed", c, entries)
+		}
+
+		s := decode(t, raw[c])
+		if s.Schema != seedSchema || s.Service != c || s.OIDC != flowSeed.OIDC || s.Human != flowSeed.Human {
+			t.Errorf("%s: unexpected header, oidc or human", c)
+		}
+		if (s.WorkerPolicy == nil) != (c == scope) {
+			t.Errorf("%s: worker_policy = %v", c, s.WorkerPolicy)
+		}
+		if c == flow || c == scope {
+			if !bytes.Contains(raw[c], []byte(`"identities": []`)) {
+				t.Errorf("%s: identities is not []", c)
+			}
+			continue
+		}
+		peer, ok := flowSeed.Peers[c]
+		if !ok || len(s.Identities) != 1 || s.Identities[0].Username != flow || len(s.Identities[0].Keys) != 1 {
+			t.Fatalf("%s: want one flow identity with one key and a peer entry", c)
+		}
+		if s.Identities[0].Keys[0] != peer.AdminKey {
+			t.Errorf("%s: flow's admin key differs from the seeded one", c)
+		}
+		if strings.Contains(logs.String(), peer.AdminKey) {
+			t.Errorf("%s: key was logged", c)
+		}
+	}
+	if got := flowSeed.Peers[hive]; got.BaseURL != "http://hive:17000" || !reflect.DeepEqual(got.WorkerScopes, []string{"role:read", "memory:read"}) {
+		t.Errorf("hive peer = %s %v", got.BaseURL, got.WorkerScopes)
+	}
+	if h := flowSeed.Human; h.Username != "john-doe" || h.DisplayName != "john.doe" || h.Role != "super_admin" {
+		t.Errorf("human = %+v", h)
+	}
+
+	services, err := store.ListServices(ctx)
+	if err != nil || len(services) != 4 || services[0].Name != sharkfin ||
+		services[0].URL != "http://127.0.0.1:16181" || services[0].ProbeURL != "http://sharkfin:16000" {
+		t.Errorf("services = %+v, %v", services, err)
+	}
+	settings, err := store.GetSettings(ctx)
+	if want := (domain.Settings{PollInterval: "10s", ProbeTimeout: "5s"}); err != nil || settings != want {
+		t.Errorf("settings = %+v, %v", settings, err)
+	}
+	grants, err := store.ListGrants(ctx)
+	if err != nil || len(grants) != 1 || grants[0].PrincipalType != "user" ||
+		grants[0].Principal != "sub:"+flowSeed.Human.Sub || grants[0].Role != "super_admin" {
+		t.Errorf("grants = %+v, %v", grants, err)
+	}
+	if seeded, err := store.Seed(ctx, domain.Seed{}); err != nil || seeded {
+		t.Errorf("a daemon would seed again: %v, %v", seeded, err)
+	}
+
+	db, err := sql.Open("sqlite", f.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var auth domain.LocalAuth
+	if err := db.QueryRow(`SELECT issuer, audience, client_id, key_id, signing_key_pem, sub, username, display_name
+		FROM local_auth JOIN local_user USING (id)`).Scan(&auth.Issuer, &auth.Audience, &auth.ClientID, &auth.KeyID,
+		&auth.SigningKeyPEM, &auth.User.Subject, &auth.User.Username, &auth.User.DisplayName); err != nil {
+		t.Fatal(err)
+	}
+	if auth.Issuer != f.Issuer || auth.Audience != "workfort-local" || auth.ClientID != "workfort-app" || auth.KeyID == "" ||
+		auth.User != (domain.LocalUser{Subject: flowSeed.Human.Sub, Username: "john-doe", DisplayName: "john.doe"}) {
+		t.Errorf("stored local auth does not match the seeds: user %+v", auth.User)
+	}
+	block, _ := pem.Decode([]byte(auth.SigningKeyPEM))
+	if block == nil {
+		t.Fatal("signing key is not PEM")
+	}
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, ok := key.(*rsa.PrivateKey); !ok || k.N.BitLen() != 2048 {
+		t.Error("signing key is not RSA 2048")
+	}
+}
+
+func TestRerunChangesNothing(t *testing.T) {
+	ctx, f, logs := context.Background(), testFlags(t), captureLog(t)
+	store := openStore(t, f.DBPath)
+	if err := Run(ctx, store, parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	before, sub := readSeeds(t, f.SeedOut), localSubject(t, f.DBPath)
+
+	f.UserName = "somebody-else"
+	if err := Run(ctx, store, parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, readSeeds(t, f.SeedOut)) || localSubject(t, f.DBPath) != sub {
+		t.Error("rerun changed the seeds or the database")
+	}
+	if !strings.Contains(logs.String(), "already initialized") {
+		t.Errorf("log = %s", logs)
+	}
+}
+
+var errCrash = errors.New("crash")
+
+// crashStore fails between writing the seeds and committing the database.
+type crashStore struct{ domain.LocalStore }
+
+func (s crashStore) InitLocal(ctx context.Context, seed domain.Seed, auth domain.LocalAuth, beforeCommit func() error) (bool, error) {
+	return s.LocalStore.InitLocal(ctx, seed, auth, func() error {
+		if err := beforeCommit(); err != nil {
+			return err
+		}
+		return errCrash
+	})
+}
+
+func TestRerunAfterCrashBeforeCommit(t *testing.T) {
+	ctx, f := context.Background(), testFlags(t)
+	captureLog(t)
+	store := openStore(t, f.DBPath)
+	if err := Run(ctx, crashStore{store}, parse(t, f)); !errors.Is(err, errCrash) {
+		t.Fatalf("error = %v, want the crash", err)
+	}
+	leftover := readSeeds(t, f.SeedOut)
+	if services, err := store.ListServices(ctx); err != nil || len(services) != 0 {
+		t.Fatalf("services after crash = %v, %v; want none", services, err)
+	}
+	// A crash in the middle of writing also leaves a temporary file.
+	dir := filepath.Join(f.SeedOut, hive)
+	if err := errors.Join(os.Chmod(dir, 0o700), os.WriteFile(filepath.Join(dir, tempName), nil, 0o400)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Run(ctx, store, parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	sub := localSubject(t, f.DBPath)
+	for c, data := range readSeeds(t, f.SeedOut) {
+		if bytes.Equal(data, leftover[c]) || decode(t, data).Human.Sub != sub {
+			t.Errorf("%s: seed is left over from the crashed run", c)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("hive: directory holds %v, want only the seed", entries)
+	}
+}
+
+func TestFailedChownLeavesNothingUsable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may give files away")
+	}
+	ctx, f := context.Background(), testFlags(t)
+	f.Owners[3] = "flow=0:0"
+	store := openStore(t, f.DBPath)
+	if err := Run(ctx, store, parse(t, f)); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("error = %v, want permission denied", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(f.SeedOut, flow)); err != nil || len(entries) != 0 {
+		t.Errorf("flow: directory holds %v, %v; want nothing", entries, err)
+	}
+	if seeded, err := store.Seed(ctx, domain.Seed{}); err != nil || !seeded {
+		t.Errorf("database was initialized despite the failure: %v", err)
+	}
+}
+
+func TestRunRefusesDaemonDatabase(t *testing.T) {
+	ctx, f := context.Background(), testFlags(t)
+	store := openStore(t, f.DBPath)
+	if _, err := store.Seed(ctx, domain.Seed{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, store, parse(t, f)); !errors.Is(err, domain.ErrNotLocal) {
+		t.Fatalf("error = %v, want ErrNotLocal", err)
+	}
+	if _, err := os.Stat(f.SeedOut); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("seeds were written: %v", err)
+	}
+}
+
+func TestRunWithoutFlow(t *testing.T) {
+	ctx, f := context.Background(), testFlags(t)
+	captureLog(t)
+	f.Services = "hive"
+	f.ServiceURLs, f.ProbeURLs, f.PeerURLs = f.ServiceURLs[1:2], f.ProbeURLs[1:2], f.PeerURLs[1:2]
+	f.WorkerScopes = f.WorkerScopes[1:2]
+	f.Owners = []string{f.Owners[0], f.Owners[2], f.Owners[5]}
+	if err := Run(ctx, openStore(t, f.DBPath), parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(f.SeedOut, hive, seedName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"identities": []`)) {
+		t.Error("hive got an identity for a flow that is not installed")
+	}
+}
