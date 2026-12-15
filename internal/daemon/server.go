@@ -21,6 +21,9 @@ type ServerConfig struct {
 	Registry  *Registry
 	Discovery domain.DiscoveryResponse
 	Validator domain.TokenValidator
+	// Public holds additional routes by exact path that need no authentication.
+	// Only NewServer serves them, not the mTLS listener. Optional.
+	Public map[string]http.Handler
 	// Admin enables the management API and live settings. Optional.
 	Admin *Admin
 }
@@ -31,7 +34,14 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 		return nil, fmt.Errorf("token validator is required")
 	}
 
-	handler := requireBearerAuth(cfg.Validator)(newMux(cfg))
+	mux := newMux(cfg)
+	public := map[string]bool{"/v1/health": true, "/api/discovery": true}
+	for path, h := range cfg.Public {
+		mux.Handle(path, h)
+		public[path] = true
+	}
+
+	handler := requireBearerAuth(cfg.Validator, public)(mux)
 	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), handler), nil
 }
 
@@ -66,13 +76,12 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-// requireBearerAuth bypasses authentication for public discovery and health
-// routes and enforces OIDC Bearer JWT validation on all other paths.
-func requireBearerAuth(v domain.TokenValidator) func(http.Handler) http.Handler {
+// requireBearerAuth bypasses authentication for the public paths and enforces
+// OIDC Bearer JWT validation on all others.
+func requireBearerAuth(v domain.TokenValidator, public map[string]bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/v1/health", "/api/discovery":
+			if public[r.URL.Path] {
 				next.ServeHTTP(w, r)
 				return
 			}

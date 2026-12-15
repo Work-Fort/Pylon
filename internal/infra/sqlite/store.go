@@ -75,6 +75,14 @@ CREATE TABLE IF NOT EXISTS local_user (
 	display_name TEXT NOT NULL,
 	created_at   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS local_refresh_tokens (
+	token_hash TEXT PRIMARY KEY,
+	family     TEXT NOT NULL,
+	used       INTEGER NOT NULL DEFAULT 0,
+	expires_at INTEGER NOT NULL, -- Unix seconds
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS local_refresh_tokens_family ON local_refresh_tokens (family);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 

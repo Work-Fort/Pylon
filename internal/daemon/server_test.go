@@ -167,3 +167,32 @@ func TestServer_ServicesValidBearerReturns200(t *testing.T) {
 		t.Errorf("validator callCount = %d, want 1", v.callCount.Load())
 	}
 }
+
+func TestServer_PublicRoutes(t *testing.T) {
+	const path = "/oauth2/token"
+	cfg := ServerConfig{Registry: NewRegistry(&nopProber{}, nil), Validator: &stubTokenValidator{}}
+	status := func(path string) int {
+		t.Helper()
+		srv, err := NewServer(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, path, nil))
+		return rr.Code
+	}
+	if got := status(path); got != http.StatusUnauthorized {
+		t.Errorf("without Public: %d, want 401", got)
+	}
+	cfg.Public = map[string]http.Handler{path: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	})}
+	if got := status(path); got != http.StatusTeapot {
+		t.Errorf("with Public: %d, want the handler's 418", got)
+	}
+	for _, other := range []string{path + "/", "/api/services"} {
+		if got := status(other); got != http.StatusUnauthorized {
+			t.Errorf("%s: %d, want 401", other, got)
+		}
+	}
+}
