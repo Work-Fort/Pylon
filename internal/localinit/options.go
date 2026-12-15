@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Work-Fort/Pylon/internal/localauth"
 )
 
 // Consumers of seed files. Pylon itself only appears in --owner.
@@ -72,7 +74,7 @@ func (f Flags) Parse() (Options, error) {
 	if f.SeedOut == "" {
 		return Options{}, errors.New("--seed-out must not be empty")
 	}
-	if _, err := parseURL(f.Issuer); err != nil {
+	if err := localauth.CheckIssuer(f.Issuer); err != nil {
 		return Options{}, fmt.Errorf("--issuer %w", err)
 	}
 	if _, err := parseURL(f.JWKSURL); err != nil {

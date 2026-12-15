@@ -107,7 +107,7 @@ func (p *Provider) configuration(w http.ResponseWriter, _ *http.Request) {
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_post"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"claims_supported":                      []string{"iss", "sub", "aud", "azp", "iat", "exp", "nonce", "preferred_username", "name"},
 	})
@@ -243,6 +243,18 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if form.Get("client_id") != p.auth.ClientID {
 		writeError(w, http.StatusUnauthorized, "invalid_client", "unknown client_id")
+		return
+	}
+	// Before anything else, so that a caller without the secret can neither use
+	// up a code nor revoke a sign-in. pylon local-secret may replace the secret
+	// while the daemon runs, so it is read every time.
+	secretHash, err := p.store.ClientSecretHash(r.Context())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(hashToken(form.Get("client_secret"))), []byte(secretHash)) != 1 {
+		writeError(w, http.StatusUnauthorized, "invalid_client", "client_secret is missing or wrong")
 		return
 	}
 

@@ -27,7 +27,8 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
    Additions are backward compatible; anything breaking becomes `v2`.
 3. **`service` must equal your own name.** Refuse to start on a mismatch.
 4. **Keys are plaintext in the seed only.** Hash and store them with your normal key path, and never log them.
-   The seed volume is read-only and gets deleted. Don't copy the file anywhere.
+   The seed volume is read-only and gets deleted. Don't copy the file anywhere. The exception is
+   `oidc.client_secret`: Scope needs the plaintext, so it keeps it in secret storage that agent workers can't read.
 5. **Refuse to start without policy in local mode** (#scope#4314). In local mode, a service that has neither an
    initialized policy nor a valid seed exits non-zero with a clear error. It must never start in an open or
    unauthenticated state.
@@ -85,7 +86,8 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `oidc.issuer` | URL | The **expected** `iss` (host-published Pylon URL). Never fetch discovery from it. |
 | `oidc.jwks_url` | URL | Where to fetch JWKS on the container network, using Pylon's **container** port (not the host-published port in `issuer`). Maps to each service's explicit JWKS-URL setting (row 3). |
 | `oidc.audience` | string | Accepted `aud`. Always `workfort-local`. |
-| `oidc.client_id` | string | Public client ID (Scope's flow). Services usually don't need it. |
+| `oidc.client_id` | string | Client ID (Scope's flow). Services usually don't need it. |
+| `oidc.client_secret` | string | **Only in `scope`'s seed.** Plaintext secret the app sends to Pylon's token endpoint: 43 unpadded base64url characters (32 random bytes). Whoever has it can sign in as `human`. See [local-auth.md](local-auth.md#client-secret). |
 | `human` | object | The single local OIDC user. Grant `role` to the identity whose token `sub` equals `human.sub`. Match on `sub`, not username. |
 | `identities[]` | array | Non-human principals to create, each with zero or more caller-supplied keys in **this service's** key format. |
 | `identities[].type` | `service` \| `agent` | Maps to the service's identity type. |
@@ -127,7 +129,7 @@ Either way is fine. Each service lead confirms which one their service uses.
 | `hive` | `flow` (`admin`, 1 × `hvk_`) | — | |
 | `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
 | `flow` | — | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
-| `scope` | — | — | Only `oidc` and `human`. Scope signs in through OIDC and stores no service keys. |
+| `scope` | — | — | Only `oidc`, with `client_secret`, and `human`. Scope signs in through OIDC and stores no service keys. |
 
 Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`. Worker identities are named with
 hyphens only: `local-worker-wi-<id>` (#scope#4321).
@@ -206,8 +208,8 @@ the stack manifest.
 `--services` takes `sharkfin`, `hive`, `flow` and `combine`. Scope isn't listed there, but always gets a seed. An
 unknown service, a duplicate or a missing entry is an error, and nothing is written.
 
-For `pylon daemon --local-auth` ([local-auth.md](local-auth.md)), `--issuer` must have a loopback host and neither a
-path nor a trailing slash. `local-init` doesn't check this; the daemon refuses to start.
+`--issuer` must be `http(s)://<host>[:<port>]` with a loopback host and neither a path nor a trailing slash, as
+`pylon daemon --local-auth` requires ([local-auth.md](local-auth.md)). `local-init` refuses anything else.
 
 ### Run it as root
 

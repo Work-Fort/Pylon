@@ -5,14 +5,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -90,6 +93,25 @@ func localSubject(t *testing.T, path string) string {
 	return sub
 }
 
+// databaseHolds looks for text in the files of the database.
+func databaseHolds(t *testing.T, path, text string) bool {
+	t.Helper()
+	files, err := filepath.Glob(path + "*")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no database at %s: %v", path, err)
+	}
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(text)) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestRunWritesSeedsAndDatabase(t *testing.T) {
 	ctx, f, logs := context.Background(), testFlags(t), captureLog(t)
 	store := openStore(t, f.DBPath)
@@ -99,6 +121,7 @@ func TestRunWritesSeedsAndDatabase(t *testing.T) {
 
 	raw := readSeeds(t, f.SeedOut)
 	flowSeed := decode(t, raw[flow])
+	var clientSecret string
 	for _, c := range consumers {
 		for path, want := range map[string]os.FileMode{c: 0o500, filepath.Join(c, seedName): 0o400} {
 			info, err := os.Stat(filepath.Join(f.SeedOut, path))
@@ -111,6 +134,12 @@ func TestRunWritesSeedsAndDatabase(t *testing.T) {
 		}
 
 		s := decode(t, raw[c])
+		if secret := s.OIDC.ClientSecret; c == scope {
+			clientSecret = secret
+		} else if secret != "" || bytes.Contains(raw[c], []byte("client_secret")) {
+			t.Errorf("%s: seed has a client secret", c)
+		}
+		s.OIDC.ClientSecret = ""
 		if s.Schema != seedSchema || s.Service != c || s.OIDC != flowSeed.OIDC || s.Human != flowSeed.Human {
 			t.Errorf("%s: unexpected header, oidc or human", c)
 		}
@@ -133,6 +162,24 @@ func TestRunWritesSeedsAndDatabase(t *testing.T) {
 		if strings.Contains(logs.String(), peer.AdminKey) {
 			t.Errorf("%s: key was logged", c)
 		}
+	}
+	if !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(clientSecret) {
+		t.Error("scope: client secret is not 256 bits in base64url")
+	}
+	for c, data := range raw {
+		if c != scope && bytes.Contains(data, []byte(clientSecret)) {
+			t.Errorf("%s: seed holds the client secret", c)
+		}
+	}
+	if strings.Contains(logs.String(), clientSecret) {
+		t.Error("the client secret was logged")
+	}
+	sum := sha256.Sum256([]byte(clientSecret))
+	if hash, err := store.ClientSecretHash(ctx); err != nil || hash != hex.EncodeToString(sum[:]) {
+		t.Errorf("stored secret is not the SHA-256 hash: %v", err)
+	}
+	if databaseHolds(t, f.DBPath, clientSecret) {
+		t.Error("the database holds the client secret")
 	}
 	if got := flowSeed.Peers[hive]; got.BaseURL != "http://hive:17000" || !reflect.DeepEqual(got.WorkerScopes, []string{"role:read", "memory:read"}) {
 		t.Errorf("hive peer = %s %v", got.BaseURL, got.WorkerScopes)

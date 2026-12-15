@@ -60,13 +60,14 @@ CREATE TABLE IF NOT EXISTS policy_group_members (
 	PRIMARY KEY (group_name, principal_type, principal)
 );
 CREATE TABLE IF NOT EXISTS local_auth (
-	id              INTEGER PRIMARY KEY CHECK (id = 1),
-	issuer          TEXT NOT NULL,
-	audience        TEXT NOT NULL,
-	client_id       TEXT NOT NULL,
-	key_id          TEXT NOT NULL,
-	signing_key_pem TEXT NOT NULL,
-	created_at      TEXT NOT NULL
+	id                 INTEGER PRIMARY KEY CHECK (id = 1),
+	issuer             TEXT NOT NULL,
+	audience           TEXT NOT NULL,
+	client_id          TEXT NOT NULL,
+	key_id             TEXT NOT NULL,
+	signing_key_pem    TEXT NOT NULL,
+	created_at         TEXT NOT NULL,
+	client_secret_hash TEXT NOT NULL DEFAULT '' -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS local_user (
 	id           INTEGER PRIMARY KEY CHECK (id = 1),
@@ -112,7 +113,22 @@ func Open(ctx context.Context, path string) (domain.Store, error) {
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("close database %q: %w", abs, err)
 	}
+	return open(ctx, abs)
+}
 
+// OpenExisting is Open for a database that must exist already.
+func OpenExisting(ctx context.Context, path string) (domain.Store, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path %q: %w", path, err)
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	return open(ctx, abs)
+}
+
+func open(ctx context.Context, abs string) (domain.Store, error) {
 	dsn := (&url.URL{Scheme: "file", Path: abs}).String() +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
@@ -125,7 +141,23 @@ func Open(ctx context.Context, path string) (domain.Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema to %q: %w", abs, err)
 	}
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	if err := s.inTx(ctx, func(tx *sql.Tx) error { return upgrade(ctx, tx) }); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("upgrade %q: %w", abs, err)
+	}
+	return s, nil
+}
+
+// upgrade adds the columns that tables created by older versions lack.
+func upgrade(ctx context.Context, tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('local_auth') WHERE name = 'client_secret_hash'`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 // Close closes the database.

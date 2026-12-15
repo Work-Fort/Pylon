@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package localauth is the OpenID Connect provider of a single-host install. It
-// signs in the one user created by local-init without asking for a password,
-// so whoever can reach the port is that user. See docs/local-auth.md.
+// signs in the one user created by local-init without asking for a password, so
+// whoever holds the client secret is that user. See docs/local-auth.md.
 package localauth
 
 import (
@@ -80,7 +80,22 @@ func New(ctx context.Context, store domain.LocalAuthStore) (*Provider, error) {
 	if err := p.loadKey(); err != nil {
 		return nil, fmt.Errorf("load signing key: %w", err)
 	}
+	if auth.ClientSecretHash == "" {
+		return nil, errors.New("the database is from a version without a client secret; run pylon local-secret reset to create one")
+	}
 	return p, nil
+}
+
+// CheckIssuer reports why issuer can't be used for local sign-in.
+func CheckIssuer(issuer string) error {
+	_, _, err := parseIssuer(issuer)
+	return err
+}
+
+// NewClientSecret returns a client secret and the hash to store.
+func NewClientSecret() (secret, hash string) {
+	secret = randomToken()
+	return secret, hashToken(secret)
 }
 
 // parseIssuer returns the scheme and normalized host of a loopback issuer. It

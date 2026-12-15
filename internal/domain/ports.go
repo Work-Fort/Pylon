@@ -56,12 +56,20 @@ type LocalStore interface {
 	// when it has completed before, and returns ErrNotLocal when the store was
 	// seeded by Seed.
 	InitLocal(ctx context.Context, seed Seed, auth LocalAuth, beforeCommit func() error) (bool, error)
+	// ResetClientSecret replaces the hash of the client secret and deletes all
+	// refresh tokens in one transaction, with beforeCommit as in InitLocal. It
+	// returns ErrNotFound, not calling beforeCommit, when InitLocal never
+	// completed.
+	ResetClientSecret(ctx context.Context, hash string, beforeCommit func() error) error
 }
 
 // LocalAuthStore backs the built-in sign-in provider of a single-host install.
 type LocalAuthStore interface {
 	// GetLocalAuth returns ErrNotFound when InitLocal never completed.
 	GetLocalAuth(ctx context.Context) (LocalAuth, error)
+	// ClientSecretHash returns the current hash, which another process may
+	// replace at any time, so callers must not keep it.
+	ClientSecretHash(ctx context.Context) (string, error)
 	AddRefreshToken(ctx context.Context, t LocalRefreshToken) error
 	// RotateRefreshToken marks the token with oldHash as used and stores next
 	// in the same family; next.Family is ignored. It returns ErrNotFound for an

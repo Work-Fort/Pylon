@@ -18,6 +18,7 @@ import (
 
 	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/localauth"
 )
 
 // Run initializes store, which must be the database at the configured path, and
@@ -32,6 +33,8 @@ func Run(ctx context.Context, store domain.LocalStore, o Options) error {
 	user.Subject = id.String()
 
 	auth := domain.LocalAuth{Issuer: o.issuer, Audience: audience, ClientID: clientID, User: user}
+	clientSecret, hash := localauth.NewClientSecret()
+	auth.ClientSecretHash = hash
 	if auth.KeyID, auth.SigningKeyPEM, err = newSigningKey(); err != nil {
 		return fmt.Errorf("generate signing key: %w", err)
 	}
@@ -50,7 +53,7 @@ func Run(ctx context.Context, store domain.LocalStore, o Options) error {
 		})
 	}
 
-	seeds := o.buildSeeds(user, time.Now())
+	seeds := o.buildSeeds(user, clientSecret, time.Now())
 	created, err := store.InitLocal(ctx, content, auth, func() error {
 		if err := writeSeeds(o.seedOut, seeds, o.owners); err != nil {
 			return err
