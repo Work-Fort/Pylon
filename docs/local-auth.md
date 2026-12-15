@@ -27,7 +27,7 @@ docker run -v workfort-pylon-data:/data -p 127.0.0.1:16180:18000 <pylon-image> d
 The issuer, audience, client ID, signing key and user all come from the database. The daemon refuses to start if
 
 - `local-init` did not initialize the database,
-- the database has no client secret, because it is from `v0.8.0` (fix it with
+- the database has no client secret, because it is from `v0.8.0` or `v0.9.0` (fix it with
   [`pylon local-secret reset`](#replace-the-secret)),
 - `--oidc-issuer` or `--oidc-client-id` is also set, or
 - the issuer is not `http(s)://<host>[:<port>]` with a loopback host (`localhost`, `127.0.0.0/8` or `::1`), or has a
@@ -67,8 +67,8 @@ example because it can't write the file, the old secret and the refresh tokens k
 
 ## Endpoints
 
-Except for the client secret at the token endpoint, they need no authentication. They exist only with `--local-auth`, are not served by the mutual TLS listener and send no
-CORS headers.
+Except for the client secret at the token endpoint, they need no authentication. They exist only with `--local-auth`,
+are not served by the mutual TLS listener and send no CORS headers.
 
 | Endpoint | Answers at |
 |---|---|
