@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/viper"
 
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
+	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	"github.com/Work-Fort/Pylon/internal/config"
 )
 
@@ -21,11 +22,16 @@ var rootCmd = &cobra.Command{
 	Use:   "pylon",
 	Short: "Pylon service registry daemon",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		if err := config.InitDirs(); err != nil {
-			return err
-		}
-		if err := config.LoadConfig(); err != nil {
-			return err
+		// local-init runs once, as root: it logs to stderr and must not leave
+		// root-owned directories or log files for the daemon to trip over.
+		oneShot := cmd.Name() == localinitCmd.Name
+		if !oneShot {
+			if err := config.InitDirs(); err != nil {
+				return err
+			}
+			if err := config.LoadConfig(); err != nil {
+				return err
+			}
 		}
 
 		logLevel := viper.GetString("log-level")
@@ -49,7 +55,7 @@ var rootCmd = &cobra.Command{
 		}
 
 		var out io.Writer
-		if viper.GetBool("log-stderr") {
+		if oneShot || viper.GetBool("log-stderr") {
 			out = os.Stderr
 		} else {
 			logPath := filepath.Join(config.GlobalPaths.StateDir, "debug.log")
@@ -104,4 +110,5 @@ func init() {
 	rootCmd.SilenceErrors = true
 
 	rootCmd.AddCommand(daemonCmd.NewCmd())
+	rootCmd.AddCommand(localinitCmd.NewCmd())
 }

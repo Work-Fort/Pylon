@@ -17,6 +17,9 @@ const (
 	ConfigType     = "yaml"
 	DefaultBind    = "127.0.0.1"
 	DefaultPort    = 18000
+
+	DefaultPollInterval = "10s"
+	DefaultProbeTimeout = "5s"
 )
 
 // ServiceConfig is a single service entry from config or PYLON_SERVICES.
@@ -99,8 +102,8 @@ func InitViper() {
 	viper.SetDefault("oidc-ca-cert", "")
 	viper.SetDefault("probe-ca-cert", "")
 	viper.SetDefault("jwks-cache-file", "")
-	viper.SetDefault("poll-interval", "10s")
-	viper.SetDefault("probe-timeout", "5s")
+	viper.SetDefault("poll-interval", DefaultPollInterval)
+	viper.SetDefault("probe-timeout", DefaultProbeTimeout)
 	viper.SetDefault("services", "")
 	// Empty defaults register the keys for PYLON_* environment binding. "db"
 	// and "mtls-client-ca" are accepted aliases.

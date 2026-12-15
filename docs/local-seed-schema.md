@@ -166,7 +166,7 @@ without touching Pylon or Flow code.
 
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
-## Pylon `local-init` flags (row 2, for reference)
+## Pylon `local-init` flags
 
 ```sh
 pylon local-init \
@@ -176,15 +176,58 @@ pylon local-init \
   --jwks-url http://pylon:18000/.well-known/jwks.json \
   --user-name "$USER" --user-display-name "Local User" \
   --services sharkfin,hive,flow,combine \
+  --service-url sharkfin=http://127.0.0.1:<port> --service-url hive=http://127.0.0.1:<port> \
+  --service-url flow=http://127.0.0.1:<port> --service-url combine=http://127.0.0.1:<port> \
+  --probe-url sharkfin=http://sharkfin:<port> --probe-url hive=http://hive:<port> \
+  --probe-url flow=http://flow:<port> --probe-url combine=http://combine:<port> \
   --peer-url hive=http://hive:<port> \
   --peer-url combine=http://combine:<port>/api \
   --peer-url sharkfin=http://sharkfin:<port>/api \
   --worker-scopes combine=repo:read,repo:write,pr:read,pr:write,issue:read,issue:write \
   --worker-scopes hive=role:read,memory:read,memory:write,task:read,task:write \
   --worker-scopes sharkfin=agent-build \
+  --owner pylon=<uid>:<gid> \
   --owner sharkfin=<uid>:<gid> --owner hive=<uid>:<gid> --owner flow=<uid>:<gid> \
   --owner combine=<uid>:<gid> --owner scope=<uid>:<gid>
 ```
 
-`--issuer` uses the frozen **host-published** Pylon port. `--jwks-url` and `--peer-url` use **container** ports on
-`workfort-local`. The orchestrator fills all of them, plus the UID/GIDs and scopes, from the stack manifest.
+`--issuer` and `--service-url` use the frozen **host-published** ports. `--jwks-url`, `--probe-url` and `--peer-url`
+use **container** ports on `workfort-local`. The orchestrator fills all of them, plus the UID/GIDs and scopes, from
+the stack manifest.
+
+| Flag | Give one for | Meaning |
+|---|---|---|
+| `--service-url` | each of `--services` | The URL Pylon advertises as `base_url`. No two services may share one. |
+| `--probe-url` | each of `--services` | The URL Pylon probes, as in `probe_url` of the service catalog. It is not derived from `--peer-url`. |
+| `--peer-url` | each of `--services` except `flow` | `peers.<svc>.base_url` in Flow's seed. |
+| `--worker-scopes` | each of `--services` except `flow` | `peers.<svc>.worker_scopes` in Flow's seed. Must not be empty. |
+| `--owner` | `pylon`, `scope` and each of `--services` | Numeric UID and GID that the files are handed to. |
+
+`--services` takes `sharkfin`, `hive`, `flow` and `combine`. Scope isn't listed there, but always gets a seed. An
+unknown service, a duplicate or a missing entry is an error, and nothing is written.
+
+### Run it as root
+
+Giving files to another UID needs root, but Pylon's image runs as UID 10001. Start the one-shot container with user
+`0:0` and the engine's default capabilities. If a file can't be handed over, `local-init` exits non-zero without
+initializing the database.
+
+`--owner pylon=<uid>:<gid>` hands over the database file, its `-wal` and `-shm` files and **the directory that holds
+them**, so give the database a directory of its own. Without this, the daemon could not open a database created by root.
+
+`local-init` logs to stderr, and doesn't read the config file or create Pylon's config and state directories.
+
+### Username
+
+`human.username` is `--user-name` converted to `[a-z][a-z0-9-]*`, at most 63 characters, because not every service
+accepts names such as `john.doe` (`john-doe`) or `DOMAIN\john` (`domain-john`). If nothing is left, it is
+`local-user`. Service names, including `flow`, and names that start with `local-worker-` get the prefix `user-`. All
+seeds have the same username. Without `--user-display-name`, `human.display_name` is `--user-name` as given.
+
+### Reruns
+
+The seed files are flushed to disk first and the database is committed last.
+
+- If a run was interrupted before the commit, the next run starts over and replaces the seed files.
+- If the database is initialized, a run changes nothing, logs `already initialized` and exits 0.
+- If the database was set up by a daemon instead of `local-init`, the run fails and changes nothing.

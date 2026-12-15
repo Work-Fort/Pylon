@@ -18,4 +18,8 @@ var (
 
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
 	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin without a bootstrap admin")
+
+	// ErrNotLocal is returned when a store was already seeded by a daemon
+	// rather than by local-init.
+	ErrNotLocal = errors.New("database is already in use by an install that local-init did not create")
 )

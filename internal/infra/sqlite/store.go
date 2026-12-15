@@ -59,6 +59,22 @@ CREATE TABLE IF NOT EXISTS policy_group_members (
 	created_at     TEXT NOT NULL,
 	PRIMARY KEY (group_name, principal_type, principal)
 );
+CREATE TABLE IF NOT EXISTS local_auth (
+	id              INTEGER PRIMARY KEY CHECK (id = 1),
+	issuer          TEXT NOT NULL,
+	audience        TEXT NOT NULL,
+	client_id       TEXT NOT NULL,
+	key_id          TEXT NOT NULL,
+	signing_key_pem TEXT NOT NULL,
+	created_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS local_user (
+	id           INTEGER PRIMARY KEY CHECK (id = 1),
+	sub          TEXT NOT NULL,
+	username     TEXT NOT NULL,
+	display_name TEXT NOT NULL,
+	created_at   TEXT NOT NULL
+);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 
@@ -152,41 +168,47 @@ func affected(res sql.Result, err error) error {
 // Seed writes the initial content once.
 func (s *Store) Seed(ctx context.Context, seed domain.Seed) (bool, error) {
 	seeded := false
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meta WHERE key = 'seeded_at'`).Scan(&n); err != nil {
-			return err
-		}
-		if n > 0 {
-			return nil
-		}
-		for _, svc := range seed.Services {
-			svc.ID, svc.CreatedAt = newID("svc_"), now()
-			svc.UpdatedAt = svc.CreatedAt
-			if err := insertService(ctx, tx, svc); err != nil {
-				return fmt.Errorf("seed service %q: %w", svc.URL, err)
-			}
-		}
-		if err := putSettings(ctx, tx, seed.Settings); err != nil {
-			return fmt.Errorf("seed settings: %w", err)
-		}
-		for _, g := range seed.Grants {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT OR IGNORE INTO policy_grants (id, principal_type, principal, role, created_at) VALUES (?, ?, ?, ?, ?)`,
-				newID("grt_"), g.PrincipalType, g.Principal, g.Role, formatTime(now())); err != nil {
-				return fmt.Errorf("seed grant %q: %w", g.Principal, err)
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('seeded_at', ?)`, formatTime(now())); err != nil {
-			return err
-		}
-		seeded = true
-		return nil
+	err := s.inTx(ctx, func(tx *sql.Tx) (err error) {
+		seeded, err = seedTx(ctx, tx, seed)
+		return err
 	})
 	if err != nil {
 		return false, err
 	}
 	return seeded, nil
+}
+
+// seedTx writes seed and the seeded_at marker. It reports false, changing
+// nothing, if the marker exists.
+func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM meta WHERE key = 'seeded_at'`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return false, nil
+	}
+	for _, svc := range seed.Services {
+		svc.ID, svc.CreatedAt = newID("svc_"), now()
+		svc.UpdatedAt = svc.CreatedAt
+		if err := insertService(ctx, tx, svc); err != nil {
+			return false, fmt.Errorf("seed service %q: %w", svc.URL, err)
+		}
+	}
+	if err := putSettings(ctx, tx, seed.Settings); err != nil {
+		return false, fmt.Errorf("seed settings: %w", err)
+	}
+	for _, g := range seed.Grants {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO policy_grants (id, principal_type, principal, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+			newID("grt_"), g.PrincipalType, g.Principal, g.Role, formatTime(now())); err != nil {
+			return false, fmt.Errorf("seed grant %q: %w", g.Principal, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('seeded_at', ?)`, formatTime(now())); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type execer interface {
