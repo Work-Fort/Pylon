@@ -58,7 +58,8 @@ URL to discover how users sign in via OIDC (PKCE):
 | 200    | `{"fort": "example", "oidc": {"issuer_url": "https://id.example.com", "client_id": "scope-client-id", "scopes": ["openid", "profile", "email", "groups"]}}` |
 
 `fort` is omitted if unconfigured. `scopes` defaults to
-`["openid", "profile", "email", "groups"]`.
+`["openid", "profile", "email", "groups"]`. With `--local-auth`, Pylon itself is
+the issuer; see [local-auth.md](local-auth.md).
 
 ## Service Catalog: Pylon → Scope
 
@@ -98,7 +99,7 @@ seeded ones back.
 
 | Listener | Enabled by | Authentication |
 |----------|------------|----------------|
-| Public HTTP (`--bind`, `--port`) | always | OIDC bearer JWT, except `/v1/health` and `/api/discovery` |
+| Public HTTP (`--bind`, `--port`) | always | OIDC bearer JWT, except `/v1/health`, `/api/discovery` and, with `--local-auth`, the [sign-in endpoints](local-auth.md) |
 | Mutual TLS | `--mtls-addr`, or `--mtls-port` on `--bind` | Client certificate chaining to `--mtls-ca-cert` (alias `--mtls-client-ca`), except `/v1/health` |
 
 The mutual TLS listener also needs `--mtls-cert` and `--mtls-key`; renewed

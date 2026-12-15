@@ -25,6 +25,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/localauth"
 )
 
 type runOptions struct {
@@ -41,6 +42,7 @@ type runOptions struct {
 	pollInterval  string
 	probeTimeout  string
 
+	localAuth      bool
 	dbPath         string
 	bootstrapAdmin string
 	mtlsPort       int
@@ -118,6 +120,15 @@ func NewCmd() *cobra.Command {
 			if opts.dbPath == "" {
 				opts.dbPath = filepath.Join(config.GlobalPaths.StateDir, "pylon.db")
 			}
+			if !cmd.Flags().Changed("local-auth") {
+				opts.localAuth = viper.GetBool("local-auth")
+			}
+			if opts.localAuth {
+				if opts.oidcIssuer != "" || opts.oidcClientID != "" {
+					return errors.New("--local-auth cannot be combined with --oidc-issuer or --oidc-client-id")
+				}
+				return run(opts)
+			}
 			if opts.oidcIssuer == "" {
 				return fmt.Errorf("--oidc-issuer is required")
 			}
@@ -131,8 +142,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.bind, "bind", "127.0.0.1", "Bind address")
 	cmd.Flags().IntVar(&opts.port, "port", 18000, "Listen port")
 	cmd.Flags().StringVar(&opts.fortName, "fort-name", "", "Optional fort display name advertised in discovery")
-	cmd.Flags().StringVar(&opts.oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (required)")
-	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope (required)")
+	cmd.Flags().StringVar(&opts.oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (required without --local-auth)")
+	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope (required without --local-auth)")
 	cmd.Flags().StringVar(&opts.oidcAudiences, "oidc-audiences", "", "Comma-separated additional accepted OIDC JWT audiences")
 	cmd.Flags().StringVar(&opts.oidcScopes, "oidc-scopes", "openid,profile,email,groups", "Comma-separated OIDC scopes advertised in discovery")
 	cmd.Flags().StringVar(&opts.oidcCACert, "oidc-ca-cert", "", "Optional PEM CA certificate bundle for OIDC discovery/JWKS requests")
@@ -141,6 +152,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 
+	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
 	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "Comma-separated permanent super admins: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
 	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
@@ -163,14 +175,9 @@ func NewCmd() *cobra.Command {
 	return cmd
 }
 
-// openStore opens the runtime store and seeds it from the startup
-// configuration if it has never been seeded.
-func openStore(ctx context.Context, opts runOptions) (domain.Store, error) {
-	store, err := sqlite.Open(ctx, opts.dbPath)
-	if err != nil {
-		return nil, err
-	}
-
+// seedStore seeds store from the startup configuration if it has never been
+// seeded.
+func seedStore(ctx context.Context, store domain.Store, opts runOptions) error {
 	services := config.Services()
 	records := make([]domain.ServiceRecord, len(services))
 	for i, svc := range services {
@@ -198,15 +205,58 @@ func openStore(ctx context.Context, opts runOptions) (domain.Store, error) {
 		}},
 	})
 	if err != nil {
-		store.Close()
-		return nil, fmt.Errorf("seed database: %w", err)
+		return fmt.Errorf("seed database: %w", err)
 	}
 	if seeded {
 		log.Info("seeded new database from startup configuration", "path", opts.dbPath, "services", len(records))
 	} else {
 		log.Info("using existing database; startup services and settings are ignored", "path", opts.dbPath)
 	}
-	return store, nil
+	return nil
+}
+
+// signIn is how users sign in and how their tokens are checked.
+type signIn struct {
+	validator domain.TokenValidator
+	discovery domain.OIDCDiscovery
+	public    map[string]http.Handler
+	admins    []domain.PrincipalRef
+}
+
+// externalSignIn relies on the identity provider given with --oidc-issuer.
+func externalSignIn(ctx context.Context, opts runOptions) (signIn, error) {
+	validator, err := oidc.New(ctx, oidc.Config{
+		IssuerURL:     opts.oidcIssuer,
+		ClientID:      opts.oidcClientID,
+		Audiences:     config.ParseCSV(opts.oidcAudiences),
+		CACertPath:    opts.oidcCACert,
+		JWKSCacheFile: opts.jwksCacheFile,
+	})
+	if err != nil {
+		return signIn{}, fmt.Errorf("init OIDC validator: %w", err)
+	}
+	scopes := config.ParseCSV(opts.oidcScopes)
+	if len(scopes) == 0 {
+		scopes = []string{"openid", "profile", "email", "groups"}
+	}
+	return signIn{
+		validator: validator,
+		discovery: domain.OIDCDiscovery{IssuerURL: opts.oidcIssuer, ClientID: opts.oidcClientID, Scopes: scopes},
+	}, nil
+}
+
+// localSignIn makes Pylon itself the identity provider.
+func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, error) {
+	provider, err := localauth.New(ctx, store)
+	if err != nil {
+		return signIn{}, fmt.Errorf("--local-auth: %w", err)
+	}
+	return signIn{
+		validator: provider,
+		discovery: provider.Discovery(),
+		public:    provider.Routes(),
+		admins:    []domain.PrincipalRef{provider.Admin()},
+	}, nil
 }
 
 func run(opts runOptions) error {
@@ -229,10 +279,6 @@ func run(opts runOptions) error {
 		}
 		bootstrap = append(bootstrap, ref)
 	}
-	if len(bootstrap) == 0 {
-		log.Warn("no --bootstrap-admin configured; policy can only be managed by existing super_admin grants")
-	}
-
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
 
@@ -246,22 +292,33 @@ func run(opts runOptions) error {
 		return fmt.Errorf("configure prober: %w", err)
 	}
 
-	validator, err := oidc.New(daemonCtx, oidc.Config{
-		IssuerURL:     opts.oidcIssuer,
-		ClientID:      opts.oidcClientID,
-		Audiences:     config.ParseCSV(opts.oidcAudiences),
-		CACertPath:    opts.oidcCACert,
-		JWKSCacheFile: opts.jwksCacheFile,
-	})
-	if err != nil {
-		return fmt.Errorf("init OIDC validator: %w", err)
+	// Set up sign-in before seeding: a failed start must leave the database as
+	// it is, so that local-init can still initialize it.
+	var auth signIn
+	if !opts.localAuth {
+		if auth, err = externalSignIn(daemonCtx, opts); err != nil {
+			return err
+		}
 	}
-
-	store, err := openStore(daemonCtx, opts)
+	store, err := sqlite.Open(daemonCtx, opts.dbPath)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
+	if opts.localAuth {
+		if auth, err = localSignIn(daemonCtx, store); err != nil {
+			return err
+		}
+		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
+	}
+	if err := seedStore(daemonCtx, store, opts); err != nil {
+		return err
+	}
+
+	bootstrap = append(bootstrap, auth.admins...)
+	if len(bootstrap) == 0 {
+		log.Warn("no --bootstrap-admin configured; policy can only be managed by existing super_admin grants")
+	}
 
 	registry := pylonDaemon.NewRegistry(prober, nil)
 	admin := pylonDaemon.NewAdmin(store, registry, bootstrap)
@@ -274,23 +331,13 @@ func run(opts runOptions) error {
 		}
 	}
 
-	scopes := config.ParseCSV(opts.oidcScopes)
-	if len(scopes) == 0 {
-		scopes = []string{"openid", "profile", "email", "groups"}
-	}
-
 	serverConfig := pylonDaemon.ServerConfig{
-		Bind:     opts.bind,
-		Port:     opts.port,
-		Registry: registry,
-		Discovery: domain.DiscoveryResponse{
-			OIDC: domain.OIDCDiscovery{
-				IssuerURL: opts.oidcIssuer,
-				ClientID:  opts.oidcClientID,
-				Scopes:    scopes,
-			},
-		},
-		Validator: validator,
+		Bind:      opts.bind,
+		Port:      opts.port,
+		Registry:  registry,
+		Discovery: domain.DiscoveryResponse{OIDC: auth.discovery},
+		Validator: auth.validator,
+		Public:    auth.public,
 		Admin:     admin,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)

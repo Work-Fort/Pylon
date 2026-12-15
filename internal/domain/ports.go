@@ -58,12 +58,26 @@ type LocalStore interface {
 	InitLocal(ctx context.Context, seed Seed, auth LocalAuth, beforeCommit func() error) (bool, error)
 }
 
+// LocalAuthStore backs the built-in sign-in provider of a single-host install.
+type LocalAuthStore interface {
+	// GetLocalAuth returns ErrNotFound when InitLocal never completed.
+	GetLocalAuth(ctx context.Context) (LocalAuth, error)
+	AddRefreshToken(ctx context.Context, t LocalRefreshToken) error
+	// RotateRefreshToken marks the token with oldHash as used and stores next
+	// in the same family; next.Family is ignored. It returns ErrNotFound for an
+	// unknown or expired token. For a used one it returns ErrTokenReused and
+	// deletes the whole family, because one of the two holders stole it.
+	RotateRefreshToken(ctx context.Context, oldHash string, next LocalRefreshToken) error
+	DeleteRefreshFamily(ctx context.Context, family string) error
+}
+
 // Store is the complete runtime store.
 type Store interface {
 	ServiceStore
 	SettingsStore
 	PolicyStore
 	LocalStore
+	LocalAuthStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)

@@ -22,4 +22,8 @@ var (
 	// ErrNotLocal is returned when a store was already seeded by a daemon
 	// rather than by local-init.
 	ErrNotLocal = errors.New("database is already in use by an install that local-init did not create")
+
+	// ErrTokenReused is returned when a refresh token is presented again after
+	// it was rotated.
+	ErrTokenReused = errors.New("refresh token was already used")
 )

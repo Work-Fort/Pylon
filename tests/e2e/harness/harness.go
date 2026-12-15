@@ -31,6 +31,7 @@ type daemonConfig struct {
 	scopes             string
 	jwksCacheFile      string
 	oidcIssuerOverride string
+	localAuth          bool
 	extraArgs          []string
 }
 
@@ -84,6 +85,11 @@ func WithOIDCIssuerOverride(issuerURL string) DaemonOption {
 	return func(c *daemonConfig) { c.oidcIssuerOverride = issuerURL }
 }
 
+// WithLocalAuth starts the daemon with --local-auth instead of an OIDC stub.
+func WithLocalAuth() DaemonOption {
+	return func(c *daemonConfig) { c.localAuth = true }
+}
+
 // WithArgs appends raw daemon flags.
 func WithArgs(args ...string) DaemonOption {
 	return func(c *daemonConfig) { c.extraArgs = append(c.extraArgs, args...) }
@@ -112,7 +118,7 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 
 	var stub *OIDCStub
 	issuerURL := cfg.oidcIssuerOverride
-	if issuerURL == "" {
+	if issuerURL == "" && !cfg.localAuth {
 		stub = StartOIDCStub()
 		issuerURL = stub.IssuerURL()
 	}
@@ -169,12 +175,15 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 
 	args := []string{
 		"daemon",
-		"--oidc-issuer", issuerURL,
-		"--oidc-client-id", defaultClientID,
 		"--bind", host,
 		"--port", portStr,
 		"--log-level", "disabled",
 		"--poll-interval", cfg.pollInterval,
+	}
+	if cfg.localAuth {
+		args = append(args, "--local-auth")
+	} else {
+		args = append(args, "--oidc-issuer", issuerURL, "--oidc-client-id", defaultClientID)
 	}
 	if cfg.fortName != "" {
 		args = append(args, "--fort-name", cfg.fortName)

@@ -206,6 +206,9 @@ the stack manifest.
 `--services` takes `sharkfin`, `hive`, `flow` and `combine`. Scope isn't listed there, but always gets a seed. An
 unknown service, a duplicate or a missing entry is an error, and nothing is written.
 
+For `pylon daemon --local-auth` ([local-auth.md](local-auth.md)), `--issuer` must have a loopback host and neither a
+path nor a trailing slash. `local-init` doesn't check this; the daemon refuses to start.
+
 ### Run it as root
 
 Giving files to another UID needs root, but Pylon's image runs as UID 10001. Start the one-shot container with user

@@ -114,6 +114,7 @@ func InitViper() {
 		viper.SetDefault(key, "")
 	}
 	viper.SetDefault("mtls-port", 0)
+	viper.SetDefault("local-auth", false)
 
 	viper.SetConfigName(ConfigFileName)
 	viper.SetConfigType(ConfigType)

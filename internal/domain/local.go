@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package domain
 
+import "time"
+
 // LocalUser is the single person who signs in to a single-host install.
 type LocalUser struct {
 	Subject     string
@@ -17,4 +19,12 @@ type LocalAuth struct {
 	// SigningKeyPEM is the PKCS #8 private key. Never log it.
 	SigningKeyPEM string
 	User          LocalUser
+}
+
+// LocalRefreshToken is an issued refresh token. Only its hash is ever stored.
+type LocalRefreshToken struct {
+	Hash string
+	// Family groups all tokens that descend from one sign-in.
+	Family    string
+	ExpiresAt time.Time
 }
