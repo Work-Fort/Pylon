@@ -60,7 +60,7 @@ func conflictIfUnchanged(res sql.Result, err error) error {
 func (s *Store) DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var role string
-		err := tx.QueryRowContext(ctx, `SELECT role FROM policy_grants WHERE id = ?`, id).Scan(&role)
+		err := tx.QueryRowContext(ctx, `DELETE FROM policy_grants WHERE id = ? RETURNING role`, id).Scan(&role)
 		if isNoRows(err) {
 			return domain.ErrNotFound
 		}
@@ -68,18 +68,31 @@ func (s *Store) DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool)
 			return err
 		}
 		if keepSuperAdmin && role == domain.RoleNameSuperAdmin {
-			var others int
-			if err := tx.QueryRowContext(ctx,
-				`SELECT COUNT(*) FROM policy_grants WHERE role = ? AND id != ?`, role, id).Scan(&others); err != nil {
-				return err
-			}
-			if others == 0 {
-				return domain.ErrLastSuperAdmin
-			}
+			return requireSuperAdmin(ctx, tx)
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM policy_grants WHERE id = ?`, id)
-		return err
+		return nil
 	})
+}
+
+// requireSuperAdmin returns ErrLastSuperAdmin, rolling back the enclosing
+// transaction, unless somebody still holds super_admin. A group grant counts
+// only if the group has a stored member: membership through OIDC token groups
+// is not visible here.
+func requireSuperAdmin(ctx context.Context, tx *sql.Tx) error {
+	var ok bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM policy_grants g
+			WHERE g.role = ? AND (g.principal_type != ? OR EXISTS (
+				SELECT 1 FROM policy_group_members m WHERE m.group_name = g.principal)))`,
+		domain.RoleNameSuperAdmin, domain.PrincipalGroup).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return domain.ErrLastSuperAdmin
+	}
+	return nil
 }
 
 // ListGroupMembers returns all local group memberships.
@@ -118,8 +131,26 @@ func (s *Store) AddGroupMember(ctx context.Context, m domain.GroupMember) (domai
 }
 
 // RemoveGroupMember deletes matching memberships.
-func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, principal string) error {
-	return affected(s.db.ExecContext(ctx,
-		`DELETE FROM policy_group_members WHERE group_name = ? AND principal = ? AND (? = '' OR principal_type = ?)`,
-		group, principal, principalType, principalType))
+func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affected(tx.ExecContext(ctx,
+			`DELETE FROM policy_group_members WHERE group_name = ? AND principal = ? AND (? = '' OR principal_type = ?)`,
+			group, principal, principalType, principalType)); err != nil {
+			return err
+		}
+		if !keepSuperAdmin {
+			return nil
+		}
+		// Groups that do not confer super_admin are never guarded.
+		var super bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM policy_grants WHERE principal_type = ? AND principal = ? AND role = ?)`,
+			domain.PrincipalGroup, group, domain.RoleNameSuperAdmin).Scan(&super); err != nil {
+			return err
+		}
+		if !super {
+			return nil
+		}
+		return requireSuperAdmin(ctx, tx)
+	})
 }

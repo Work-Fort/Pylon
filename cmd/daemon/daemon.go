@@ -142,7 +142,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", "5s", "Per-service health probe timeout")
 
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
-	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "Comma-separated permanent super admins: <username>, sub:<id>, mtls:<name> or group:<name>")
+	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "Comma-separated permanent super admins: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
 	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
 	cmd.Flags().StringVar(&opts.mtlsAddr, "mtls-addr", "", "mTLS listen address, overriding --bind and --mtls-port")
 	cmd.Flags().StringVar(&opts.mtlsCert, "mtls-cert", "", "PEM server certificate for the mTLS listener")
@@ -223,7 +223,7 @@ func run(opts runOptions) error {
 	for _, id := range config.ParseCSV(opts.bootstrapAdmin) {
 		ref := domain.ParsePrincipalRef(id)
 		// An entry that can match nobody would still disable the guard
-		// against removing the last super_admin.
+		// against removing the last super admin.
 		if ref.Principal == "" || ref.Principal == "sub:" {
 			return fmt.Errorf("invalid bootstrap-admin entry %q", id)
 		}

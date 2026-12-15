@@ -17,5 +17,5 @@ var (
 	ErrConflict = errors.New("already exists")
 
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
-	ErrLastSuperAdmin = errors.New("cannot remove the last super_admin grant without a bootstrap admin")
+	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin without a bootstrap admin")
 )
