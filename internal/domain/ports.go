@@ -35,12 +35,16 @@ type PolicyStore interface {
 	ListGrants(ctx context.Context) ([]Grant, error)
 	CreateGrant(ctx context.Context, g Grant) (Grant, error)
 	// DeleteGrant returns ErrLastSuperAdmin, deleting nothing, when
-	// keepSuperAdmin is set and id is the only remaining super_admin grant.
+	// keepSuperAdmin is set and removing a super_admin grant would leave no
+	// effective super admin: a user or mtls grant, or a grant to a group with
+	// at least one stored member.
 	DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error
 	ListGroupMembers(ctx context.Context) ([]GroupMember, error)
 	AddGroupMember(ctx context.Context, m GroupMember) (GroupMember, error)
 	// RemoveGroupMember matches any principal type when principalType is empty.
-	RemoveGroupMember(ctx context.Context, group, principalType, principal string) error
+	// With keepSuperAdmin, removals from a super_admin group are guarded like
+	// DeleteGrant.
+	RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error
 }
 
 // Store is the complete runtime store.

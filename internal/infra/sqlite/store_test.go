@@ -133,10 +133,80 @@ func TestPolicyRecords(t *testing.T) {
 	if _, err := s.AddGroupMember(ctx, m); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate member: %v", err)
 	}
-	if err := s.RemoveGroupMember(ctx, "ops", "user", "ci"); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.RemoveGroupMember(ctx, "ops", "user", "ci", true); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("remove wrong type: %v", err)
 	}
-	if err := s.RemoveGroupMember(ctx, "ops", "", "ci"); err != nil {
+	if err := s.RemoveGroupMember(ctx, "ops", "", "ci", true); err != nil {
 		t.Errorf("remove any type: %v", err)
+	}
+}
+
+func TestSuperAdminGuard(t *testing.T) {
+	ctx := context.Background()
+	s := open(t, filepath.Join(t.TempDir(), "p.db"))
+	grant := func(principalType, principal, role string) string {
+		t.Helper()
+		g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: principalType, Principal: principal, Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.ID
+	}
+	join := func(group, principalType, principal string) {
+		t.Helper()
+		if _, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: principalType, Principal: principal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step string, got, want error) {
+		t.Helper()
+		if !errors.Is(got, want) {
+			t.Fatalf("%s: %v, want %v", step, got, want)
+		}
+	}
+
+	alice := grant("user", "alice", "super_admin")
+	admins := grant("group", "admins", "super_admin")
+	grant("group", "ops", "operator")
+	join("ops", "user", "oscar")
+	check("only an empty group remains", s.DeleteGrant(ctx, alice, true), domain.ErrLastSuperAdmin)
+	if grants, err := s.ListGrants(ctx); err != nil || len(grants) != 3 {
+		t.Fatalf("grants after refusal = %+v, %v; want all 3", grants, err)
+	}
+
+	join("admins", "user", "bob")
+	join("admins", "mtls", "bob")
+	check("populated group remains", s.DeleteGrant(ctx, alice, true), nil)
+	check("last group grant", s.DeleteGrant(ctx, admins, true), domain.ErrLastSuperAdmin)
+	check("all remaining members at once", s.RemoveGroupMember(ctx, "admins", "", "bob", true), domain.ErrLastSuperAdmin)
+	if members, err := s.ListGroupMembers(ctx); err != nil || len(members) != 3 {
+		t.Fatalf("members after refusal = %+v, %v; want all 3", members, err)
+	}
+	check("another member remains", s.RemoveGroupMember(ctx, "admins", "user", "bob", true), nil)
+	check("last member", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", true), domain.ErrLastSuperAdmin)
+	check("missing member", s.RemoveGroupMember(ctx, "admins", "", "nobody", true), domain.ErrNotFound)
+
+	// Unguarded removals succeed; afterwards no effective super admin is
+	// stored, which must not block changes to unrelated groups and grants.
+	check("last member, unguarded", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", false), nil)
+	check("operator member", s.RemoveGroupMember(ctx, "ops", "user", "oscar", true), nil)
+	check("last grant, unguarded", s.DeleteGrant(ctx, admins, false), nil)
+}
+
+func TestFileModesInExistingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "p.db")
+	open(t, path)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("p.db%s mode = %o, want 600", suffix, got)
+		}
 	}
 }

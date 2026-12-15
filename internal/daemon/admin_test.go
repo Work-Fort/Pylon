@@ -222,6 +222,28 @@ func TestAdmin_LockoutGuard(t *testing.T) {
 	id := grants[0].(map[string]any)["id"].(string)
 	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusConflict)
 	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
+
+	// A group counts once it has a member, whose membership is then protected.
+	f.call(t, "super", "POST", "/api/admin/policy/grants",
+		`{"principal_type":"group","principal":"admins","role":"super_admin"}`, http.StatusCreated)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusConflict)
+	members := "/api/admin/policy/groups/admins/members"
+	f.call(t, "super", "POST", members, `{"principal_type":"user","principal":"root"}`, http.StatusCreated)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusNoContent)
+	f.call(t, "super", "DELETE", members+"/root", "", http.StatusConflict)
+	f.call(t, "super", "POST", members, `{"principal_type":"mtls","principal":" mtls:ci "}`, http.StatusCreated)
+
+	// Removal normalises its input like adding does.
+	f.call(t, "super", "DELETE", "/api/admin/policy/groups/%20admins%20/members/%20mtls:ci%20?principal_type=mtls", "", http.StatusNoContent)
+	f.call(t, "super", "DELETE", members+"/%20root%20", "", http.StatusConflict)
+	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
+
+	// With a bootstrap admin the last member may be removed.
+	f = newAdminFixture(t, root)
+	f.call(t, "super", "POST", "/api/admin/policy/grants",
+		`{"principal_type":"group","principal":"admins","role":"super_admin"}`, http.StatusCreated)
+	f.call(t, "super", "POST", members, `{"principal_type":"user","principal":"root"}`, http.StatusCreated)
+	f.call(t, "super", "DELETE", members+"/root", "", http.StatusNoContent)
 }
 
 // recordingProber counts probes and reports whether each had a deadline.

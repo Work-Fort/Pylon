@@ -63,15 +63,14 @@ type PrincipalRef struct {
 	Principal string `json:"principal"`
 }
 
-// ParsePrincipalRef parses "group:<name>", "mtls:<name>", "sub:<id>" or a bare
-// username, as accepted by --bootstrap-admin.
+// ParsePrincipalRef parses "group:<name>", "mtls:<name>", "user:<name>",
+// "sub:<id>" or a bare username, as accepted by --bootstrap-admin.
 func ParsePrincipalRef(s string) PrincipalRef {
 	s = strings.TrimSpace(s)
-	if name, ok := strings.CutPrefix(s, PrincipalGroup+":"); ok {
-		return PrincipalRef{Type: PrincipalGroup, Principal: name}
-	}
-	if name, ok := strings.CutPrefix(s, PrincipalMTLS+":"); ok {
-		return PrincipalRef{Type: PrincipalMTLS, Principal: name}
+	for _, t := range []string{PrincipalGroup, PrincipalMTLS, PrincipalUser} {
+		if name, ok := strings.CutPrefix(s, t+":"); ok {
+			return PrincipalRef{Type: t, Principal: strings.TrimSpace(name)}
+		}
 	}
 	return PrincipalRef{Type: PrincipalUser, Principal: s}
 }

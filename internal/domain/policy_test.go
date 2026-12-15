@@ -53,3 +53,20 @@ func TestResolveRole(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePrincipalRef(t *testing.T) {
+	for in, want := range map[string]domain.PrincipalRef{
+		" root ":       {Type: "user", Principal: "root"},
+		"user:root":    {Type: "user", Principal: "root"},
+		"user: root":   {Type: "user", Principal: "root"},
+		"user:":        {Type: "user"},
+		"sub:id":       {Type: "user", Principal: "sub:id"},
+		"user:sub:id":  {Type: "user", Principal: "sub:id"},
+		"mtls:ci":      {Type: "mtls", Principal: "ci"},
+		"group:admins": {Type: "group", Principal: "admins"},
+	} {
+		if got := domain.ParsePrincipalRef(in); got != want {
+			t.Errorf("ParsePrincipalRef(%q) = %+v, want %+v", in, got, want)
+		}
+	}
+}

@@ -78,7 +78,9 @@ func Open(ctx context.Context, path string) (domain.Store, error) {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
 		return nil, fmt.Errorf("create database directory: %w", err)
 	}
-	// Create the file up front so it is never group or world readable.
+	// Create the file up front so it is never group or world readable. SQLite
+	// gives the -wal and -shm files the mode of the database file, so an
+	// existing directory (possibly shared, such as /tmp) keeps its own mode.
 	f, err := os.OpenFile(abs, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open database %q: %w", abs, err)

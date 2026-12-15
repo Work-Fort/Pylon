@@ -286,7 +286,16 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 
 // --- Policy ---
 
-// checkPrincipal normalises a principal, stripping a redundant type prefix.
+// normalizePrincipal trims a principal and strips a redundant type prefix.
+func normalizePrincipal(principalType, principal string) string {
+	principal = strings.TrimSpace(principal)
+	if principalType == domain.PrincipalGroup || principalType == domain.PrincipalMTLS {
+		principal = strings.TrimPrefix(principal, principalType+":")
+	}
+	return principal
+}
+
+// checkPrincipal validates and normalises a principal.
 func checkPrincipal(principalType, principal string, allowGroup bool) (string, error) {
 	switch principalType {
 	case domain.PrincipalUser, domain.PrincipalMTLS:
@@ -297,10 +306,7 @@ func checkPrincipal(principalType, principal string, allowGroup bool) (string, e
 	default:
 		return "", errors.New("invalid principal_type")
 	}
-	principal = strings.TrimSpace(principal)
-	if principalType != domain.PrincipalUser {
-		principal = strings.TrimPrefix(principal, principalType+":")
-	}
+	principal = normalizePrincipal(principalType, principal)
 	if principal == "" || principal == "sub:" {
 		return "", errors.New("principal is required")
 	}
@@ -388,8 +394,10 @@ func (a *Admin) addGroupMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) removeGroupMember(w http.ResponseWriter, r *http.Request) {
-	err := a.store.RemoveGroupMember(r.Context(), r.PathValue("group"),
-		r.URL.Query().Get("principal_type"), r.PathValue("principal"))
+	group := strings.TrimSpace(r.PathValue("group"))
+	principalType := r.URL.Query().Get("principal_type")
+	principal := normalizePrincipal(principalType, r.PathValue("principal"))
+	err := a.store.RemoveGroupMember(r.Context(), group, principalType, principal, len(a.bootstrap) == 0)
 	if err != nil {
 		writeStoreError(w, err)
 		return

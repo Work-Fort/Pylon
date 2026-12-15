@@ -123,10 +123,13 @@ Groups come from the OIDC `groups` claim and from memberships stored in Pylon;
 certificate callers have only the latter, so a `super_admin` must add an agent
 to `agent-operations` before it can onboard services.
 
-`--bootstrap-admin` takes a comma-separated list of `<username>`, `sub:<id>`,
-`mtls:<name>` or `group:<name>`. These cannot be removed through the API. Without
-one, deleting the last `super_admin` grant is refused with `409`; group
-memberships are not covered by that check.
+`--bootstrap-admin` takes a comma-separated list of `<username>` (or
+`user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. These cannot be
+removed through the API. Without one, deleting a `super_admin` grant, or a member
+of a group that has one, is refused with `409` unless an effective super admin
+remains: a `user` or `mtls` grant, or a grant to a group with at least one member
+stored in Pylon. Pylon cannot see who holds a group through the OIDC `groups`
+claim, so such a group does not count.
 
 ## Management API
 
@@ -158,4 +161,4 @@ absolute http(s) URLs without credentials. Changes apply without a restart.
 | 401 | Unauthenticated |
 | 403 | Authenticated without the required role |
 | 404 | No such record |
-| 409 | Duplicate service `url` or `name`, duplicate grant or membership, or last `super_admin` |
+| 409 | Duplicate service `url` or `name`, duplicate grant or membership, or last effective super admin |
