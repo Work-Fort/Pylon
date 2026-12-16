@@ -35,6 +35,9 @@ type seedOIDC struct {
 	JWKSURL  string `json:"jwks_url"`
 	Audience string `json:"audience"`
 	ClientID string `json:"client_id"`
+	// ClientSecret lets its holder sign in as the local user, so only Scope,
+	// the client, gets it.
+	ClientSecret string `json:"client_secret,omitempty"`
 }
 
 type seedHuman struct {
@@ -79,7 +82,7 @@ func newKey(service string) string {
 }
 
 // buildSeeds returns one seed for each selected service and one for Scope.
-func (o Options) buildSeeds(user domain.LocalUser, generated time.Time) []seedFile {
+func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generated time.Time) []seedFile {
 	base := seedFile{
 		Schema:      seedSchema,
 		GeneratedAt: generated.UTC().Format(time.RFC3339),
@@ -115,5 +118,6 @@ func (o Options) buildSeeds(user domain.LocalUser, generated time.Time) []seedFi
 	}
 	s := base
 	s.Service = scope
+	s.OIDC.ClientSecret = clientSecret
 	return append(seeds, s)
 }

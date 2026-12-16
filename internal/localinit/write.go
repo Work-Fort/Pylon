@@ -53,8 +53,8 @@ func writeSeed(dir string, s seedFile, own owner) error {
 	if err := os.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := writeTemp(temp, data, own); err != nil {
-		return errors.Join(err, os.Remove(temp))
+	if err := writeNew(temp, append(data, '\n'), own); err != nil {
+		return err
 	}
 	if err := os.Rename(temp, filepath.Join(dir, seedName)); err != nil {
 		return errors.Join(err, os.Remove(temp))
@@ -69,14 +69,19 @@ func writeSeed(dir string, s seedFile, own owner) error {
 	return syncDir(dir)
 }
 
-// writeTemp creates path readable only by own and flushes it to disk.
-func writeTemp(path string, data []byte, own owner) (err error) {
+// writeNew creates path readable only by own and flushes it to disk. It fails if
+// path exists, and otherwise leaves nothing behind when it fails.
+func writeNew(path string, data []byte, own owner) (err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o400)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, f.Close()) }()
-	if _, err := f.Write(append(data, '\n')); err != nil {
+	defer func() {
+		if err = errors.Join(err, f.Close()); err != nil {
+			err = errors.Join(err, os.Remove(path))
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
 		return err
 	}
 	if err := f.Chown(own.uid, own.gid); err != nil {

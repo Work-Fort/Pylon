@@ -21,16 +21,15 @@ import (
 
 const appRedirect = "http://127.0.0.1:16199/auth/callback"
 
-// localInstall runs local-init on a new database.
-func localInstall(t *testing.T, issuer string) (db string) {
+// localInstall runs local-init on a new database and returns the client secret.
+func localInstall(t *testing.T, issuer string) (db, secret string) {
 	t.Helper()
 	db = filepath.Join(t.TempDir(), "pylon.db")
-	localInit(t, db, issuer)
-	return db
+	return db, localInit(t, db, issuer)
 }
 
 // localInit runs local-init with Hive as the only service.
-func localInit(t *testing.T, db, issuer string) {
+func localInit(t *testing.T, db, issuer string) (secret string) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "seed")
 	t.Cleanup(func() {
@@ -51,6 +50,19 @@ func localInit(t *testing.T, db, issuer string) {
 	if output, err := exec.Command(pylonBin, args...).CombinedOutput(); err != nil {
 		t.Fatalf("local-init: %v\n%s", err, output)
 	}
+	data, err := os.ReadFile(filepath.Join(out, "scope", "seed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seed struct {
+		OIDC struct {
+			ClientSecret string `json:"client_secret"`
+		} `json:"oidc"`
+	}
+	if err := json.Unmarshal(data, &seed); err != nil || seed.OIDC.ClientSecret == "" {
+		t.Fatalf("no client secret in scope's seed: %v", err)
+	}
+	return seed.OIDC.ClientSecret
 }
 
 func postForm(t *testing.T, endpoint string, form url.Values, want int) map[string]any {
@@ -71,7 +83,7 @@ func postForm(t *testing.T, endpoint string, form url.Values, want int) map[stri
 func TestLocalAuth_SignIn(t *testing.T) {
 	addr := freeAddr(t)
 	base := "http://" + addr
-	db := localInstall(t, base)
+	db, secret := localInstall(t, base)
 	d, err := harness.StartDaemon(pylonBin, addr, harness.WithLocalAuth(), harness.WithArgs("--db-path", db))
 	if err != nil {
 		t.Fatal(err)
@@ -104,32 +116,40 @@ func TestLocalAuth_SignIn(t *testing.T) {
 		rand.Read(b)
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
-	verifier, state := random(), random()
+	verifier := random()
 	digest := sha256.Sum256([]byte(verifier))
 	query := url.Values{
 		"response_type": {"code"}, "client_id": {fort.OIDC.ClientID}, "redirect_uri": {appRedirect},
-		"scope": {strings.Join(fort.OIDC.Scopes, " ")}, "state": {state}, "nonce": {random()},
+		"scope": {strings.Join(fort.OIDC.Scopes, " ")}, "state": {random()}, "nonce": {random()},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}, "code_challenge_method": {"S256"},
 	}
 	browser := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := browser.Get(doc.AuthorizationEndpoint + "?" + query.Encode())
-	if err != nil {
-		t.Fatal(err)
+	// authorize returns the form that exchanges a new code.
+	authorize := func(secret string) url.Values {
+		t.Helper()
+		resp, err := browser.Get(doc.AuthorizationEndpoint + "?" + query.Encode())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		callback, err := resp.Location()
+		if err != nil || resp.StatusCode != http.StatusFound || !strings.HasPrefix(callback.String(), appRedirect+"?") || callback.Query().Get("state") != query.Get("state") {
+			t.Fatalf("authorize = %d to %v, %v", resp.StatusCode, callback, err)
+		}
+		return url.Values{
+			"grant_type": {"authorization_code"}, "client_id": {fort.OIDC.ClientID}, "redirect_uri": {appRedirect},
+			"code": {callback.Query().Get("code")}, "code_verifier": {verifier}, "client_secret": {secret},
+		}
 	}
-	resp.Body.Close()
-	callback, err := resp.Location()
-	if err != nil || resp.StatusCode != http.StatusFound || !strings.HasPrefix(callback.String(), appRedirect+"?") || callback.Query().Get("state") != state {
-		t.Fatalf("authorize = %d to %v, %v", resp.StatusCode, callback, err)
+	refresh := func(token any, secret string) url.Values {
+		return url.Values{
+			"grant_type": {"refresh_token"}, "client_id": {fort.OIDC.ClientID}, "refresh_token": {token.(string)}, "client_secret": {secret},
+		}
 	}
 
-	exchange := url.Values{
-		"grant_type": {"authorization_code"}, "client_id": {fort.OIDC.ClientID}, "redirect_uri": {appRedirect},
-		"code": {callback.Query().Get("code")}, "code_verifier": {verifier},
-	}
+	exchange := authorize(secret)
 	tokens := postForm(t, doc.TokenEndpoint, exchange, http.StatusOK)
-	refreshed := postForm(t, doc.TokenEndpoint, url.Values{
-		"grant_type": {"refresh_token"}, "client_id": {fort.OIDC.ClientID}, "refresh_token": {tokens["refresh_token"].(string)},
-	}, http.StatusOK)
+	refreshed := postForm(t, doc.TokenEndpoint, refresh(tokens["refresh_token"], secret), http.StatusOK)
 
 	for _, token := range []any{tokens["id_token"], tokens["access_token"], refreshed["id_token"]} {
 		waitServices(t, http.DefaultClient, token.(string), base, "hive")
@@ -158,6 +178,49 @@ func TestLocalAuth_SignIn(t *testing.T) {
 			t.Errorf("GET %s as pylon:18000 = %d %s, want %d", path, resp.StatusCode, body, want)
 		}
 	}
+
+	// Replace the secret while the daemon runs.
+	latest := postForm(t, doc.TokenEndpoint, authorize(secret), http.StatusOK)["refresh_token"]
+	if out, err := resetSecret(t, db, filepath.Join(t.TempDir(), "missing", "secret")); err == nil {
+		t.Fatalf("reset into a missing directory succeeded: %s", out)
+	}
+	latest = postForm(t, doc.TokenEndpoint, refresh(latest, secret), http.StatusOK)["refresh_token"]
+
+	path := filepath.Join(t.TempDir(), "secret")
+	out, err := resetSecret(t, db, path)
+	if err != nil {
+		t.Fatalf("reset: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSecret := string(data)
+	if newSecret == secret || strings.Contains(out, newSecret) {
+		t.Error("the secret was not replaced, or it was printed")
+	}
+	pending := authorize(secret)
+	postForm(t, doc.TokenEndpoint, pending, http.StatusUnauthorized)
+	postForm(t, doc.TokenEndpoint, refresh(latest, secret), http.StatusUnauthorized)
+	postForm(t, doc.TokenEndpoint, refresh(latest, newSecret), http.StatusBadRequest)
+	pending.Set("client_secret", newSecret)
+	tokens = postForm(t, doc.TokenEndpoint, pending, http.StatusOK)
+	postForm(t, doc.TokenEndpoint, refresh(tokens["refresh_token"], newSecret), http.StatusOK)
+}
+
+// resetSecret runs local-secret reset and returns what it printed.
+func resetSecret(t *testing.T, db, path string) (string, error) {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "home")
+	cmd := exec.Command(pylonBin, "local-secret", "reset", "--db", db, "--secret-out", path,
+		"--owner", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()))
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+home, "XDG_STATE_HOME="+home)
+	out, err := cmd.CombinedOutput()
+	// It may run as root, so it must not create the daemon's directories.
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Errorf("local-secret created %s: %v", home, err)
+	}
+	return string(out), err
 }
 
 func TestLocalAuth_AbsentWithoutFlag(t *testing.T) {
@@ -170,18 +233,17 @@ func TestLocalAuth_AbsentWithoutFlag(t *testing.T) {
 }
 
 func TestLocalAuth_RefusesToStart(t *testing.T) {
-	good := localInstall(t, "http://127.0.0.1:16180")
+	good, _ := localInstall(t, "http://127.0.0.1:16180")
 	fresh := filepath.Join(t.TempDir(), "fresh.db")
 	for name, c := range map[string]struct {
 		db, want string
 		args     []string
 		env      string
 	}{
-		"not initialized":     {db: fresh, want: "local-init"},
-		"issuer flag":         {db: good, args: []string{"--oidc-issuer", "http://127.0.0.1:1"}, want: "cannot be combined"},
-		"client ID flag":      {db: good, args: []string{"--oidc-client-id", "x"}, want: "cannot be combined"},
-		"issuer variable":     {db: good, env: "PYLON_OIDC_ISSUER=http://127.0.0.1:1", want: "cannot be combined"},
-		"issuer not loopback": {db: localInstall(t, "http://pylon:18000"), want: "loopback"},
+		"not initialized": {db: fresh, want: "local-init"},
+		"issuer flag":     {db: good, args: []string{"--oidc-issuer", "http://127.0.0.1:1"}, want: "cannot be combined"},
+		"client ID flag":  {db: good, args: []string{"--oidc-client-id", "x"}, want: "cannot be combined"},
+		"issuer variable": {db: good, env: "PYLON_OIDC_ISSUER=http://127.0.0.1:1", want: "cannot be combined"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

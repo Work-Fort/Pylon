@@ -18,7 +18,9 @@ type LocalAuth struct {
 	KeyID    string
 	// SigningKeyPEM is the PKCS #8 private key. Never log it.
 	SigningKeyPEM string
-	User          LocalUser
+	// ClientSecretHash is empty in a database from before there was a secret.
+	ClientSecretHash string
+	User             LocalUser
 }
 
 // LocalRefreshToken is an issued refresh token. Only its hash is ever stored.

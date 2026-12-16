@@ -30,8 +30,8 @@ func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.Loc
 
 		created := formatTime(now())
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO local_auth (id, issuer, audience, client_id, key_id, signing_key_pem, created_at) VALUES (1, ?, ?, ?, ?, ?, ?)`,
-			auth.Issuer, auth.Audience, auth.ClientID, auth.KeyID, auth.SigningKeyPEM, created); err != nil {
+			`INSERT INTO local_auth (id, issuer, audience, client_id, key_id, signing_key_pem, client_secret_hash, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+			auth.Issuer, auth.Audience, auth.ClientID, auth.KeyID, auth.SigningKeyPEM, auth.ClientSecretHash, created); err != nil {
 			return fmt.Errorf("store local auth: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -52,9 +52,9 @@ func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.Loc
 func (s *Store) GetLocalAuth(ctx context.Context) (domain.LocalAuth, error) {
 	var a domain.LocalAuth
 	err := s.db.QueryRowContext(ctx,
-		`SELECT a.issuer, a.audience, a.client_id, a.key_id, a.signing_key_pem, u.sub, u.username, u.display_name
+		`SELECT a.issuer, a.audience, a.client_id, a.key_id, a.signing_key_pem, a.client_secret_hash, u.sub, u.username, u.display_name
 		FROM local_auth a JOIN local_user u ON u.id = a.id`).
-		Scan(&a.Issuer, &a.Audience, &a.ClientID, &a.KeyID, &a.SigningKeyPEM,
+		Scan(&a.Issuer, &a.Audience, &a.ClientID, &a.KeyID, &a.SigningKeyPEM, &a.ClientSecretHash,
 			&a.User.Subject, &a.User.Username, &a.User.DisplayName)
 	if isNoRows(err) {
 		return domain.LocalAuth{}, domain.ErrNotFound
@@ -63,6 +63,32 @@ func (s *Store) GetLocalAuth(ctx context.Context) (domain.LocalAuth, error) {
 		return domain.LocalAuth{}, fmt.Errorf("read local auth: %w", err)
 	}
 	return a, nil
+}
+
+// ClientSecretHash reads the hash of the client secret.
+func (s *Store) ClientSecretHash(ctx context.Context) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT client_secret_hash FROM local_auth`).Scan(&hash)
+	if isNoRows(err) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read client secret hash: %w", err)
+	}
+	return hash, nil
+}
+
+// ResetClientSecret replaces the client secret and ends all sign-ins.
+func (s *Store) ResetClientSecret(ctx context.Context, hash string, beforeCommit func() error) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affected(tx.ExecContext(ctx, `UPDATE local_auth SET client_secret_hash = ?`, hash)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM local_refresh_tokens`); err != nil {
+			return fmt.Errorf("delete refresh tokens: %w", err)
+		}
+		return beforeCommit()
+	})
 }
 
 // AddRefreshToken stores the first token of a family.

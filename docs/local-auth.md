@@ -2,6 +2,7 @@
 
 With `--local-auth`, Pylon is the OpenID Connect provider of a single-user, single-host install, so no external
 identity provider is needed. It signs in the one user that `local-init` created, **without asking for a password**.
+Instead, the app proves itself with a [client secret](#client-secret).
 
 Read [Accepted risk](#accepted-risk) before you use it.
 
@@ -26,6 +27,8 @@ docker run -v workfort-pylon-data:/data -p 127.0.0.1:16180:18000 <pylon-image> d
 The issuer, audience, client ID, signing key and user all come from the database. The daemon refuses to start if
 
 - `local-init` did not initialize the database,
+- the database has no client secret, because it is from `v0.8.0` or `v0.9.0` (fix it with
+  [`pylon local-secret reset`](#replace-the-secret)),
 - `--oidc-issuer` or `--oidc-client-id` is also set, or
 - the issuer is not `http(s)://<host>[:<port>]` with a loopback host (`localhost`, `127.0.0.0/8` or `::1`), or has a
   path or a trailing slash.
@@ -35,10 +38,37 @@ The other `--oidc-*` flags and `--jwks-cache-file` have no effect. `--oidc-ca-ce
 
 The local user is always a super admin, whatever the stored grants say.
 
+## Client secret
+
+`local-init` generates a random 256-bit secret. The plaintext exists only in Scope's seed, as `oidc.client_secret`;
+Pylon's database holds its SHA-256 hash. The app must keep the secret where agent workers can't read it, and send it
+with every token request.
+
+### Replace the secret
+
+If the app loses its copy, or someone else may have read it, create a new one. The daemon may keep running:
+
+```sh
+pylon local-secret reset --db /data/pylon.db --secret-out /out/client-secret --owner <uid>:<gid>
+```
+
+| Flag | Meaning |
+|---|---|
+| `--db` | The database that `local-init` created. Any other is refused. |
+| `--secret-out` | The file to create. It must not exist, and its directory must. |
+| `--owner` | Numeric UID and GID that the file is handed to. Another user's needs root, as for `local-init`. |
+
+The file has mode `0400` and holds only the secret, without a line break. Use it only if the command exits 0, and
+delete it once the app has stored the secret. The secret is never printed or logged.
+
+The old secret stops working at once and all refresh tokens are deleted, so the app must sign in again. Tokens that
+were already issued stay valid until they expire, for up to an hour. Nothing else changes. If the command fails, for
+example because it can't write the file, the old secret and the refresh tokens keep working.
+
 ## Endpoints
 
-They need no authentication, exist only with `--local-auth`, are not served by the mutual TLS listener and send no
-CORS headers.
+Except for the client secret at the token endpoint, they need no authentication. They exist only with `--local-auth`,
+are not served by the mutual TLS listener and send no CORS headers.
 
 | Endpoint | Answers at |
 |---|---|
@@ -58,7 +88,12 @@ can't reach the issuer's loopback address.
 answers `400` and never redirects; other errors go to the redirect URI. A code works once, for 60 seconds. A failed
 exchange uses it up too.
 
-**Token** supports `authorization_code` and, if `offline_access` was requested, `refresh_token`. A refresh token works
+**Token** requires `client_secret` in the form body (`client_secret_post`) for every grant type. A missing or wrong
+secret gets `401 invalid_client`, a repeated one `400 invalid_request`. A secret in the URL or in an `Authorization`
+header doesn't count. Pylon checks the secret first, so a caller without it can neither use up a code nor revoke a
+sign-in.
+
+It supports `authorization_code` and, if `offline_access` was requested, `refresh_token`. A refresh token works
 once, is valid for 30 days and is replaced on every use. Pylon stores only its SHA-256 hash. If a code or a refresh
 token is used a second time, all refresh tokens of that sign-in are revoked. Tokens that were already issued stay valid
 until they expire.
@@ -76,15 +111,22 @@ until they expire.
 
 ## Accepted risk
 
-**Any process on the host that can reach the port can sign in as the local user, who is a super admin.** That includes
-other operating system users. There is no password, and the checks above don't identify the caller: a program can
-choose its own client ID, redirect URI and PKCE challenge, and read the code from the redirect.
+**Whoever has the client secret can sign in as the local user, who is a super admin.** There is no password, and the
+other checks don't identify the caller: a program can send any `Host` header, choose its own PKCE challenge and read the
+code from the redirect. The secret keeps out containers that can merely reach Pylon, such as agent workers, and other
+operating system users. It does not protect against
 
-The same is true of **every container on Pylon's network**. The `Host` check stops web pages that use DNS rebinding,
-but a program can send any `Host` header. Containers that run untrusted code, such as agent workers, can therefore
-become the local user if they can connect to Pylon.
+- programs that can read the app's copy of the secret, usually everything that runs as the same operating system user,
+- anyone who can read Scope's seed volume before it is deleted, or a `--secret-out` file,
+- anyone who can read or write Pylon's database, which also holds the signing key, or who controls the container engine,
+- containers that can intercept traffic on Pylon's network, because the secret crosses it unencrypted. Run untrusted
+  containers without the `NET_RAW` and `NET_ADMIN` capabilities. Docker grants `NET_RAW` by default.
+
+Without the secret, a caller can still request codes. It can't exchange them, but 1000 pending codes block new sign-ins
+for up to a minute.
 
 So:
 
+- Never mount the app's secret, a seed of another consumer, Pylon's database or the engine's socket into a worker.
 - Never publish the port on anything but loopback, and don't put a reverse proxy in front of it.
-- Use `--local-auth` only on a computer, and with containers, that you trust as much as yourself.
+- Use `--local-auth` only on a computer that you trust as much as yourself.

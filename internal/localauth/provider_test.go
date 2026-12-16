@@ -19,6 +19,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +40,8 @@ const (
 	testIssuer = "http://127.0.0.1:16180"
 	testHost   = "127.0.0.1:16180"
 	verifier   = "verifier-verifier-verifier-verifier-verifier"
+
+	clientSecret = "client-secret"
 )
 
 func pkcs8(t *testing.T, key any) string {
@@ -61,8 +65,8 @@ func rsaKey(t *testing.T, bits int) string {
 func testAuth(t *testing.T) domain.LocalAuth {
 	return domain.LocalAuth{
 		Issuer: testIssuer, Audience: "workfort-local", ClientID: "workfort-app", KeyID: "key-1",
-		SigningKeyPEM: rsaKey(t, 2048),
-		User:          domain.LocalUser{Subject: "user-uuid", Username: "john-doe", DisplayName: "John Doe"},
+		SigningKeyPEM: rsaKey(t, 2048), ClientSecretHash: hashToken(clientSecret),
+		User: domain.LocalUser{Subject: "user-uuid", Username: "john-doe", DisplayName: "John Doe"},
 	}
 }
 
@@ -186,12 +190,14 @@ func (f *fixture) code(q url.Values) string {
 func exchange(code string) url.Values {
 	return url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {"workfort-app"}, "redirect_uri": {redirectURI},
-		"code": {code}, "code_verifier": {verifier},
+		"code": {code}, "code_verifier": {verifier}, "client_secret": {clientSecret},
 	}
 }
 
 func refreshForm(token string) url.Values {
-	return url.Values{"grant_type": {"refresh_token"}, "client_id": {"workfort-app"}, "refresh_token": {token}}
+	return url.Values{
+		"grant_type": {"refresh_token"}, "client_id": {"workfort-app"}, "refresh_token": {token}, "client_secret": {clientSecret},
+	}
 }
 
 type tokens struct {
@@ -257,6 +263,7 @@ func TestNewRefusesUnusableState(t *testing.T) {
 		"no username":    {func(a *domain.LocalAuth) { a.User.Username = "" }, "no username"},
 		"not PEM":        {func(a *domain.LocalAuth) { a.SigningKeyPEM = "sekret" }, "PEM"},
 		"not RSA":        {func(a *domain.LocalAuth) { a.SigningKeyPEM = pkcs8(t, ecKey) }, "RSA"},
+		"no secret":      {func(a *domain.LocalAuth) { a.ClientSecretHash = "" }, "pylon local-secret reset"},
 		"short key":      {func(a *domain.LocalAuth) { a.SigningKeyPEM = rsaKey(t, 1024) }, "2048"},
 	}
 	for name, c := range cases {
@@ -494,6 +501,9 @@ func TestConfiguration(t *testing.T) {
 			t.Errorf("%s = %v, want %s", name, doc[name], want)
 		}
 	}
+	if got := doc["token_endpoint_auth_methods_supported"]; !reflect.DeepEqual(got, []any{"client_secret_post"}) {
+		t.Errorf("token_endpoint_auth_methods_supported = %v", got)
+	}
 	if d := f.p.Discovery(); d.IssuerURL != testIssuer || d.ClientID != "workfort-app" {
 		t.Errorf("Discovery = %+v", d)
 	}
@@ -534,6 +544,78 @@ func TestCodeExchangeRejects(t *testing.T) {
 	if w := f.do(r); w.Code != http.StatusUnauthorized {
 		t.Errorf("parameters in the URL: %d, want 401", w.Code)
 	}
+}
+
+func TestClientSecretIsRequired(t *testing.T) {
+	f := setup(t)
+	used := f.tokens(exchange(f.code(authorizeParams())))
+	latest := f.tokens(refreshForm(used.RefreshToken))
+	code := f.code(authorizeParams())
+	usedCode := exchange(f.code(authorizeParams()))
+	fromUsedCode := f.tokens(usedCode)
+
+	type attempt struct {
+		change func(url.Values)
+		target string
+		header string
+		status int
+		code   string
+	}
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("workfort-app:"+clientSecret))
+	remove := func(v url.Values) { v.Del("client_secret") }
+	attempts := map[string]attempt{
+		"missing":       {change: remove, status: 401, code: "invalid_client"},
+		"empty":         {change: func(v url.Values) { v.Set("client_secret", "") }, status: 401, code: "invalid_client"},
+		"wrong":         {change: func(v url.Values) { v.Set("client_secret", "other") }, status: 401, code: "invalid_client"},
+		"the hash":      {change: func(v url.Values) { v.Set("client_secret", hashToken(clientSecret)) }, status: 401, code: "invalid_client"},
+		"repeated":      {change: func(v url.Values) { v.Add("client_secret", clientSecret) }, status: 400, code: "invalid_request"},
+		"in the URL":    {change: remove, target: "?client_secret=" + clientSecret, status: 401, code: "invalid_client"},
+		"basic header":  {change: remove, header: basic, status: 401, code: "invalid_client"},
+		"bearer header": {change: remove, header: "Bearer " + clientSecret, status: 401, code: "invalid_client"},
+	}
+	// The used ones would revoke a sign-in if they were looked at.
+	for grant, form := range map[string]url.Values{
+		"code": exchange(code), "used code": usedCode,
+		"refresh token": refreshForm(latest.RefreshToken), "used refresh token": refreshForm(used.RefreshToken),
+	} {
+		for name, a := range attempts {
+			v := url.Values{}
+			for key, values := range form {
+				v[key] = slices.Clone(values)
+			}
+			a.change(v)
+			r := httptest.NewRequest("POST", tokenPath+a.target, strings.NewReader(v.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if a.header != "" {
+				r.Header.Set("Authorization", a.header)
+			}
+			r.Host = testHost
+			w := f.do(r)
+			var out map[string]string
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != a.status || out["error"] != a.code {
+				t.Errorf("%s, secret %s: %d %s, want %d %s", grant, name, w.Code, w.Body, a.status, a.code)
+			}
+		}
+	}
+
+	f.tokens(exchange(code))
+	f.tokens(refreshForm(latest.RefreshToken))
+	f.tokens(refreshForm(fromUsedCode.RefreshToken))
+}
+
+func TestSecretResetAppliesAtOnce(t *testing.T) {
+	f := setup(t)
+	old := f.tokens(exchange(f.code(authorizeParams())))
+	secret, hash := NewClientSecret()
+	// Through another connection, as the command does.
+	if err := openStore(t, f.path).ResetClientSecret(context.Background(), hash, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.rejected(refreshForm(old.RefreshToken), http.StatusUnauthorized, "invalid_client")
+	f.rejected(with(refreshForm(old.RefreshToken), "client_secret", secret), http.StatusBadRequest, "invalid_grant")
+	form := exchange(f.code(authorizeParams()))
+	f.rejected(form, http.StatusUnauthorized, "invalid_client")
+	f.tokens(with(form, "client_secret", secret))
 }
 
 func TestCodeExpiry(t *testing.T) {
@@ -665,6 +747,7 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	next := f.tokens(refreshForm(got.RefreshToken))
 	f.rejected(refreshForm(got.RefreshToken), http.StatusBadRequest, "invalid_grant")
 	f.rejected(form, http.StatusBadRequest, "invalid_grant")
+	f.rejected(with(form, "client_secret", "wrong-secret"), http.StatusUnauthorized, "invalid_client")
 	f.p.store.(interface{ Close() error }).Close() //nolint:errcheck // provokes a store error
 	f.post(refreshForm(next.RefreshToken))
 
@@ -672,7 +755,7 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	if strings.Count(logged, "\n") < 3 {
 		t.Fatalf("want both reuse warnings and the store error in the log, got:\n%s", logged)
 	}
-	for _, secret := range []string{form.Get("code"), got.IDToken, got.AccessToken, got.RefreshToken, next.RefreshToken, hashToken(next.RefreshToken), "PRIVATE KEY"} {
+	for _, secret := range []string{clientSecret, hashToken(clientSecret), "wrong-secret", form.Get("code"), got.IDToken, got.AccessToken, got.RefreshToken, next.RefreshToken, hashToken(next.RefreshToken), "PRIVATE KEY"} {
 		if strings.Contains(logged, secret) {
 			t.Errorf("the log contains a secret:\n%s", logged)
 		}
