@@ -19,8 +19,6 @@ signatures (enforced by `.golangci.yml` forbidigo rule).
 
 - `internal/daemon/server.go` — server wiring and graceful-shutdown logic are
   not covered by unit tests (covered at the E2E level only).
-- `internal/daemon/health.go` — health endpoint handler has no dedicated unit
-  test.
 - `internal/config/config.go` — config loading/validation has no unit tests.
 - `cmd/` and `main.go` — CLI flag parsing and wiring have no unit tests
   (covered at the E2E level via the binary harness).
