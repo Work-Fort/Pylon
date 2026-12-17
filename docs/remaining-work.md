@@ -25,6 +25,4 @@ signatures (enforced by `.golangci.yml` forbidigo rule).
 - `cmd/` and `main.go` — CLI flag parsing and wiring have no unit tests
   (covered at the E2E level via the binary harness).
 - `internal/daemon` overall coverage: 48.1 % (measured 2026-04-18).
-- `internal/infra/httpprober` overall coverage: 83.3 % (measured 2026-04-18);
-  the `err != nil` early-return path in `Probe` for `http.NewRequestWithContext`
-  failures is not exercised.
+- `internal/infra/httpprober` overall coverage: 91.2 % (measured 2026-12-17).

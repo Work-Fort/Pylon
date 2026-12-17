@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 )
 
@@ -187,5 +189,22 @@ func TestProbe_TrailingSlashDefaultsToUIHealth(t *testing.T) {
 	}
 	if !res.Connected || !res.UI {
 		t.Fatalf("got Connected=%v UI=%v, want true/true", res.Connected, res.UI)
+	}
+}
+
+// newDomainProber returns the adapter behind the domain.Prober port.
+func newDomainProber(timeout time.Duration) domain.Prober {
+	return httpprober.New(timeout)
+}
+
+func TestProbe_InvalidURLReturnsZeroResult(t *testing.T) {
+	p := newDomainProber(5 * time.Second)
+
+	// A control character in the host makes http.NewRequestWithContext fail
+	// before any network I/O happens.
+	result := p.Probe(context.Background(), "http://exa\x7fmple.com")
+
+	if !reflect.DeepEqual(result, domain.ProbeResult{}) {
+		t.Fatalf("expected zero ProbeResult, got %+v", result)
 	}
 }
