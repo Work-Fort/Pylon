@@ -208,3 +208,82 @@ func TestProbe_InvalidURLReturnsZeroResult(t *testing.T) {
 		t.Fatalf("expected zero ProbeResult, got %+v", result)
 	}
 }
+
+func TestProbe_DecodesServiceManifest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Full workfort.common.v1.ServiceManifest plus fields Pylon does not
+		// know about, which must be ignored.
+		w.Write([]byte(`{
+			"name": "sharkfin", "label": "Chat", "route": "/chat",
+			"setup_mode": true, "admin_only": true, "display": "menu",
+			"ws_paths": ["/ws", "/presence"],
+			"notification_path": "/notifications/subscribe",
+			"version": "v0.40.0", "ui_hash": "abc123", "status": "ok",
+			"metadata": {"k": "v"}, "future_field": 42
+		}`))
+	}))
+	defer srv.Close()
+
+	res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL)
+	np := "/notifications/subscribe"
+	want := domain.ProbeResult{
+		Manifest: domain.HealthManifest{
+			Name: "sharkfin", Label: "Chat", Route: "/chat",
+			SetupMode: true, AdminOnly: true, Display: "menu",
+			WSPaths:          []string{"/ws", "/presence"},
+			NotificationPath: &np,
+			Version:          "v0.40.0", UIHash: "abc123",
+		},
+		Connected: true,
+		UI:        true,
+	}
+	if !reflect.DeepEqual(res, want) {
+		t.Fatalf("probe result:\n got %+v\nwant %+v", res, want)
+	}
+}
+
+func TestProbe_NullAndAbsentOptionalFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"name":"svc","label":"Svc","route":"/svc","display":"","ws_paths":null,"notification_path":null}`))
+	}))
+	defer srv.Close()
+
+	res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL)
+	if !res.Connected || !res.UI {
+		t.Fatalf("got Connected=%v UI=%v, want true/true", res.Connected, res.UI)
+	}
+	if res.Manifest.Display != "nav" {
+		t.Errorf("display = %q, want nav", res.Manifest.Display)
+	}
+	if res.Manifest.NotificationPath != nil || res.Manifest.WSPaths != nil {
+		t.Errorf("expected unset optional fields, got %+v", res.Manifest)
+	}
+}
+
+func TestProbe_UIHealthStatusCodes(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		body      string
+		connected bool
+		ui        bool
+		name      string
+	}{
+		{http.StatusOK, `{"name":"a"}`, true, true, "a"},
+		{267, `{"name":"a"}`, true, false, "a"},
+		{218, `{"name":"a"}`, true, false, ""},
+		{http.StatusOK, `not json`, true, false, ""},
+		{http.StatusOK, `{"name": 7}`, true, false, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			w.Write([]byte(tc.body))
+		}))
+		res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL)
+		srv.Close()
+		if res.Connected != tc.connected || res.UI != tc.ui || res.Manifest.Name != tc.name {
+			t.Errorf("%d %s: got %+v, want connected=%v ui=%v name=%q", tc.status, tc.body, res, tc.connected, tc.ui, tc.name)
+		}
+	}
+}

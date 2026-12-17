@@ -3,17 +3,23 @@ package httpprober
 
 import (
 	"context"
-	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 )
 
-const statusDegraded = 218
+const (
+	statusDegraded = 218
+	// maxManifestBytes caps how much of a health response body is decoded.
+	maxManifestBytes = 1 << 20
+)
 
 // Prober implements domain.Prober via HTTP.
 type Prober struct {
@@ -68,8 +74,8 @@ func (p *Prober) Probe(ctx context.Context, targetURL string) domain.ProbeResult
 		return probeCustomHealth(resp)
 	}
 
-	var manifest domain.HealthManifest
-	if err := json.NewDecoder(resp.Body).Decode(&manifest); err != nil {
+	manifest, err := decodeManifest(resp.Body)
+	if err != nil {
 		return domain.ProbeResult{Connected: true}
 	}
 
@@ -91,11 +97,47 @@ func probeCustomHealth(resp *http.Response) domain.ProbeResult {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != statusDegraded {
 		return domain.ProbeResult{Connected: false, UI: false}
 	}
-	var manifest domain.HealthManifest
-	_ = json.NewDecoder(resp.Body).Decode(&manifest)
+	// Custom health endpoints need not return a manifest; decoding is best
+	// effort and a malformed body yields an empty manifest.
+	manifest, _ := decodeManifest(resp.Body)
 	return domain.ProbeResult{
 		Manifest:  manifest,
 		Connected: true,
 		UI:        false,
 	}
+}
+
+// decodeManifest decodes a health response body as a
+// workfort.common.v1.ServiceManifest (ProtoJSON, unknown fields ignored) and
+// maps it onto the domain type.
+func decodeManifest(body io.Reader) (domain.HealthManifest, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxManifestBytes))
+	if err != nil {
+		return domain.HealthManifest{}, err
+	}
+	var pb commonv1.ServiceManifest
+	if err := wire.Unmarshal(raw, &pb); err != nil {
+		return domain.HealthManifest{}, err
+	}
+	return manifestFromProto(&pb), nil
+}
+
+// manifestFromProto maps the shared wire manifest onto domain.HealthManifest.
+func manifestFromProto(pb *commonv1.ServiceManifest) domain.HealthManifest {
+	m := domain.HealthManifest{
+		Name:      pb.GetName(),
+		Label:     pb.GetLabel(),
+		Route:     pb.GetRoute(),
+		SetupMode: pb.GetSetupMode(),
+		AdminOnly: pb.GetAdminOnly(),
+		Display:   pb.GetDisplay(),
+		WSPaths:   pb.GetWsPaths(),
+		Version:   pb.GetVersion(),
+		UIHash:    pb.GetUiHash(),
+	}
+	if pb.NotificationPath != nil {
+		np := pb.GetNotificationPath()
+		m.NotificationPath = &np
+	}
+	return m
 }
