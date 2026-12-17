@@ -99,6 +99,9 @@ var operatorRoutes = []struct{ method, path string }{
 	{"DELETE", "/api/admin/services/x"},
 	{"GET", "/api/admin/settings"},
 	{"PATCH", "/api/admin/settings"},
+	{"GET", "/api/admin/theme"},
+	{"PUT", "/api/admin/theme"},
+	{"DELETE", "/api/admin/theme"},
 }
 
 var policyRoutes = []struct{ method, path string }{
@@ -177,6 +180,67 @@ func TestAdmin_ServicesAndSettings(t *testing.T) {
 	if _, present := f.call(t, "", "GET", "/api/discovery", "", http.StatusOK)["fort"]; present {
 		t.Fatal("empty fort name must be omitted from discovery")
 	}
+}
+
+// raw issues a request and returns the response, failing unless it has status want.
+func (f adminFixture) raw(t *testing.T, token, method, path, body string, want int) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rr := httptest.NewRecorder()
+	f.handler.ServeHTTP(rr, req)
+	if rr.Code != want {
+		t.Fatalf("%s %s as %q = %d, want %d; body: %s", method, path, token, rr.Code, want, rr.Body.String())
+	}
+	return rr
+}
+
+func TestAdmin_Theme(t *testing.T) {
+	f := newAdminFixture(t, root)
+
+	f.raw(t, "", "GET", "/api/theme", "", http.StatusUnauthorized)
+	f.raw(t, "bogus", "GET", "/api/theme", "", http.StatusUnauthorized)
+	for _, r := range []struct{ token, method, path string }{
+		{"user", "GET", "/api/theme"},
+		{"op", "GET", "/api/theme"},
+		{"op", "GET", "/api/admin/theme"},
+	} {
+		if rr := f.raw(t, r.token, r.method, r.path, "", http.StatusNoContent); rr.Body.Len() != 0 {
+			t.Fatalf("unset theme body = %q, want empty", rr.Body.String())
+		}
+	}
+	f.raw(t, "user", "PUT", "/api/admin/theme", `{"theme":"void"}`, http.StatusForbidden)
+	f.raw(t, "user", "DELETE", "/api/admin/theme", "", http.StatusForbidden)
+
+	const body = "{\n  \"theme\": \"void\",\n  \"skin\": null,\n  \"knobs\": {\"accent-hue\": 250, \"x\": [1, 2]}\n}\n"
+	const want = `{"theme":"void","skin":null,"knobs":{"accent-hue":250,"x":[1,2]}}`
+	if rr := f.raw(t, "op", "PUT", "/api/admin/theme", body, http.StatusOK); rr.Body.String() != want {
+		t.Fatalf("PUT body = %s, want %s", rr.Body.String(), want)
+	}
+	for _, r := range []struct{ token, path string }{{"user", "/api/theme"}, {"op", "/api/admin/theme"}} {
+		rr := f.raw(t, r.token, "GET", r.path, "", http.StatusOK)
+		if rr.Body.String() != want || rr.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("GET %s = %s (%s), want %s", r.path, rr.Body.String(), rr.Header().Get("Content-Type"), want)
+		}
+	}
+
+	for _, bad := range []string{``, `[]`, `[{"theme":"void"}]`, `"void"`, `42`, `true`, `null`, `not json`, `{"theme":`, `{}{}`, `{} []`} {
+		f.raw(t, "op", "PUT", "/api/admin/theme", bad, http.StatusBadRequest)
+	}
+	huge := `{"pad":"` + strings.Repeat("x", 16<<10) + `"}`
+	f.raw(t, "op", "PUT", "/api/admin/theme", huge, http.StatusRequestEntityTooLarge)
+	if got := f.raw(t, "user", "GET", "/api/theme", "", http.StatusOK).Body.String(); got != want {
+		t.Fatalf("rejected writes changed the theme: %s", got)
+	}
+	fits := `{"pad":"` + strings.Repeat("x", 16<<10-10) + `"}`
+	f.raw(t, "op", "PUT", "/api/admin/theme", fits, http.StatusOK)
+
+	f.raw(t, "op", "DELETE", "/api/admin/theme", "", http.StatusNoContent)
+	f.raw(t, "op", "DELETE", "/api/admin/theme", "", http.StatusNoContent)
+	f.raw(t, "user", "GET", "/api/theme", "", http.StatusNoContent)
+	f.raw(t, "op", "GET", "/api/admin/theme", "", http.StatusNoContent)
 }
 
 func TestAdmin_PolicyManagement(t *testing.T) {

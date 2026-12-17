@@ -30,6 +30,16 @@ type SettingsStore interface {
 	PutSettings(ctx context.Context, s Settings) error
 }
 
+// ThemeStore persists the fort-wide theme payload. The payload is an opaque
+// compact JSON object that Pylon never interprets.
+type ThemeStore interface {
+	// GetTheme returns ErrNotFound when no theme is set.
+	GetTheme(ctx context.Context) ([]byte, error)
+	PutTheme(ctx context.Context, payload []byte) error
+	// DeleteTheme clears the theme. Clearing an unset theme is not an error.
+	DeleteTheme(ctx context.Context) error
+}
+
 // PolicyStore persists policy grants and group memberships.
 type PolicyStore interface {
 	ListGrants(ctx context.Context) ([]Grant, error)
@@ -83,6 +93,7 @@ type LocalAuthStore interface {
 type Store interface {
 	ServiceStore
 	SettingsStore
+	ThemeStore
 	PolicyStore
 	LocalStore
 	LocalAuthStore

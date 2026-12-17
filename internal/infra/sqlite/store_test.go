@@ -210,3 +210,28 @@ func TestFileModesInExistingDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeRoundTrip(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	store := open(t, path)
+	if _, err := store.GetTheme(ctx); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unset theme: %v, want ErrNotFound", err)
+	}
+	if err := store.DeleteTheme(ctx); err != nil {
+		t.Fatalf("deleting an unset theme: %v", err)
+	}
+	for _, payload := range []string{`{"theme":"void"}`, `{"theme":"void","skin":null,"knobs":{"accent-hue":250}}`} {
+		if err := store.PutTheme(ctx, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := open(t, path).GetTheme(ctx); err != nil || string(got) != payload {
+			t.Fatalf("after reopening: %s, %v; want %s", got, err, payload)
+		}
+	}
+	if err := store.DeleteTheme(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetTheme(ctx); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("after delete: %v, want ErrNotFound", err)
+	}
+}

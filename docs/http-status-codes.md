@@ -74,6 +74,21 @@ matching `client_id` or configured audience). All `401` responses advertise
 | Invalid or wrong-scheme token | 401    | `{"error": "invalid token"}`                                       |
 | Valid `Bearer <jwt>`          | 200    | `{"services": [...]}`                                              |
 
+## Fort Theme: Pylon → Scope
+
+Scope calls `GET /api/theme` with the same authentication as
+`GET /api/services` (OIDC bearer JWT on the public listener, client certificate
+on the mutual TLS listener). It is the fort layer between Voidable's defaults
+and each user's overrides. Pylon stores the object an operator set through
+`PUT /api/admin/theme` and never interprets it; Scope validates it (for
+example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
+
+| Condition | Status | Response body |
+|-----------|--------|---------------|
+| Unauthenticated | 401 | as for `/api/services` |
+| No theme set | 204 | empty |
+| Theme set | 200 | the stored JSON object, compact, exactly as stored |
+
 ## Pylon health
 
 Scope (or any monitoring tool) can check Pylon itself at
@@ -85,7 +100,7 @@ Scope (or any monitoring tool) can check Pylon itself at
 
 ## Runtime store
 
-Services, settings and policy are stored in SQLite (`--db-path` / `--db`,
+Services, settings, the fort theme and policy are stored in SQLite (`--db-path` / `--db`,
 default `<XDG_STATE_HOME>/pylon/pylon.db`). Keep that path on persistent
 storage.
 
@@ -114,8 +129,8 @@ certificate common name. A certificate with no usable identity gets `401`
 
 | Role | Allows | Held by |
 |------|--------|---------|
-| any authenticated caller | `GET /api/services` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*`, `/api/admin/settings` | `operator` grants |
+| any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
+| `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme` | `operator` grants |
 | `super_admin` | plus `/api/admin/policy/*` | `--bootstrap-admin` and `super_admin` grants |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -145,6 +160,9 @@ Errors are `{"error": "..."}`.
 | `DELETE /api/admin/services/{id}` | 204 |
 | `GET /api/admin/settings` | 200 `{"fort_name", "poll_interval", "probe_timeout"}` |
 | `PATCH /api/admin/settings` | 200 settings |
+| `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
+| `PUT /api/admin/theme` | 200 stored theme object |
+| `DELETE /api/admin/theme` | 204 (also when none is set) |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
 | `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`) |
 | `DELETE /api/admin/policy/grants/{id}` | 204 |
@@ -156,10 +174,15 @@ A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
 `route` and `display`. Only `url` is required; `url` and `probe_url` must be
 absolute http(s) URLs without credentials. Changes apply without a restart.
 
+`PUT /api/admin/theme` takes a single JSON object of at most 16 KiB and stores
+it as compact JSON without checking its fields. The theme is set only through
+this API; no startup flag or seed sets it.
+
 | Status | Meaning |
 |--------|---------|
-| 400 | Invalid body, unknown field, URL, duration, principal or role |
+| 400 | Invalid body, unknown field, URL, duration, principal or role; a theme that is not a single JSON object |
 | 401 | Unauthenticated |
 | 403 | Authenticated without the required role |
 | 404 | No such record |
 | 409 | Duplicate service `url` or `name`, duplicate grant or membership, or last effective super admin |
+| 413 | Theme larger than 16 KiB |

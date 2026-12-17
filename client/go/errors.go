@@ -22,6 +22,9 @@ var (
 
 	// ErrConflict is returned when Pylon responds with 409.
 	ErrConflict = errors.New("conflict")
+
+	// ErrTooLarge is returned when Pylon responds with 413.
+	ErrTooLarge = errors.New("request too large")
 )
 
 // APIError is returned for non-2xx HTTP responses from Pylon.
