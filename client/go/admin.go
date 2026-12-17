@@ -11,7 +11,7 @@ import (
 	"net/url"
 )
 
-// The management API below requires the operator role (services, settings) or
+// The management API below requires the operator role (services, settings, theme) or
 // the super_admin role (policy). Authenticate with a bearer JWT, or pass an
 // empty token and a client-certificate transport via WithHTTPClient.
 
@@ -74,6 +74,40 @@ func (c *Client) UpdateSettings(ctx context.Context, patch SettingsPatch) (*Sett
 	return out, nil
 }
 
+// Theme returns the fort-wide theme payload, or nil when none is set. Any
+// authenticated caller may read it. Pylon never interprets the payload.
+func (c *Client) Theme(ctx context.Context) (json.RawMessage, error) {
+	return c.theme(ctx, "/api/theme")
+}
+
+// AdminTheme is Theme through the operator management API.
+func (c *Client) AdminTheme(ctx context.Context) (json.RawMessage, error) {
+	return c.theme(ctx, "/api/admin/theme")
+}
+
+func (c *Client) theme(ctx context.Context, path string) (json.RawMessage, error) {
+	var out json.RawMessage
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SetTheme replaces the fort-wide theme. The payload must be a single JSON
+// object of at most 16 KiB; Pylon stores it compacted and returns it.
+func (c *Client) SetTheme(ctx context.Context, theme json.RawMessage) (json.RawMessage, error) {
+	var out json.RawMessage
+	if err := c.do(ctx, http.MethodPut, "/api/admin/theme", theme, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteTheme clears the fort-wide theme. Clearing an unset theme succeeds.
+func (c *Client) DeleteTheme(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/api/admin/theme", nil, nil)
+}
+
 // PolicyGrants lists role grants and the configured bootstrap admins.
 func (c *Client) PolicyGrants(ctx context.Context) (*PolicyGrants, error) {
 	out := new(PolicyGrants)
@@ -128,7 +162,7 @@ func (c *Client) RemovePolicyGroupMember(ctx context.Context, group, principalTy
 }
 
 // do performs an authenticated JSON request. Any 2xx status is success; out is
-// decoded when non-nil.
+// decoded when non-nil and the status is not 204 No Content.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -159,7 +193,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return decodeAPIError(resp)
 	}
-	if out == nil {
+	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {

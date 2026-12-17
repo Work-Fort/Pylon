@@ -127,6 +127,8 @@ func decodeAPIError(resp *http.Response) *APIError {
 		ae.sentinel = ErrNotFound
 	case http.StatusConflict:
 		ae.sentinel = ErrConflict
+	case http.StatusRequestEntityTooLarge:
+		ae.sentinel = ErrTooLarge
 	}
 	return ae
 }

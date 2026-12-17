@@ -7,7 +7,7 @@ go get github.com/Work-Fort/Pylon/client/go
 ```
 
 Besides discovery and the service list, the client wraps the management API
-(service CRUD, settings, policy grants and groups). Authenticate with a bearer
+(service CRUD, settings, the fort theme, policy grants and groups). Authenticate with a bearer
 JWT, or pass an empty token and a client-certificate transport:
 
 ```go

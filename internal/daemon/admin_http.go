@@ -31,6 +31,11 @@ func (a *Admin) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
 	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
 
+	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))
+	mux.HandleFunc("GET /api/admin/theme", operator(a.getTheme))
+	mux.HandleFunc("PUT /api/admin/theme", operator(a.putTheme))
+	mux.HandleFunc("DELETE /api/admin/theme", operator(a.deleteTheme))
+
 	// Everything under /api/admin/policy is super-admin only, including
 	// paths that do not exist.
 	mux.HandleFunc("/api/admin/policy/", super(http.NotFound))

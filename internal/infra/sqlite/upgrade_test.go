@@ -69,6 +69,32 @@ func TestUpgradeAddsClientSecret(t *testing.T) {
 	}
 }
 
+func TestUpgradeAddsTheme(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v080); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	if _, err := store.GetTheme(ctx); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("after the upgrade: %v, want ErrNotFound", err)
+	}
+	const payload = `{"theme":"void","skin":null,"knobs":{"accent-hue":250}}`
+	if err := store.PutTheme(ctx, []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(t, path).GetTheme(ctx); err != nil || string(got) != payload {
+		t.Errorf("after reopening: %s, %v", got, err)
+	}
+}
+
 func TestOpenExistingCreatesNothing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "pylon.db")
 	if _, err := sqlite.OpenExisting(context.Background(), path); !errors.Is(err, os.ErrNotExist) {
