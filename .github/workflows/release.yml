@@ -80,8 +80,7 @@ jobs:
         env:
           TAG: ${{ needs.tag.outputs.new_tag }}
         run: |
-          VERSION=$(echo "$TAG" | sed 's/^v//')
-          VERSION=$VERSION GOARCH=amd64 mise run build:release
+          VERSION="$TAG" GOARCH=amd64 mise run build:release
 
       - name: Compress and generate checksum
         run: |
@@ -117,7 +116,7 @@ jobs:
         env:
           TAG: ${{ needs.tag.outputs.new_tag }}
         run: |
-          VERSION=$(echo "$TAG" | sed 's/^v//')
+          VERSION="$TAG"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
             -ldflags "-s -w -X github.com/Work-Fort/Pylon/cmd.Version=${VERSION}" \
             -o /tmp/pylon-arm64 .
@@ -134,19 +133,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract version
-        id: ver
-        env:
-          TAG: ${{ needs.tag.outputs.new_tag }}
-        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            VERSION=${{ steps.ver.outputs.version }}
+            VERSION=${{ needs.tag.outputs.new_tag }}
           tags: |
             ghcr.io/work-fort/pylon:${{ needs.tag.outputs.new_tag }}
             ghcr.io/work-fort/pylon:latest
@@ -169,9 +162,8 @@ jobs:
           CHANGELOG: ${{ needs.tag.outputs.changelog }}
           REPO: ${{ github.repository }}
         run: |
-          VERSION=$(echo "$TAG" | sed 's/^v//')
           cat > release-notes.md << EOF
-          # Pylon v${VERSION}
+          # Pylon ${TAG}
 
           ## What's Changed
 
