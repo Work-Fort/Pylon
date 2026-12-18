@@ -26,6 +26,8 @@ type ServerConfig struct {
 	Public map[string]http.Handler
 	// Admin enables the management API and live settings. Optional.
 	Admin *Admin
+	// Version is reported by GET /v1/health when non-empty. Optional.
+	Version string
 }
 
 // NewServer creates and configures the HTTP server.
@@ -57,7 +59,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	}
 
 	// Unauthenticated on the public listener
-	mux.HandleFunc("GET /v1/health", HandleHealth())
+	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Version))
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal

@@ -30,6 +30,8 @@ import (
 )
 
 type runOptions struct {
+	// version is the Pylon release (cmd.Root().Version, "dev" when unset).
+	version       string
 	bind          string
 	port          int
 	fortName      string
@@ -61,6 +63,7 @@ func NewCmd() *cobra.Command {
 		Use:   "daemon",
 		Short: "Start the Pylon daemon",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.version = cmd.Root().Version
 			if !cmd.Flags().Changed("bind") {
 				opts.bind = viper.GetString("bind")
 			}
@@ -263,6 +266,8 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 }
 
 func run(opts runOptions) error {
+	log.Info("starting pylon daemon", "version", opts.version)
+
 	// Validate before seeding so a typo is never persisted.
 	pollInterval, err := pylonDaemon.ParseSettingDuration("poll-interval", opts.pollInterval)
 	if err != nil {
@@ -342,6 +347,7 @@ func run(opts runOptions) error {
 		Validator: auth.validator,
 		Public:    auth.public,
 		Admin:     admin,
+		Version:   opts.version,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
