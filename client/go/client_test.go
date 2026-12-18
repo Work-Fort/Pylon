@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Pylon/client/go"
@@ -70,6 +72,10 @@ func TestServices_Success(t *testing.T) {
 					"version":       "v0.40.0",
 					"ui_hash":       "6a67c23a63640655",
 					"commands_path": "/api/commands",
+					"notification_sounds": map[string]string{
+						"default": "/ui/sounds/ping.ogg",
+						"mention": "/ui/sounds/mention.ogg",
+					},
 				},
 				{
 					"name":      "hive",
@@ -104,6 +110,10 @@ func TestServices_Success(t *testing.T) {
 	}
 	if services[0].CommandsPath != "/api/commands" || services[1].CommandsPath != "" {
 		t.Errorf("commands_path = %q/%q", services[0].CommandsPath, services[1].CommandsPath)
+	}
+	wantSounds := map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"}
+	if !reflect.DeepEqual(services[0].NotificationSounds, wantSounds) || services[1].NotificationSounds != nil {
+		t.Errorf("notification_sounds = %v/%v", services[0].NotificationSounds, services[1].NotificationSounds)
 	}
 }
 
@@ -207,5 +217,39 @@ func TestWithHTTPClient(t *testing.T) {
 	}
 	if len(svcs) != 0 {
 		t.Fatalf("got %d services, want 0", len(svcs))
+	}
+}
+
+func TestService_NotificationSoundsJSONRoundTrip(t *testing.T) {
+	in := client.Service{Name: "chat", NotificationSounds: map[string]string{"default": "/ui/sounds/ping.ogg"}}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"notification_sounds":{"default":"/ui/sounds/ping.ogg"}`) {
+		t.Fatalf("marshal = %s", raw)
+	}
+	var out client.Service
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Fatalf("round trip = %+v, want %+v", out, in)
+	}
+
+	raw, err = json.Marshal(client.Service{Name: "bare"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "notification_sounds") {
+		t.Fatalf("empty notification_sounds must be omitted: %s", raw)
+	}
+
+	var hm client.HealthManifest
+	if err := json.Unmarshal([]byte(`{"name":"chat","notification_sounds":{"mention":"/ui/m.ogg"}}`), &hm); err != nil {
+		t.Fatal(err)
+	}
+	if hm.NotificationSounds["mention"] != "/ui/m.ogg" {
+		t.Fatalf("HealthManifest.NotificationSounds = %v", hm.NotificationSounds)
 	}
 }

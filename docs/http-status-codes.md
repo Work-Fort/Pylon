@@ -43,7 +43,11 @@ manifest:
   "notification_path": null,
   "version": "v0.1.0",
   "ui_hash": "0123456789abcdef",
-  "commands_path": "/api/commands"
+  "commands_path": "/api/commands",
+  "notification_sounds": {
+    "default": "/ui/sounds/ping.ogg",
+    "mention": "/ui/sounds/mention.ogg"
+  }
 }
 ```
 
@@ -67,6 +71,23 @@ relative path, at most 256 bytes:
 
 An invalid value from a manifest is dropped with a warning (the probe still
 succeeds); `/api/services` never carries an invalid `commands_path`.
+
+Optional `notification_sounds` maps a sound key to a same-service path for the
+audio Scope plays for that kind of notification. It is forwarded into
+`/api/services` entries (omitted when empty or when no valid entry remains)
+and cached across disconnects like `commands_path`. There is no service-record
+fallback. Pylon forwards paths only; it never fetches or caches audio.
+
+- at most 8 entries; a manifest with more has the whole map dropped (not an
+  arbitrary subset);
+- keys match `^[a-z0-9_-]{1,32}$`;
+- values (whitespace-trimmed) follow every `commands_path` rule above and
+  additionally must be non-empty, start with `/ui/`, have at least one
+  non-empty segment after it (`/ui/` alone is rejected) and must not end in
+  `/`. Paths outside `/ui/` (for example `/v1/...`) are rejected.
+
+Invalid keys or values are dropped individually with a warning; the probe
+still succeeds and `/api/services` never carries an invalid entry.
 
 ## Public Sign-In Discovery: Pylon → Scope
 

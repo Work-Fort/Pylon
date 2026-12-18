@@ -171,5 +171,39 @@ func manifestFromProto(pb *commonv1.ServiceManifest) domain.HealthManifest {
 		np := pb.GetNotificationPath()
 		m.NotificationPath = &np
 	}
+	m.NotificationSounds = notificationSounds(pb.GetName(), pb.GetNotificationSounds())
 	return m
+}
+
+// notificationSounds validates the manifest's notification_sounds map. More
+// than domain.MaxNotificationSounds entries drops the whole map; otherwise
+// invalid keys or paths are dropped individually. Every drop is logged and
+// none fails the probe. Pylon forwards paths only and never fetches audio.
+func notificationSounds(service string, raw map[string]string) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	if len(raw) > domain.MaxNotificationSounds {
+		log.Warn("dropping notification_sounds from health manifest: too many entries",
+			"service", service, "entries", len(raw), "max", domain.MaxNotificationSounds)
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		v = strings.TrimSpace(v)
+		err := domain.ValidateNotificationSoundKey(k)
+		if err == nil {
+			err = domain.ValidateNotificationSoundPath(v)
+		}
+		if err != nil {
+			log.Warn("dropping invalid notification_sounds entry from health manifest",
+				"service", service, "key", k, "err", err)
+			continue
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

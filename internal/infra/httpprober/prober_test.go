@@ -397,3 +397,49 @@ func TestProbe_CommandsPath(t *testing.T) {
 		})
 	}
 }
+
+func TestProbe_NotificationSounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       map[string]string
+	}{
+		{"absent", `{"name":"svc"}`, nil},
+		{"empty", `{"name":"svc","notification_sounds":{}}`, nil},
+		{"valid", `{"name":"svc","notification_sounds":{"default":"/ui/sounds/ping.ogg","mention":" /ui/sounds/mention.ogg "}}`,
+			map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"}},
+		{"partial invalid dropped", `{"name":"svc","notification_sounds":{
+			"default":"/ui/sounds/ping.ogg",
+			"api":"/v1/sounds/x.ogg",
+			"bare":"/ui/",
+			"slash":"/ui/sounds/",
+			"empty":"",
+			"traversal":"/ui/../admin",
+			"encoded":"/ui/%252e%252e/admin",
+			"Bad Key":"/ui/sounds/x.ogg"}}`,
+			map[string]string{"default": "/ui/sounds/ping.ogg"}},
+		{"all invalid omitted", `{"name":"svc","notification_sounds":{"a":"/v1/x","b":"/ui/","c":"https://evil.example.com/ui/x.ogg"}}`, nil},
+		{"too many dropped", `{"name":"svc","notification_sounds":{
+			"a":"/ui/a","b":"/ui/b","c":"/ui/c","d":"/ui/d","e":"/ui/e",
+			"f":"/ui/f","g":"/ui/g","h":"/ui/h","i":"/ui/i"}}`, nil},
+		{"exactly max kept", `{"name":"svc","notification_sounds":{
+			"a":"/ui/a","b":"/ui/b","c":"/ui/c","d":"/ui/d","e":"/ui/e",
+			"f":"/ui/f","g":"/ui/g","h":"/ui/h"}}`,
+			map[string]string{"a": "/ui/a", "b": "/ui/b", "c": "/ui/c", "d": "/ui/d", "e": "/ui/e", "f": "/ui/f", "g": "/ui/g", "h": "/ui/h"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL)
+			if !res.Connected || !res.HasManifest || !res.UI || res.Error != "" {
+				t.Fatalf("notification_sounds must never fail the probe: %+v", res)
+			}
+			if !reflect.DeepEqual(res.Manifest.NotificationSounds, tc.want) {
+				t.Fatalf("notification_sounds = %#v, want %#v", res.Manifest.NotificationSounds, tc.want)
+			}
+		})
+	}
+}

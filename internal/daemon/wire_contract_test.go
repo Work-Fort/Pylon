@@ -100,6 +100,7 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 				Name: "chat", Label: "Chat", Route: "/chat", SetupMode: true, AdminOnly: true,
 				Display: "nav", WSPaths: []string{"/ws"}, NotificationPath: &np,
 				Version: "v1.2.3", UIHash: "deadbeef", CommandsPath: "/api/commands",
+				NotificationSounds: map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
 			},
 			Connected: true,
 			UI:        true,
@@ -116,7 +117,8 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 		Ui: true, Connected: true, SetupMode: true, AdminOnly: true, Display: "nav",
 		WsPaths: []string{"/ws"}, NotificationPath: proto.String(np),
 		Version: proto.String("v1.2.3"), UiHash: proto.String("deadbeef"),
-		CommandsPath: proto.String("/api/commands"),
+		CommandsPath:       proto.String("/api/commands"),
+		NotificationSounds: map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
 	}}}
 	if !proto.Equal(&got, want) {
 		t.Fatalf("ServiceList mismatch:\n got %v\nwant %v", &got, want)
@@ -137,8 +139,10 @@ func TestServicesWireContract_EmitsDefaultsForOlderScope(t *testing.T) {
 			t.Errorf("body must contain %s, got %s", want, body)
 		}
 	}
-	if strings.Contains(body, `"metadata"`) {
-		t.Errorf("body must not contain metadata, got %s", body)
+	for _, absent := range []string{`"metadata"`, `"notification_sounds"`} {
+		if strings.Contains(body, absent) {
+			t.Errorf("body must not contain %s, got %s", absent, body)
+		}
 	}
 	var got pylonv1.ServiceList
 	if err := strictProtoJSON.Unmarshal([]byte(body), &got); err != nil {
@@ -172,5 +176,24 @@ func TestDiscoveryWireContract_RoundTrip(t *testing.T) {
 	}
 	if !proto.Equal(&got, want) {
 		t.Fatalf("DiscoveryResponse mismatch:\n got %v\nwant %v", &got, want)
+	}
+}
+
+// notification_sounds is omitted from the wire (not null or {}) when a
+// connected service's manifest advertises none.
+func TestServicesWireContract_NotificationSoundsOmitted(t *testing.T) {
+	prober := &fakeProber{results: map[string]domain.ProbeResult{
+		"http://svc:3000": {Manifest: domain.HealthManifest{Name: "chat"}, Connected: true, UI: true},
+	}}
+	body := servicesBody(t, prober, []domain.ServiceTarget{{URL: "http://svc:3000"}})
+	if strings.Contains(body, `"notification_sounds"`) {
+		t.Errorf("body must omit notification_sounds, got %s", body)
+	}
+	var got pylonv1.ServiceList
+	if err := strictProtoJSON.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("body is not a valid workfort.pylon.v1.ServiceList: %v\n%s", err, body)
+	}
+	if n := len(got.GetServices()[0].GetNotificationSounds()); n != 0 {
+		t.Errorf("notification_sounds has %d entries, want 0", n)
 	}
 }
