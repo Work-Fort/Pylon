@@ -139,6 +139,15 @@ Scope (or any monitoring tool) can check Pylon itself at
 |--------|---------|
 | 200    | Healthy |
 
+The body reports the running Pylon release (`dev` for builds without a
+release version), on both the public and the mutual TLS listener:
+
+```json
+{"status":"healthy","version":"v1.2.3"}
+```
+
+`version` is omitted when no version is configured.
+
 ## Runtime store
 
 Services, settings, the fort theme and policy are stored in SQLite (`--db-path` / `--db`,

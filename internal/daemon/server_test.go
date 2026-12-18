@@ -196,3 +196,28 @@ func TestServer_PublicRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestServer_HealthReportsVersion(t *testing.T) {
+	srv, err := NewServer(ServerConfig{
+		Bind:      "127.0.0.1",
+		Port:      18000,
+		Registry:  NewRegistry(&nopProber{}, nil),
+		Validator: &stubTokenValidator{},
+		Version:   "v9.8.7",
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rr := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rr.Code)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body["status"] != "healthy" || body["version"] != "v9.8.7" {
+		t.Errorf("body = %v, want status healthy and version v9.8.7", body)
+	}
+}
