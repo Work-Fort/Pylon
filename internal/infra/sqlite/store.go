@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS services (
 	route       TEXT NOT NULL,
 	display     TEXT NOT NULL,
 	created_at  TEXT NOT NULL,
-	updated_at  TEXT NOT NULL
+	updated_at  TEXT NOT NULL,
+	commands_path TEXT NOT NULL DEFAULT '' -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS settings (
 	id            INTEGER PRIMARY KEY CHECK (id = 1),
@@ -156,13 +157,23 @@ func open(ctx context.Context, abs string) (domain.Store, error) {
 
 // upgrade adds the columns that tables created by older versions lack.
 func upgrade(ctx context.Context, tx *sql.Tx) error {
-	var n int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pragma_table_info('local_auth') WHERE name = 'client_secret_hash'`).Scan(&n); err != nil || n > 0 {
-		return err
+	for _, c := range []struct{ table, column, ddl string }{
+		{"local_auth", "client_secret_hash", `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`},
+		{"services", "commands_path", `ALTER TABLE services ADD COLUMN commands_path TEXT NOT NULL DEFAULT ''`},
+	} {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, c.ddl); err != nil {
+			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
+		}
 	}
-	_, err := tx.ExecContext(ctx, `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`)
-	return err
+	return nil
 }
 
 // Close closes the database.

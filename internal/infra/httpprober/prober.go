@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/log"
+
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -155,6 +157,15 @@ func manifestFromProto(pb *commonv1.ServiceManifest) domain.HealthManifest {
 		WSPaths:   pb.GetWsPaths(),
 		Version:   pb.GetVersion(),
 		UIHash:    pb.GetUiHash(),
+	}
+	if cp := strings.TrimSpace(pb.GetCommandsPath()); cp != "" {
+		if err := domain.ValidateCommandsPath(cp); err != nil {
+			// An unsafe commands_path is dropped rather than failing the probe.
+			log.Warn("dropping invalid commands_path from health manifest",
+				"service", pb.GetName(), "err", err)
+		} else {
+			m.CommandsPath = cp
+		}
 	}
 	if pb.NotificationPath != nil {
 		np := pb.GetNotificationPath()

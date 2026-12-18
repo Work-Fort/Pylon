@@ -3,7 +3,7 @@ module github.com/Work-Fort/Pylon
 go 1.26.0
 
 require (
-	github.com/Work-Fort/Proto v0.5.0
+	github.com/Work-Fort/Proto v0.10.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/google/uuid v1.6.0
 	github.com/lestrrat-go/jwx/v2 v2.1.6

@@ -13,6 +13,7 @@ type HealthManifest struct {
 	NotificationPath *string  `json:"notification_path,omitempty"`
 	Version          string   `json:"version,omitempty"`
 	UIHash           string   `json:"ui_hash,omitempty"`
+	CommandsPath     string   `json:"commands_path,omitempty"`
 }
 
 // ProbeResult is the outcome of probing a single service.
@@ -46,6 +47,7 @@ type ServiceEntry struct {
 	NotificationPath *string  `json:"notification_path,omitempty"`
 	Version          string   `json:"version,omitempty"`
 	UIHash           string   `json:"ui_hash,omitempty"`
+	CommandsPath     string   `json:"commands_path,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.
@@ -58,6 +60,10 @@ type ServiceTarget struct {
 	Label      string // Optional fallback display label.
 	Route      string // Optional fallback route.
 	Display    string // Optional fallback display mode (default "nav").
+	// CommandsPath is an optional fallback commands_path, advertised when the
+	// health response does not carry one (for example headless services on a
+	// custom HealthPath that return no full ServiceManifest).
+	CommandsPath string
 }
 
 // Claims represents a verified caller identity from a bearer JWT or a client

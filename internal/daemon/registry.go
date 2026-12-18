@@ -45,7 +45,8 @@ func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry
 
 // SetTargets replaces the target list. Cached state is kept for every target
 // that remains; a target whose probe address changed loses its cached manifest,
-// and removed targets disappear immediately.
+// and removed targets disappear immediately. A kept entry is updated when the
+// target's fallback CommandsPath changed so it never serves a stale value.
 func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 	next := make([]domain.ServiceTarget, len(targets))
 	copy(next, targets)
@@ -69,11 +70,15 @@ func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL {
 			continue
 		}
-		if e, ok := r.entries[t.ID]; ok {
-			entries[t.ID] = e
-		}
-		if m, ok := r.lastManifest[t.ID]; ok {
+		m, hasManifest := r.lastManifest[t.ID]
+		if hasManifest {
 			manifests[t.ID] = m
+		}
+		if e, ok := r.entries[t.ID]; ok {
+			if old.CommandsPath != t.CommandsPath {
+				e.CommandsPath = commandsPath(t, m)
+			}
+			entries[t.ID] = e
 		}
 	}
 	r.targets, r.entries, r.lastManifest = next, entries, manifests
@@ -255,7 +260,28 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 		NotificationPath: manifest.NotificationPath,
 		Version:          manifest.Version,
 		UIHash:           manifest.UIHash,
+		CommandsPath:     commandsPath(t, manifest),
 	}
+}
+
+// commandsPath returns the commands_path to advertise for t: the manifest's
+// when valid, else the target's fallback when valid, else "". Invalid values
+// are dropped with a warning so GET /api/services never serves them.
+func commandsPath(t domain.ServiceTarget, manifest domain.HealthManifest) string {
+	for _, c := range []struct{ source, path string }{
+		{"manifest", strings.TrimSpace(manifest.CommandsPath)},
+		{"target", strings.TrimSpace(t.CommandsPath)},
+	} {
+		if c.path == "" {
+			continue
+		}
+		if err := domain.ValidateCommandsPath(c.path); err != nil {
+			log.Warn("dropping invalid commands_path", "target", t.ID, "source", c.source, "err", err)
+			continue
+		}
+		return c.path
+	}
+	return ""
 }
 
 func cloneManifest(m domain.HealthManifest) domain.HealthManifest {

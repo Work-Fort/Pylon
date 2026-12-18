@@ -104,3 +104,48 @@ func TestOpenExistingCreatesNothing(t *testing.T) {
 		t.Errorf("the directory was created: %v", err)
 	}
 }
+
+// v0100Services is the services table as created before commands_path.
+const v0100Services = `
+CREATE TABLE services (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	probe_url   TEXT NOT NULL,
+	health_path TEXT NOT NULL,
+	label       TEXT NOT NULL,
+	route       TEXT NOT NULL,
+	display     TEXT NOT NULL,
+	created_at  TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+INSERT INTO services VALUES ('svc_old', 'hive', 'https://hive.example.com', '', '/v1/health', '', '', '', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z');
+`
+
+func TestUpgradeAddsServiceCommandsPath(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v0100Services); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	old, err := store.GetService(ctx, "svc_old")
+	if err != nil || old.Name != "hive" || old.CommandsPath != "" {
+		t.Fatalf("after the upgrade: %+v, %v", old, err)
+	}
+	old.CommandsPath = "/v1/commands"
+	if _, err := store.UpdateService(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	// Reopening runs the upgrade again, which must be a no-op.
+	if got, err := open(t, path).GetService(ctx, "svc_old"); err != nil || got.CommandsPath != "/v1/commands" {
+		t.Errorf("after reopening: %+v, %v", got, err)
+	}
+}

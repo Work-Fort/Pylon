@@ -158,3 +158,29 @@ func TestThemeRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandsPathJSON(t *testing.T) {
+	spec, err := json.Marshal(client.ServiceSpec{URL: "https://hive.example.com", CommandsPath: "/v1/commands"})
+	if err != nil || !strings.Contains(string(spec), `"commands_path":"/v1/commands"`) {
+		t.Fatalf("ServiceSpec JSON = %s, %v", spec, err)
+	}
+	if empty, _ := json.Marshal(client.ServiceSpec{URL: "https://hive.example.com"}); strings.Contains(string(empty), "commands_path") {
+		t.Fatalf("unset commands_path must be omitted: %s", empty)
+	}
+
+	var rec client.ServiceRecord
+	if err := json.Unmarshal([]byte(`{"id":"svc_1","url":"https://hive.example.com","commands_path":"/v1/commands"}`), &rec); err != nil ||
+		rec.CommandsPath != "/v1/commands" {
+		t.Fatalf("ServiceRecord = %+v, %v", rec, err)
+	}
+
+	var m client.HealthManifest
+	if err := json.Unmarshal([]byte(`{"name":"chat","commands_path":"/api/commands"}`), &m); err != nil || m.CommandsPath != "/api/commands" {
+		t.Fatalf("HealthManifest = %+v, %v", m, err)
+	}
+
+	var svc client.Service
+	if err := json.Unmarshal([]byte(`{"name":"chat","commands_path":"/api/commands"}`), &svc); err != nil || svc.CommandsPath != "/api/commands" {
+		t.Fatalf("Service = %+v, %v", svc, err)
+	}
+}

@@ -8,7 +8,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-const serviceColumns = `id, name, url, probe_url, health_path, label, route, display, created_at, updated_at`
+const serviceColumns = `id, name, url, probe_url, health_path, label, route, display, created_at, updated_at, commands_path`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -16,16 +16,16 @@ func scanService(row scanner) (domain.ServiceRecord, error) {
 	var svc domain.ServiceRecord
 	var created, updated string
 	err := row.Scan(&svc.ID, &svc.Name, &svc.URL, &svc.ProbeURL, &svc.HealthPath,
-		&svc.Label, &svc.Route, &svc.Display, &created, &updated)
+		&svc.Label, &svc.Route, &svc.Display, &created, &updated, &svc.CommandsPath)
 	svc.CreatedAt, svc.UpdatedAt = parseTime(created), parseTime(updated)
 	return svc, err
 }
 
 func insertService(ctx context.Context, x execer, svc domain.ServiceRecord) error {
 	_, err := x.ExecContext(ctx,
-		`INSERT INTO services (`+serviceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO services (`+serviceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		svc.ID, svc.Name, svc.URL, svc.ProbeURL, svc.HealthPath, svc.Label, svc.Route, svc.Display,
-		formatTime(svc.CreatedAt), formatTime(svc.UpdatedAt))
+		formatTime(svc.CreatedAt), formatTime(svc.UpdatedAt), svc.CommandsPath)
 	return err
 }
 
@@ -102,8 +102,9 @@ func (s *Store) UpdateService(ctx context.Context, svc domain.ServiceRecord) (do
 		}
 		svc.CreatedAt, svc.UpdatedAt = parseTime(created), now()
 		_, err = tx.ExecContext(ctx,
-			`UPDATE services SET name = ?, url = ?, probe_url = ?, health_path = ?, label = ?, route = ?, display = ?, updated_at = ? WHERE id = ?`,
-			svc.Name, svc.URL, svc.ProbeURL, svc.HealthPath, svc.Label, svc.Route, svc.Display, formatTime(svc.UpdatedAt), svc.ID)
+			`UPDATE services SET name = ?, url = ?, probe_url = ?, health_path = ?, label = ?, route = ?, display = ?, commands_path = ?, updated_at = ? WHERE id = ?`,
+			svc.Name, svc.URL, svc.ProbeURL, svc.HealthPath, svc.Label, svc.Route, svc.Display, svc.CommandsPath,
+			formatTime(svc.UpdatedAt), svc.ID)
 		return err
 	})
 	if err != nil {

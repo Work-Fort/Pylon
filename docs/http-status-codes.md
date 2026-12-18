@@ -18,7 +18,8 @@ YAML (`services:`) or `PYLON_SERVICES` (comma-separated
   `connected: true, ui: false`, and any other status (e.g. `503`) maps to
   `connected: false, ui: false`; optional `name`/`label`/`route`/`display`
   fields provide fallback catalog metadata when the endpoint does not return
-  a UI manifest.
+  a UI manifest. An optional `commands_path` likewise provides a fallback
+  `commands_path` (see below).
 
 | Status | Meaning                          | Pylon interpretation          |
 |--------|----------------------------------|-------------------------------|
@@ -41,12 +42,31 @@ manifest:
   "ws_paths": [],
   "notification_path": null,
   "version": "v0.1.0",
-  "ui_hash": "0123456789abcdef"
+  "ui_hash": "0123456789abcdef",
+  "commands_path": "/api/commands"
 }
 ```
 
 Optional `version` and `ui_hash` strings are forwarded directly into
 `/api/services` entries (omitted when empty) and cached across disconnects.
+
+Optional `commands_path` advertises where the service publishes its
+declarative slash-command list. It is forwarded into `/api/services` entries
+(omitted when empty) and cached across disconnects like `version`. When the
+manifest omits it (for example a headless service on a custom `health_path`
+that returns no full manifest), the service record's `commands_path` is used
+instead; the manifest value always wins. It must be a safe same-service
+relative path, at most 256 bytes:
+
+- starts with `/` but not `//`; no scheme or host;
+- no `?`, `#`, `\`, whitespace or control characters;
+- no empty interior (`//`), `.` or `..` segments;
+- no percent-encoded `.`, `/` or `\` (`%2e`, `%2f`, `%5c`, any case), no
+  invalid percent escapes, and nothing that decodes to a `.`/`..` segment, a
+  separator, NUL or a control character.
+
+An invalid value from a manifest is dropped with a warning (the probe still
+succeeds); `/api/services` never carries an invalid `commands_path`.
 
 ## Public Sign-In Discovery: Pylon → Scope
 
@@ -172,8 +192,10 @@ Errors are `{"error": "..."}`.
 | `DELETE /api/admin/policy/groups/{group}/members/{principal}` | 204 (optional `?principal_type=`) |
 
 A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
-`route` and `display`. Only `url` is required; `url` and `probe_url` must be
-absolute http(s) URLs without credentials. Changes apply without a restart.
+`route`, `display` and `commands_path`. Only `url` is required; `url` and
+`probe_url` must be absolute http(s) URLs without credentials, and a non-empty
+`commands_path` must pass the safe relative-path rules above (otherwise `400`).
+Changes apply without a restart.
 
 By default `POST /api/admin/services` and `PUT /api/admin/services/{id}` answer
 as soon as the record is written and the service is probed by the next
