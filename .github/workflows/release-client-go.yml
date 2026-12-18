@@ -37,13 +37,15 @@ jobs:
       - name: Reject unauthorized breaking-change commits
         env:
           ALLOW_MAJOR_BUMP: ${{ vars.ALLOW_MAJOR_BUMP }}
+        # Pinned to the 0.x stream while client/go/v1.0.1 exists as a retraction
+        # tag; remove the pin when an authorized 1.x release is ready.
         run: |
-          last="$(git describe --tags --abbrev=0 --match 'client/go/v[0-9]*' HEAD 2>/dev/null || true)"
+          last="$(git describe --tags --abbrev=0 --match 'client/go/v0.*' HEAD 2>/dev/null || true)"
           if [ -n "$last" ]; then
             bash .mise/tasks/check/breaking "$last..HEAD"
           else
             root="$(git rev-list --max-parents=0 HEAD | tail -n1)"
-            echo "no previous client/go/v[0-9]* tag; checking from root commit"
+            echo "no previous client/go/v0.* tag; checking from root commit"
             bash .mise/tasks/check/breaking "$root..HEAD"
           fi
 
@@ -56,6 +58,9 @@ jobs:
           release_branches: ^master$
           tag_prefix: client/go/v
           path_filter: client/go
+          # client/go/v1.0.1 stays tagged as a go.mod retraction tag; only
+          # consider 0.x tags so new releases continue the 0.x stream.
+          tag_search_pattern: 'client/go/v0.*'
 
       - name: Check if new tag was created
         id: check_tag
