@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,6 +121,7 @@ func (r *Registry) Services() []domain.ServiceEntry {
 	out := make([]domain.ServiceEntry, 0, len(r.targets))
 	for _, t := range r.targets {
 		if e, ok := r.entries[t.ID]; ok {
+			e.NotificationSounds = maps.Clone(e.NotificationSounds)
 			out = append(out, e)
 		}
 	}
@@ -247,20 +249,21 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 		}
 	}
 	return domain.ServiceEntry{
-		Name:             name,
-		Label:            label,
-		Route:            route,
-		BaseURL:          t.URL,
-		UI:               pr.UI,
-		Connected:        pr.Connected,
-		SetupMode:        manifest.SetupMode,
-		AdminOnly:        manifest.AdminOnly,
-		Display:          display,
-		WSPaths:          manifest.WSPaths,
-		NotificationPath: manifest.NotificationPath,
-		Version:          manifest.Version,
-		UIHash:           manifest.UIHash,
-		CommandsPath:     commandsPath(t, manifest),
+		Name:               name,
+		Label:              label,
+		Route:              route,
+		BaseURL:            t.URL,
+		UI:                 pr.UI,
+		Connected:          pr.Connected,
+		SetupMode:          manifest.SetupMode,
+		AdminOnly:          manifest.AdminOnly,
+		Display:            display,
+		WSPaths:            manifest.WSPaths,
+		NotificationPath:   manifest.NotificationPath,
+		Version:            manifest.Version,
+		UIHash:             manifest.UIHash,
+		CommandsPath:       commandsPath(t, manifest),
+		NotificationSounds: maps.Clone(manifest.NotificationSounds),
 	}
 }
 
@@ -292,6 +295,7 @@ func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
 		v := *m.NotificationPath
 		m.NotificationPath = &v
 	}
+	m.NotificationSounds = maps.Clone(m.NotificationSounds)
 	return m
 }
 

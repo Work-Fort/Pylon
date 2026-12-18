@@ -3,17 +3,18 @@ package domain
 
 // HealthManifest is the JSON body returned by a service's GET /ui/health.
 type HealthManifest struct {
-	Name             string   `json:"name"`
-	Label            string   `json:"label"`
-	Route            string   `json:"route"`
-	SetupMode        bool     `json:"setup_mode"`
-	AdminOnly        bool     `json:"admin_only"`
-	Display          string   `json:"display"`
-	WSPaths          []string `json:"ws_paths"`
-	NotificationPath *string  `json:"notification_path,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	UIHash           string   `json:"ui_hash,omitempty"`
-	CommandsPath     string   `json:"commands_path,omitempty"`
+	Name               string            `json:"name"`
+	Label              string            `json:"label"`
+	Route              string            `json:"route"`
+	SetupMode          bool              `json:"setup_mode"`
+	AdminOnly          bool              `json:"admin_only"`
+	Display            string            `json:"display"`
+	WSPaths            []string          `json:"ws_paths"`
+	NotificationPath   *string           `json:"notification_path,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	UIHash             string            `json:"ui_hash,omitempty"`
+	CommandsPath       string            `json:"commands_path,omitempty"`
+	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
 }
 
 // ProbeResult is the outcome of probing a single service.
@@ -34,20 +35,21 @@ type ProbeResult struct {
 
 // ServiceEntry is the aggregated view of a service, ready to serve to Scope.
 type ServiceEntry struct {
-	Name             string   `json:"name"`
-	Label            string   `json:"label"`
-	Route            string   `json:"route"`
-	BaseURL          string   `json:"base_url"`
-	UI               bool     `json:"ui"`
-	Connected        bool     `json:"connected"`
-	SetupMode        bool     `json:"setup_mode"`
-	AdminOnly        bool     `json:"admin_only"`
-	Display          string   `json:"display"`
-	WSPaths          []string `json:"ws_paths"`
-	NotificationPath *string  `json:"notification_path,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	UIHash           string   `json:"ui_hash,omitempty"`
-	CommandsPath     string   `json:"commands_path,omitempty"`
+	Name               string            `json:"name"`
+	Label              string            `json:"label"`
+	Route              string            `json:"route"`
+	BaseURL            string            `json:"base_url"`
+	UI                 bool              `json:"ui"`
+	Connected          bool              `json:"connected"`
+	SetupMode          bool              `json:"setup_mode"`
+	AdminOnly          bool              `json:"admin_only"`
+	Display            string            `json:"display"`
+	WSPaths            []string          `json:"ws_paths"`
+	NotificationPath   *string           `json:"notification_path,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	UIHash             string            `json:"ui_hash,omitempty"`
+	CommandsPath       string            `json:"commands_path,omitempty"`
+	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.

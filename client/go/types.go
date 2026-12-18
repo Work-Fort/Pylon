@@ -5,20 +5,21 @@ import "time"
 
 // Service represents a discovered WorkFort service.
 type Service struct {
-	Name             string   `json:"name"`
-	Label            string   `json:"label"`
-	Route            string   `json:"route"`
-	BaseURL          string   `json:"base_url"`
-	UI               bool     `json:"ui"`
-	Connected        bool     `json:"connected"`
-	SetupMode        bool     `json:"setup_mode"`
-	AdminOnly        bool     `json:"admin_only"`
-	Display          string   `json:"display"`
-	WSPaths          []string `json:"ws_paths"`
-	NotificationPath *string  `json:"notification_path,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	UIHash           string   `json:"ui_hash,omitempty"`
-	CommandsPath     string   `json:"commands_path,omitempty"`
+	Name               string            `json:"name"`
+	Label              string            `json:"label"`
+	Route              string            `json:"route"`
+	BaseURL            string            `json:"base_url"`
+	UI                 bool              `json:"ui"`
+	Connected          bool              `json:"connected"`
+	SetupMode          bool              `json:"setup_mode"`
+	AdminOnly          bool              `json:"admin_only"`
+	Display            string            `json:"display"`
+	WSPaths            []string          `json:"ws_paths"`
+	NotificationPath   *string           `json:"notification_path,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	UIHash             string            `json:"ui_hash,omitempty"`
+	CommandsPath       string            `json:"commands_path,omitempty"`
+	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
 }
 
 // OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.
@@ -108,17 +109,18 @@ type GroupMember struct {
 
 // HealthManifest is the /ui/health manifest a service returned to a probe.
 type HealthManifest struct {
-	Name             string   `json:"name"`
-	Label            string   `json:"label"`
-	Route            string   `json:"route"`
-	SetupMode        bool     `json:"setup_mode"`
-	AdminOnly        bool     `json:"admin_only"`
-	Display          string   `json:"display"`
-	WSPaths          []string `json:"ws_paths"`
-	NotificationPath *string  `json:"notification_path,omitempty"`
-	Version          string   `json:"version,omitempty"`
-	UIHash           string   `json:"ui_hash,omitempty"`
-	CommandsPath     string   `json:"commands_path,omitempty"`
+	Name               string            `json:"name"`
+	Label              string            `json:"label"`
+	Route              string            `json:"route"`
+	SetupMode          bool              `json:"setup_mode"`
+	AdminOnly          bool              `json:"admin_only"`
+	Display            string            `json:"display"`
+	WSPaths            []string          `json:"ws_paths"`
+	NotificationPath   *string           `json:"notification_path,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	UIHash             string            `json:"ui_hash,omitempty"`
+	CommandsPath       string            `json:"commands_path,omitempty"`
+	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
 }
 
 // ServiceProbeSpec describes a prospective service to probe. At least one of
