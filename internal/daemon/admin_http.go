@@ -117,6 +117,8 @@ type serviceInput struct {
 	Label      string `json:"label"`
 	Route      string `json:"route"`
 	Display    string `json:"display"`
+
+	CommandsPath string `json:"commands_path,omitempty"`
 }
 
 func checkHTTPURL(field, value string) error {
@@ -143,10 +145,15 @@ func decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord
 		Label:      strings.TrimSpace(in.Label),
 		Route:      strings.TrimSpace(in.Route),
 		Display:    strings.TrimSpace(in.Display),
+
+		CommandsPath: strings.TrimSpace(in.CommandsPath),
 	}
 	err := checkHTTPURL("url", svc.URL)
 	if err == nil && svc.ProbeURL != "" {
 		err = checkHTTPURL("probe_url", svc.ProbeURL)
+	}
+	if err == nil {
+		err = domain.ValidateCommandsPath(svc.CommandsPath)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

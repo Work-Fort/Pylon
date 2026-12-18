@@ -235,3 +235,34 @@ func TestThemeRoundTrip(t *testing.T) {
 		t.Errorf("after delete: %v, want ErrNotFound", err)
 	}
 }
+
+func TestServiceCommandsPathRoundTrip(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	s := open(t, path)
+
+	if _, err := s.Seed(ctx, domain.Seed{
+		Services: []domain.ServiceRecord{{URL: "https://seeded.example.com", CommandsPath: "/seed/commands"}},
+		Settings: seed.Settings,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.CreateService(ctx, domain.ServiceRecord{URL: "https://hive.example.com", CommandsPath: "/v1/commands"})
+	if err != nil || created.CommandsPath != "/v1/commands" {
+		t.Fatalf("CreateService = %+v, %v", created, err)
+	}
+	if got, err := s.GetService(ctx, created.ID); err != nil || got.CommandsPath != "/v1/commands" {
+		t.Fatalf("GetService = %+v, %v", got, err)
+	}
+
+	created.CommandsPath = "/v2/commands"
+	if _, err := s.UpdateService(ctx, created); err != nil {
+		t.Fatal(err)
+	}
+	services, err := open(t, path).ListServices(ctx)
+	if err != nil || len(services) != 2 {
+		t.Fatalf("ListServices = %+v, %v", services, err)
+	}
+	if services[0].CommandsPath != "/seed/commands" || services[1].CommandsPath != "/v2/commands" {
+		t.Errorf("commands_path after reopen = %q, %q", services[0].CommandsPath, services[1].CommandsPath)
+	}
+}

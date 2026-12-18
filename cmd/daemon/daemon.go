@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -189,6 +190,8 @@ func seedStore(ctx context.Context, store domain.Store, opts runOptions) error {
 			Label:      svc.Label,
 			Route:      svc.Route,
 			Display:    svc.Display,
+
+			CommandsPath: strings.TrimSpace(svc.CommandsPath),
 		}
 	}
 	seeded, err := store.Seed(ctx, domain.Seed{

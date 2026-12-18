@@ -570,3 +570,58 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmin_ServiceCommandsPath(t *testing.T) {
+	f := newAdminFixture(t, root)
+	f.prober.results = map[string]domain.ProbeResult{
+		"http://hive:17000/v1/health": {Connected: true},
+	}
+
+	for _, cp := range []string{
+		"//evil.example.com",
+		"https://evil.example.com/x",
+		"api/commands",
+		"/a/../b",
+		"/a/%2e%2e/b",
+		"/a%2Fb",
+		"/a?b",
+		`/a\b`,
+		"/a b",
+	} {
+		body, _ := json.Marshal(map[string]string{"url": "https://hive.example.com", "commands_path": cp})
+		f.call(t, "op", "POST", "/api/admin/services", string(body), http.StatusBadRequest)
+	}
+
+	created := f.call(t, "op", "POST", "/api/admin/services",
+		`{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:17000","health_path":"/v1/health","commands_path":" /v1/commands "}`,
+		http.StatusCreated)
+	id := created["id"].(string)
+	if created["commands_path"] != "/v1/commands" {
+		t.Fatalf("created = %v, want trimmed commands_path", created)
+	}
+	if got := f.call(t, "op", "GET", "/api/admin/services/"+id, "", http.StatusOK); got["commands_path"] != "/v1/commands" {
+		t.Fatalf("stored = %v", got)
+	}
+	f.registry.Poll(context.Background())
+	if got := f.registry.Services(); len(got) != 1 || got[0].CommandsPath != "/v1/commands" {
+		t.Fatalf("registry = %+v, want fallback commands_path", got)
+	}
+
+	f.call(t, "op", "PUT", "/api/admin/services/"+id,
+		`{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:17000","health_path":"/v1/health","commands_path":"/../x"}`,
+		http.StatusBadRequest)
+	f.call(t, "op", "PUT", "/api/admin/services/"+id,
+		`{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:17000","health_path":"/v1/health","commands_path":"/v2/commands"}`,
+		http.StatusOK)
+	// The edit reaches GET /api/services without waiting for a poll.
+	if got := f.registry.Services(); len(got) != 1 || got[0].CommandsPath != "/v2/commands" {
+		t.Fatalf("registry = %+v after update, want /v2/commands", got)
+	}
+
+	updated := f.call(t, "op", "PUT", "/api/admin/services/"+id,
+		`{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:17000","health_path":"/v1/health"}`,
+		http.StatusOK)
+	if _, present := updated["commands_path"]; present {
+		t.Fatalf("cleared commands_path must be omitted: %v", updated)
+	}
+}

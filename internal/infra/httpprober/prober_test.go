@@ -366,3 +366,34 @@ func TestProbe_UnreachableDiagnostics(t *testing.T) {
 		t.Error("expected a transport error diagnostic")
 	}
 }
+
+func TestProbe_CommandsPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body, want string
+	}{
+		{"valid", "", `{"name":"svc","commands_path":"/api/commands"}`, "/api/commands"},
+		{"trimmed", "", `{"name":"svc","commands_path":"  /api/commands "}`, "/api/commands"},
+		{"absent", "", `{"name":"svc"}`, ""},
+		{"protocol relative dropped", "", `{"name":"svc","commands_path":"//evil.example.com/x"}`, ""},
+		{"absolute URL dropped", "", `{"name":"svc","commands_path":"https://evil.example.com/x"}`, ""},
+		{"encoded traversal dropped", "", `{"name":"svc","commands_path":"/api/%2e%2e/admin"}`, ""},
+		{"custom health path", "/v1/health", `{"name":"svc","commands_path":"/v1/commands"}`, "/v1/commands"},
+		{"custom health path invalid dropped", "/v1/health", `{"name":"svc","commands_path":"/a/../b"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL+tc.path)
+			if !res.Connected || !res.HasManifest || res.Error != "" {
+				t.Fatalf("an invalid commands_path must not fail the probe: %+v", res)
+			}
+			if res.Manifest.CommandsPath != tc.want {
+				t.Fatalf("commands_path = %q, want %q", res.Manifest.CommandsPath, tc.want)
+			}
+		})
+	}
+}

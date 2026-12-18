@@ -31,6 +31,9 @@ type ServiceConfig struct {
 	Label      string `mapstructure:"label"`
 	Route      string `mapstructure:"route"`
 	Display    string `mapstructure:"display"`
+	// CommandsPath is an optional fallback commands_path advertised when the
+	// service's health response does not carry one.
+	CommandsPath string `mapstructure:"commands_path"`
 }
 
 // Paths holds XDG-compliant directory paths.

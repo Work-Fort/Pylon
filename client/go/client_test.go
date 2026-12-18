@@ -60,15 +60,16 @@ func TestServices_Success(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"services": []map[string]any{
 				{
-					"name":      "sharkfin",
-					"label":     "Chat",
-					"route":     "/chat",
-					"base_url":  "https://chat.example.com",
-					"ui":        true,
-					"connected": true,
-					"display":   "nav",
-					"version":   "v0.40.0",
-					"ui_hash":   "6a67c23a63640655",
+					"name":          "sharkfin",
+					"label":         "Chat",
+					"route":         "/chat",
+					"base_url":      "https://chat.example.com",
+					"ui":            true,
+					"connected":     true,
+					"display":       "nav",
+					"version":       "v0.40.0",
+					"ui_hash":       "6a67c23a63640655",
+					"commands_path": "/api/commands",
 				},
 				{
 					"name":      "hive",
@@ -100,6 +101,9 @@ func TestServices_Success(t *testing.T) {
 	}
 	if services[0].Version != "v0.40.0" || services[0].UIHash != "6a67c23a63640655" {
 		t.Errorf("version/ui_hash = %q/%q", services[0].Version, services[0].UIHash)
+	}
+	if services[0].CommandsPath != "/api/commands" || services[1].CommandsPath != "" {
+		t.Errorf("commands_path = %q/%q", services[0].CommandsPath, services[1].CommandsPath)
 	}
 }
 

@@ -18,6 +18,7 @@ type Service struct {
 	NotificationPath *string  `json:"notification_path,omitempty"`
 	Version          string   `json:"version,omitempty"`
 	UIHash           string   `json:"ui_hash,omitempty"`
+	CommandsPath     string   `json:"commands_path,omitempty"`
 }
 
 // OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.
@@ -48,6 +49,9 @@ type ServiceSpec struct {
 	Label      string `json:"label"`
 	Route      string `json:"route"`
 	Display    string `json:"display"`
+	// CommandsPath is an optional fallback commands_path, a same-service
+	// relative path advertised when the service's health response omits one.
+	CommandsPath string `json:"commands_path,omitempty"`
 }
 
 // ServiceRecord is a configured service in the catalog.
@@ -114,6 +118,7 @@ type HealthManifest struct {
 	NotificationPath *string  `json:"notification_path,omitempty"`
 	Version          string   `json:"version,omitempty"`
 	UIHash           string   `json:"ui_hash,omitempty"`
+	CommandsPath     string   `json:"commands_path,omitempty"`
 }
 
 // ServiceProbeSpec describes a prospective service to probe. At least one of

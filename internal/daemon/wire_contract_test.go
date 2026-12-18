@@ -99,7 +99,7 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 			Manifest: domain.HealthManifest{
 				Name: "chat", Label: "Chat", Route: "/chat", SetupMode: true, AdminOnly: true,
 				Display: "nav", WSPaths: []string{"/ws"}, NotificationPath: &np,
-				Version: "v1.2.3", UIHash: "deadbeef",
+				Version: "v1.2.3", UIHash: "deadbeef", CommandsPath: "/api/commands",
 			},
 			Connected: true,
 			UI:        true,
@@ -116,6 +116,7 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 		Ui: true, Connected: true, SetupMode: true, AdminOnly: true, Display: "nav",
 		WsPaths: []string{"/ws"}, NotificationPath: proto.String(np),
 		Version: proto.String("v1.2.3"), UiHash: proto.String("deadbeef"),
+		CommandsPath: proto.String("/api/commands"),
 	}}}
 	if !proto.Equal(&got, want) {
 		t.Fatalf("ServiceList mismatch:\n got %v\nwant %v", &got, want)
