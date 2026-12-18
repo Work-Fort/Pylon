@@ -101,3 +101,35 @@ type GroupMember struct {
 	Principal     string    `json:"principal"`
 	CreatedAt     time.Time `json:"created_at"`
 }
+
+// HealthManifest is the /ui/health manifest a service returned to a probe.
+type HealthManifest struct {
+	Name             string   `json:"name"`
+	Label            string   `json:"label"`
+	Route            string   `json:"route"`
+	SetupMode        bool     `json:"setup_mode"`
+	AdminOnly        bool     `json:"admin_only"`
+	Display          string   `json:"display"`
+	WSPaths          []string `json:"ws_paths"`
+	NotificationPath *string  `json:"notification_path,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	UIHash           string   `json:"ui_hash,omitempty"`
+}
+
+// ServiceProbeSpec describes a prospective service to probe. At least one of
+// URL or ProbeURL is required.
+type ServiceProbeSpec struct {
+	URL        string `json:"url,omitempty"`
+	ProbeURL   string `json:"probe_url,omitempty"`
+	HealthPath string `json:"health_path,omitempty"`
+}
+
+// ServiceProbeResult is the outcome of a one-off pre-flight probe.
+type ServiceProbeResult struct {
+	ProbeURL   string          `json:"probe_url"`
+	Connected  bool            `json:"connected"`
+	UI         bool            `json:"ui"`
+	StatusCode int             `json:"status_code,omitempty"`
+	Manifest   *HealthManifest `json:"manifest,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}

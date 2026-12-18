@@ -154,9 +154,10 @@ Errors are `{"error": "..."}`.
 | Route | Success |
 |-------|---------|
 | `GET /api/admin/services` | 200 `{"services": [...]}` |
-| `POST /api/admin/services` | 201 record |
+| `POST /api/admin/services` | 201 record (optional `?wait=true`) |
+| `POST /api/admin/services/probe` | 200 probe result (see below) |
 | `GET /api/admin/services/{id}` | 200 record |
-| `PUT /api/admin/services/{id}` | 200 record (replaces all fields) |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`) |
 | `DELETE /api/admin/services/{id}` | 204 |
 | `GET /api/admin/settings` | 200 `{"fort_name", "poll_interval", "probe_timeout"}` |
 | `PATCH /api/admin/settings` | 200 settings |
@@ -173,6 +174,43 @@ Errors are `{"error": "..."}`.
 A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
 `route` and `display`. Only `url` is required; `url` and `probe_url` must be
 absolute http(s) URLs without credentials. Changes apply without a restart.
+
+By default `POST /api/admin/services` and `PUT /api/admin/services/{id}` answer
+as soon as the record is written and the service is probed by the next
+background poll. With `?wait=true` (any value accepted by Go's
+`strconv.ParseBool`; anything else is `400` and nothing is written), Pylon
+probes the written service once before answering, so it is already listed by
+`GET /api/services`. The response is the same record. A service that cannot be
+reached is still created or updated and is listed with `connected: false` and
+its fallback `name`/`label`/`route`/`display`.
+
+`POST /api/admin/services/probe` is a stateless pre-flight check: it probes a
+prospective service once, exactly as the poller would, and writes nothing. The
+body takes `url`, `probe_url` and `health_path` (at least one of `url` or
+`probe_url`; both validated like a service record):
+
+```json
+{"url": "https://app.example.com", "probe_url": "", "health_path": ""}
+```
+
+It answers `200` whatever the probe outcome:
+
+```json
+{
+  "probe_url": "https://app.example.com/ui/health",
+  "connected": true,
+  "ui": true,
+  "status_code": 200,
+  "manifest": {"name": "app", "label": "App", "route": "/app", "display": "nav", "...": "..."},
+  "error": "unexpected HTTP status 404 (expected 200 or 267)"
+}
+```
+
+`probe_url` is the URL actually requested. `status_code` is omitted when no
+HTTP response was received. `manifest` is present only when one was decoded:
+a valid `/ui/health` manifest on `200`/`267`, or a manifest with a `name` from a
+custom `health_path`. `error` is omitted on a healthy probe and otherwise
+describes the transport error, unexpected status or invalid manifest.
 
 `PUT /api/admin/theme` takes a single JSON object of at most 16 KiB and stores
 it as compact JSON without checking its fields. The theme is set only through

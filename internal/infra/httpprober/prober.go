@@ -3,6 +3,7 @@ package httpprober
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 const (
 	statusDegraded = 218
+	statusNoUI     = 267
 	// maxManifestBytes caps how much of a health response body is decoded.
 	maxManifestBytes = 1 << 20
 )
@@ -60,50 +62,69 @@ func (p *Prober) Probe(ctx context.Context, targetURL string) domain.ProbeResult
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 	if err != nil {
-		return domain.ProbeResult{}
+		return domain.ProbeResult{ProbeURL: probeURL, Error: err.Error()}
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return domain.ProbeResult{}
+		return domain.ProbeResult{ProbeURL: probeURL, Error: err.Error()}
 	}
 	defer resp.Body.Close()
 
 	if !isUIHealth {
-		return probeCustomHealth(resp)
+		return probeCustomHealth(probeURL, resp)
+	}
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != statusNoUI {
+		return domain.ProbeResult{
+			Connected:  true,
+			ProbeURL:   probeURL,
+			StatusCode: resp.StatusCode,
+			Error:      fmt.Sprintf("unexpected HTTP status %d (expected 200 or 267)", resp.StatusCode),
+		}
 	}
 
 	manifest, err := decodeManifest(resp.Body)
 	if err != nil {
-		return domain.ProbeResult{Connected: true}
+		return domain.ProbeResult{
+			Connected:  true,
+			ProbeURL:   probeURL,
+			StatusCode: resp.StatusCode,
+			Error:      "invalid manifest: " + err.Error(),
+		}
 	}
-
 	if manifest.Display == "" {
 		manifest.Display = "nav"
 	}
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return domain.ProbeResult{Manifest: manifest, Connected: true, UI: true}
-	case 267:
-		return domain.ProbeResult{Manifest: manifest, Connected: true, UI: false}
-	default:
-		return domain.ProbeResult{Connected: true}
+	return domain.ProbeResult{
+		Manifest:    manifest,
+		HasManifest: true,
+		Connected:   true,
+		UI:          resp.StatusCode == http.StatusOK,
+		ProbeURL:    probeURL,
+		StatusCode:  resp.StatusCode,
 	}
 }
 
-func probeCustomHealth(resp *http.Response) domain.ProbeResult {
+func probeCustomHealth(probeURL string, resp *http.Response) domain.ProbeResult {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != statusDegraded {
-		return domain.ProbeResult{Connected: false, UI: false}
+		return domain.ProbeResult{
+			ProbeURL:   probeURL,
+			StatusCode: resp.StatusCode,
+			Error:      fmt.Sprintf("unexpected HTTP status %d", resp.StatusCode),
+		}
 	}
 	// Custom health endpoints need not return a manifest; decoding is best
 	// effort and a malformed body yields an empty manifest.
-	manifest, _ := decodeManifest(resp.Body)
+	manifest, err := decodeManifest(resp.Body)
 	return domain.ProbeResult{
-		Manifest:  manifest,
-		Connected: true,
-		UI:        false,
+		Manifest:    manifest,
+		HasManifest: err == nil && manifest.Name != "",
+		Connected:   true,
+		UI:          false,
+		ProbeURL:    probeURL,
+		StatusCode:  resp.StatusCode,
 	}
 }
 

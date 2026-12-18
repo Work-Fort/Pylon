@@ -20,6 +20,15 @@ type ProbeResult struct {
 	Manifest  HealthManifest
 	Connected bool
 	UI        bool
+
+	// ProbeURL is the resolved URL actually probed.
+	ProbeURL string
+	// StatusCode is the HTTP status received; 0 on request-build or transport error.
+	StatusCode int
+	// HasManifest reports whether Manifest was decoded from the response.
+	HasManifest bool
+	// Error is a human-readable diagnostic; empty on a healthy probe.
+	Error string
 }
 
 // ServiceEntry is the aggregated view of a service, ready to serve to Scope.

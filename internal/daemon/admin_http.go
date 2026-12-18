@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/log"
@@ -24,6 +25,7 @@ func (a *Admin) register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/admin/services", operator(a.listServices))
 	mux.HandleFunc("POST /api/admin/services", operator(a.createService))
+	mux.HandleFunc("POST /api/admin/services/probe", operator(a.probeService))
 	mux.HandleFunc("GET /api/admin/services/{id}", operator(a.getService))
 	mux.HandleFunc("PUT /api/admin/services/{id}", operator(a.updateService))
 	mux.HandleFunc("DELETE /api/admin/services/{id}", operator(a.deleteService))
@@ -171,8 +173,31 @@ func (a *Admin) getService(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, svc)
 }
 
-// mutateServices runs a catalog write, then reloads the registry and polls.
-func (a *Admin) mutateServices(ctx context.Context, write func() error) error {
+// mutateServices runs a catalog write, then reloads the registry. With wait
+// unset it asks the poll loop to probe asynchronously; with wait set it probes
+// target synchronously once the write lock is released. target is called
+// after a successful write.
+func (a *Admin) mutateServices(ctx context.Context, wait bool, target func() domain.ServiceTarget, write func() error) error {
+	if err := a.commitServices(ctx, write); err != nil {
+		return err
+	}
+	if !wait || target == nil {
+		a.registry.Trigger()
+		return nil
+	}
+	// Never hold writeMu across network I/O.
+	if ctx.Err() == nil {
+		a.registry.PollTarget(ctx, target())
+	}
+	if ctx.Err() != nil {
+		a.registry.Trigger()
+	}
+	return nil
+}
+
+// commitServices runs a catalog write and reloads the registry targets under
+// the write lock.
+func (a *Admin) commitServices(ctx context.Context, write func() error) error {
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
 
@@ -180,19 +205,34 @@ func (a *Admin) mutateServices(ctx context.Context, write func() error) error {
 		return err
 	}
 	// The write is committed: apply it even if the client has gone away.
-	if err := a.reloadServices(context.WithoutCancel(ctx)); err != nil {
-		return err
+	return a.reloadServices(context.WithoutCancel(ctx))
+}
+
+// parseWait reads the optional ?wait= query parameter, answering 400 on an
+// invalid value.
+func parseWait(w http.ResponseWriter, r *http.Request) (wait, ok bool) {
+	q := r.URL.Query()
+	if !q.Has("wait") {
+		return false, true
 	}
-	a.registry.Trigger()
-	return nil
+	wait, err := strconv.ParseBool(q.Get("wait"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid wait parameter: must be a boolean")
+		return false, false
+	}
+	return wait, true
 }
 
 func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
+	wait, ok := parseWait(w, r)
+	if !ok {
+		return
+	}
 	svc, ok := decodeService(w, r)
 	if !ok {
 		return
 	}
-	err := a.mutateServices(r.Context(), func() (err error) {
+	err := a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() (err error) {
 		svc, err = a.store.CreateService(r.Context(), svc)
 		return err
 	})
@@ -204,12 +244,16 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
+	wait, ok := parseWait(w, r)
+	if !ok {
+		return
+	}
 	svc, ok := decodeService(w, r)
 	if !ok {
 		return
 	}
 	svc.ID = r.PathValue("id")
-	err := a.mutateServices(r.Context(), func() (err error) {
+	err := a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() (err error) {
 		svc, err = a.store.UpdateService(r.Context(), svc)
 		return err
 	})
@@ -220,8 +264,65 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, svc)
 }
 
+type probeInput struct {
+	URL        string `json:"url"`
+	ProbeURL   string `json:"probe_url"`
+	HealthPath string `json:"health_path"`
+}
+
+type probeOutput struct {
+	ProbeURL   string                 `json:"probe_url"`
+	Connected  bool                   `json:"connected"`
+	UI         bool                   `json:"ui"`
+	StatusCode int                    `json:"status_code,omitempty"`
+	Manifest   *domain.HealthManifest `json:"manifest,omitempty"`
+	Error      string                 `json:"error,omitempty"`
+}
+
+// probeService probes a prospective service once without changing the
+// catalog or the registry.
+func (a *Admin) probeService(w http.ResponseWriter, r *http.Request) {
+	var in probeInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	target := domain.ServiceTarget{
+		URL:        strings.TrimSpace(in.URL),
+		ProbeURL:   strings.TrimSpace(in.ProbeURL),
+		HealthPath: strings.TrimSpace(in.HealthPath),
+	}
+	var err error
+	switch {
+	case target.URL == "" && target.ProbeURL == "":
+		err = errors.New("url or probe_url is required")
+	case target.URL != "":
+		err = checkHTTPURL("url", target.URL)
+	}
+	if err == nil && target.ProbeURL != "" {
+		err = checkHTTPURL("probe_url", target.ProbeURL)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	res := a.registry.ProbeTarget(r.Context(), target)
+	out := probeOutput{
+		ProbeURL:   res.ProbeURL,
+		Connected:  res.Connected,
+		UI:         res.UI,
+		StatusCode: res.StatusCode,
+		Error:      res.Error,
+	}
+	if res.HasManifest {
+		m := res.Manifest
+		out.Manifest = &m
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (a *Admin) deleteService(w http.ResponseWriter, r *http.Request) {
-	err := a.mutateServices(r.Context(), func() error {
+	err := a.mutateServices(r.Context(), false, nil, func() error {
 		return a.store.DeleteService(r.Context(), r.PathValue("id"))
 	})
 	if err != nil {

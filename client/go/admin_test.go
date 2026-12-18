@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	client "github.com/Work-Fort/Pylon/client/go"
@@ -37,6 +38,44 @@ func TestAdminRequests(t *testing.T) {
 	}
 	if method != "POST" || uri != "/api/admin/services" || auth != "Bearer tok" {
 		t.Fatalf("request = %s %s %s", method, uri, auth)
+	}
+
+	status, reply = http.StatusCreated, `{"id":"svc_2","url":"https://b.example.com","name":"b"}`
+	rec, err = c.CreateServiceWait(ctx, client.ServiceSpec{Name: "b", URL: "https://b.example.com"})
+	if err != nil || rec.ID != "svc_2" {
+		t.Fatalf("CreateServiceWait = %+v, %v", rec, err)
+	}
+	if method != "POST" || uri != "/api/admin/services?wait=true" || !strings.Contains(body, `"url":"https://b.example.com"`) {
+		t.Fatalf("CreateServiceWait request = %s %s %s", method, uri, body)
+	}
+
+	status, reply = http.StatusOK, `{"id":"svc/2","url":"https://c.example.com","name":"c"}`
+	rec, err = c.UpdateServiceWait(ctx, "svc/2", client.ServiceSpec{Name: "c", URL: "https://c.example.com"})
+	if err != nil || rec.ID != "svc/2" || rec.Name != "c" {
+		t.Fatalf("UpdateServiceWait = %+v, %v", rec, err)
+	}
+	if method != "PUT" || uri != "/api/admin/services/svc%2F2?wait=true" {
+		t.Fatalf("UpdateServiceWait request = %s %s", method, uri)
+	}
+
+	status, reply = http.StatusOK, `{"probe_url":"https://d.example.com/ui/health","connected":true,"ui":true,"status_code":200,"manifest":{"name":"d","label":"D","route":"/d","display":"nav","ws_paths":["/ws"]}}`
+	probe, err := c.ProbeService(ctx, client.ServiceProbeSpec{URL: "https://d.example.com"})
+	if err != nil || !probe.Connected || !probe.UI || probe.StatusCode != 200 || probe.Manifest == nil ||
+		probe.Manifest.Name != "d" || len(probe.Manifest.WSPaths) != 1 || probe.ProbeURL != "https://d.example.com/ui/health" {
+		t.Fatalf("ProbeService = %+v, %v", probe, err)
+	}
+	if method != "POST" || uri != "/api/admin/services/probe" || body != `{"url":"https://d.example.com"}` {
+		t.Fatalf("ProbeService request = %s %s %s", method, uri, body)
+	}
+
+	status, reply = http.StatusOK, `{"probe_url":"http://x/ui/health","connected":false,"ui":false,"error":"connection refused"}`
+	probe, err = c.ProbeService(ctx, client.ServiceProbeSpec{ProbeURL: "http://x"})
+	if err != nil || probe.Connected || probe.Manifest != nil || probe.Error != "connection refused" {
+		t.Fatalf("unreachable ProbeService = %+v, %v", probe, err)
+	}
+	status, reply = http.StatusBadRequest, `{"error":"url or probe_url is required"}`
+	if _, err := c.ProbeService(ctx, client.ServiceProbeSpec{}); !errors.Is(err, client.ErrInvalid) {
+		t.Fatalf("invalid ProbeService err = %v", err)
 	}
 
 	name := "fort"

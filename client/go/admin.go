@@ -51,6 +51,37 @@ func (c *Client) UpdateService(ctx context.Context, id string, spec ServiceSpec)
 	return out, nil
 }
 
+// CreateServiceWait is CreateService, but Pylon probes the new service once
+// before answering so it is already listed by Services. The service is created
+// even when the probe fails; it is then listed as disconnected.
+func (c *Client) CreateServiceWait(ctx context.Context, spec ServiceSpec) (*ServiceRecord, error) {
+	out := new(ServiceRecord)
+	if err := c.do(ctx, http.MethodPost, "/api/admin/services?wait=true", spec, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateServiceWait is UpdateService, but Pylon probes the service once before
+// answering so Services reflects the change immediately.
+func (c *Client) UpdateServiceWait(ctx context.Context, id string, spec ServiceSpec) (*ServiceRecord, error) {
+	out := new(ServiceRecord)
+	if err := c.do(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id)+"?wait=true", spec, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ProbeService probes a prospective service once without changing the catalog.
+// An unreachable or unhealthy service is not an error: inspect the result.
+func (c *Client) ProbeService(ctx context.Context, spec ServiceProbeSpec) (*ServiceProbeResult, error) {
+	out := new(ServiceProbeResult)
+	if err := c.do(ctx, http.MethodPost, "/api/admin/services/probe", spec, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeleteService removes a service from the catalog.
 func (c *Client) DeleteService(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/api/admin/services/"+url.PathEscape(id), nil, nil)

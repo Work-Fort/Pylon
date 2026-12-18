@@ -263,3 +263,39 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 		t.Fatalf("poll 3 notification_path = %v, want %q", got.NotificationPath, notif2)
 	}
 }
+
+func TestRegistry_ProbeTargetAndPollTarget(t *testing.T) {
+	prober := &fakeProber{results: map[string]domain.ProbeResult{
+		"http://a/v1/health": {Manifest: domain.HealthManifest{Name: "a"}, Connected: true, HasManifest: true},
+	}}
+	target := domain.ServiceTarget{ID: "1", URL: "http://public", ProbeURL: "http://a", HealthPath: "v1/health"}
+	reg := daemon.NewRegistry(prober, nil)
+
+	// ProbeTarget is stateless.
+	if res := reg.ProbeTarget(context.Background(), target); !res.Connected || res.Manifest.Name != "a" {
+		t.Fatalf("ProbeTarget = %+v", res)
+	}
+	if got := reg.Services(); len(got) != 0 {
+		t.Fatalf("services = %+v after ProbeTarget, want empty", got)
+	}
+
+	// PollTarget ignores targets the registry does not hold.
+	if reg.PollTarget(context.Background(), target) {
+		t.Fatal("PollTarget on unknown target = true")
+	}
+
+	reg.SetTargets([]domain.ServiceTarget{target})
+	if !reg.PollTarget(context.Background(), target) {
+		t.Fatal("PollTarget = false")
+	}
+	if got := reg.Services(); len(got) != 1 || got[0].Name != "a" || !got[0].Connected || got[0].BaseURL != "http://public" {
+		t.Fatalf("services = %+v", got)
+	}
+
+	// A target edited since it was read is not cached.
+	stale := target
+	stale.Name = "old"
+	if reg.PollTarget(context.Background(), stale) {
+		t.Fatal("PollTarget on edited target = true")
+	}
+}

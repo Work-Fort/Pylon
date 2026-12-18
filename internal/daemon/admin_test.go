@@ -30,6 +30,8 @@ func (t tokens) Validate(_ context.Context, raw string) (domain.Claims, error) {
 type adminFixture struct {
 	handler  http.Handler
 	registry *daemon.Registry
+	prober   *fakeProber
+	store    domain.Store
 }
 
 func newAdminFixture(t *testing.T, bootstrap ...domain.PrincipalRef) adminFixture {
@@ -53,7 +55,8 @@ func newAdminFixtureSeeded(t *testing.T, grants []domain.Grant, bootstrap ...dom
 		t.Fatal(err)
 	}
 
-	registry := daemon.NewRegistry(&fakeProber{}, nil)
+	prober := &fakeProber{}
+	registry := daemon.NewRegistry(prober, nil)
 	admin := daemon.NewAdmin(store, registry, bootstrap)
 	if err := admin.Load(ctx); err != nil {
 		t.Fatal(err)
@@ -70,7 +73,7 @@ func newAdminFixtureSeeded(t *testing.T, grants []domain.Grant, bootstrap ...dom
 	if err != nil {
 		t.Fatal(err)
 	}
-	return adminFixture{handler: srv.Handler, registry: registry}
+	return adminFixture{handler: srv.Handler, registry: registry, prober: prober, store: store}
 }
 
 func (f adminFixture) call(t *testing.T, token, method, path, body string, want int) map[string]any {
@@ -94,6 +97,7 @@ var root = domain.ParsePrincipalRef("root")
 var operatorRoutes = []struct{ method, path string }{
 	{"GET", "/api/admin/services"},
 	{"POST", "/api/admin/services"},
+	{"POST", "/api/admin/services/probe"},
 	{"GET", "/api/admin/services/x"},
 	{"PUT", "/api/admin/services/x"},
 	{"DELETE", "/api/admin/services/x"},
@@ -397,4 +401,172 @@ func TestRegistry_LiveIntervalTimeoutAndTrigger(t *testing.T) {
 
 	reg.SetPollInterval(10 * time.Millisecond)
 	waitCalls(4)
+}
+
+// services returns GET /api/services as seen by a plain user.
+func (f adminFixture) services(t *testing.T) []map[string]any {
+	t.Helper()
+	rr := f.raw(t, "user", "GET", "/api/services", "", http.StatusOK)
+	var out struct {
+		Services []map[string]any `json:"services"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Services
+}
+
+func TestAdmin_ProbeService(t *testing.T) {
+	f := newAdminFixture(t, root)
+	f.prober.results = map[string]domain.ProbeResult{
+		"https://ui.example.com": {
+			Manifest:  domain.HealthManifest{Name: "chat", Label: "Chat", Route: "/chat", Display: "nav"},
+			Connected: true, UI: true, HasManifest: true,
+			ProbeURL: "https://ui.example.com/ui/health", StatusCode: 200,
+		},
+		"http://internal:1/v1/health": {
+			Connected: true, ProbeURL: "http://internal:1/v1/health", StatusCode: 218,
+		},
+		"https://broken.example.com": {
+			Connected: true, ProbeURL: "https://broken.example.com/ui/health", StatusCode: 502,
+			Error: "unexpected HTTP status 502 (expected 200 or 267)",
+		},
+	}
+
+	for _, body := range []string{
+		`{}`,
+		`{"url":"  ","probe_url":""}`,
+		`{"url":"a.example.com"}`,
+		`{"url":"ftp://a.example.com"}`,
+		`{"url":"https://u:p@a.example.com"}`,
+		`{"probe_url":"nope"}`,
+		`{"url":"https://a.example.com","probe_url":"nope"}`,
+		`{"url":"https://a.example.com","name":"x"}`,
+		`not json`,
+	} {
+		f.call(t, "op", "POST", "/api/admin/services/probe", body, http.StatusBadRequest)
+	}
+
+	rr := f.raw(t, "op", "POST", "/api/admin/services/probe", `{"url":" https://ui.example.com "}`, http.StatusOK)
+	if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	var healthy map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &healthy); err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := healthy["manifest"].(map[string]any)
+	if healthy["probe_url"] != "https://ui.example.com/ui/health" || healthy["connected"] != true ||
+		healthy["ui"] != true || healthy["status_code"] != float64(200) || manifest["name"] != "chat" {
+		t.Fatalf("healthy probe = %v", healthy)
+	}
+	if _, present := healthy["error"]; present {
+		t.Fatalf("healthy probe has error: %v", healthy)
+	}
+
+	headless := f.call(t, "op", "POST", "/api/admin/services/probe",
+		`{"url":"https://public.example.com","probe_url":"http://internal:1","health_path":"/v1/health"}`, http.StatusOK)
+	if headless["connected"] != true || headless["ui"] != false || headless["status_code"] != float64(218) {
+		t.Fatalf("headless probe = %v", headless)
+	}
+	if _, present := headless["manifest"]; present {
+		t.Fatalf("headless probe must omit manifest: %v", headless)
+	}
+
+	broken := f.call(t, "op", "POST", "/api/admin/services/probe", `{"url":"https://broken.example.com"}`, http.StatusOK)
+	if broken["connected"] != true || broken["ui"] != false || broken["status_code"] != float64(502) ||
+		broken["error"] != "unexpected HTTP status 502 (expected 200 or 267)" {
+		t.Fatalf("broken probe = %v", broken)
+	}
+
+	// probe_url alone is enough.
+	f.call(t, "op", "POST", "/api/admin/services/probe", `{"probe_url":"https://ui.example.com"}`, http.StatusOK)
+
+	f.prober.results["https://down.example.com"] = domain.ProbeResult{
+		ProbeURL: "https://down.example.com/ui/health", Error: "connection refused",
+	}
+	down := f.call(t, "super", "POST", "/api/admin/services/probe", `{"url":"https://down.example.com"}`, http.StatusOK)
+	if down["connected"] != false || down["ui"] != false || down["error"] != "connection refused" {
+		t.Fatalf("unreachable probe = %v", down)
+	}
+	if _, present := down["status_code"]; present {
+		t.Fatalf("unreachable probe must omit status_code: %v", down)
+	}
+
+	// Probing never touches the catalog or the registry.
+	if records, err := f.store.ListServices(context.Background()); err != nil || len(records) != 0 {
+		t.Fatalf("catalog = %v, %v; want empty", records, err)
+	}
+	f.registry.Poll(context.Background())
+	if got := f.services(t); len(got) != 0 {
+		t.Fatalf("services = %v, want empty", got)
+	}
+}
+
+func TestAdmin_CreateAndUpdateWait(t *testing.T) {
+	f := newAdminFixture(t, root)
+	f.prober.results = map[string]domain.ProbeResult{
+		"https://a.example.com": {
+			Manifest:  domain.HealthManifest{Name: "alpha", Label: "Alpha", Route: "/alpha", Display: "nav"},
+			Connected: true, UI: true, HasManifest: true,
+		},
+		"https://b.example.com": {
+			Manifest:  domain.HealthManifest{Name: "beta", Label: "Beta", Route: "/beta", Display: "nav"},
+			Connected: true, UI: true, HasManifest: true,
+		},
+	}
+
+	// Without wait nothing is probed until the poll loop runs.
+	f.call(t, "op", "POST", "/api/admin/services?wait=false", `{"name":"lazy","url":"https://lazy.example.com"}`, http.StatusCreated)
+	if got := f.services(t); len(got) != 0 {
+		t.Fatalf("services = %v before any poll, want empty", got)
+	}
+
+	created := f.call(t, "op", "POST", "/api/admin/services?wait=true", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
+	id, _ := created["id"].(string)
+	if id == "" || created["url"] != "https://a.example.com" || created["name"] != "a" {
+		t.Fatalf("created = %v", created)
+	}
+	if _, ok := created["created_at"]; !ok {
+		t.Fatalf("created = %v, want a ServiceRecord", created)
+	}
+	got := f.services(t)
+	if len(got) != 1 || got[0]["name"] != "alpha" || got[0]["connected"] != true || got[0]["ui"] != true {
+		t.Fatalf("services after create?wait = %v, want connected alpha", got)
+	}
+
+	updated := f.call(t, "op", "PUT", "/api/admin/services/"+id+"?wait=1", `{"name":"b","url":"https://b.example.com"}`, http.StatusOK)
+	if updated["id"] != id || updated["url"] != "https://b.example.com" {
+		t.Fatalf("updated = %v", updated)
+	}
+	got = f.services(t)
+	if len(got) != 1 || got[0]["name"] != "beta" || got[0]["base_url"] != "https://b.example.com" {
+		t.Fatalf("services after update?wait = %v, want beta", got)
+	}
+
+	// An unreachable target is still created and cached as disconnected.
+	down := f.call(t, "op", "POST", "/api/admin/services?wait=true",
+		`{"name":"down","label":"Down","url":"https://down.example.com"}`, http.StatusCreated)
+	got = f.services(t)
+	if len(got) != 2 || got[1]["name"] != "down" || got[1]["label"] != "Down" || got[1]["connected"] != false {
+		t.Fatalf("services after unreachable create = %v", got)
+	}
+	f.call(t, "op", "PUT", "/api/admin/services/"+down["id"].(string)+"?wait=true",
+		`{"name":"down2","url":"https://down.example.com"}`, http.StatusOK)
+	if got = f.services(t); len(got) != 2 || got[1]["name"] != "down2" || got[1]["connected"] != false {
+		t.Fatalf("services after unreachable update = %v", got)
+	}
+
+	// An invalid wait value is rejected before anything is written.
+	f.call(t, "op", "POST", "/api/admin/services?wait=maybe", `{"name":"c","url":"https://c.example.com"}`, http.StatusBadRequest)
+	f.call(t, "op", "PUT", "/api/admin/services/"+id+"?wait=", `{"name":"c","url":"https://c.example.com"}`, http.StatusBadRequest)
+	records, err := f.store.ListServices(context.Background())
+	if err != nil || len(records) != 3 {
+		t.Fatalf("catalog = %v, %v; want 3 records", records, err)
+	}
+	for _, rec := range records {
+		if rec.URL == "https://c.example.com" {
+			t.Fatalf("invalid wait wrote %+v", rec)
+		}
+	}
 }

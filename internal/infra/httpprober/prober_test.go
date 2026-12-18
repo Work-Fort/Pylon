@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,15 +198,24 @@ func newDomainProber(timeout time.Duration) domain.Prober {
 	return httpprober.New(timeout)
 }
 
-func TestProbe_InvalidURLReturnsZeroResult(t *testing.T) {
+func TestProbe_InvalidURLReportsBuildError(t *testing.T) {
 	p := newDomainProber(5 * time.Second)
 
 	// A control character in the host makes http.NewRequestWithContext fail
 	// before any network I/O happens.
 	result := p.Probe(context.Background(), "http://exa\x7fmple.com")
 
-	if !reflect.DeepEqual(result, domain.ProbeResult{}) {
-		t.Fatalf("expected zero ProbeResult, got %+v", result)
+	if result.Connected || result.UI || result.HasManifest || result.StatusCode != 0 {
+		t.Fatalf("expected disconnected result, got %+v", result)
+	}
+	if result.ProbeURL != "http://exa\x7fmple.com/ui/health" {
+		t.Errorf("ProbeURL = %q", result.ProbeURL)
+	}
+	if result.Error == "" {
+		t.Error("expected a request-build error diagnostic")
+	}
+	if !reflect.DeepEqual(result.Manifest, domain.HealthManifest{}) {
+		t.Errorf("expected empty manifest, got %+v", result.Manifest)
 	}
 }
 
@@ -235,8 +245,11 @@ func TestProbe_DecodesServiceManifest(t *testing.T) {
 			NotificationPath: &np,
 			Version:          "v0.40.0", UIHash: "abc123",
 		},
-		Connected: true,
-		UI:        true,
+		Connected:   true,
+		UI:          true,
+		ProbeURL:    srv.URL + "/ui/health",
+		StatusCode:  http.StatusOK,
+		HasManifest: true,
 	}
 	if !reflect.DeepEqual(res, want) {
 		t.Fatalf("probe result:\n got %+v\nwant %+v", res, want)
@@ -285,5 +298,71 @@ func TestProbe_UIHealthStatusCodes(t *testing.T) {
 		if res.Connected != tc.connected || res.UI != tc.ui || res.Manifest.Name != tc.name {
 			t.Errorf("%d %s: got %+v, want connected=%v ui=%v name=%q", tc.status, tc.body, res, tc.connected, tc.ui, tc.name)
 		}
+	}
+}
+
+func TestProbe_Diagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		desc        string
+		path        string // appended to the server URL
+		status      int
+		body        string
+		connected   bool
+		ui          bool
+		hasManifest bool
+		wantPath    string
+		errContains string
+	}{
+		{"ui 200", "", 200, `{"name":"a"}`, true, true, true, "/ui/health", ""},
+		{"ui 267", "", 267, `{"name":"a"}`, true, false, true, "/ui/health", ""},
+		{"ui 404 html", "", 404, `<html>nope</html>`, true, false, false, "/ui/health", "unexpected HTTP status 404 (expected 200 or 267)"},
+		{"ui 502 json", "", 502, `{"name":"a"}`, true, false, false, "/ui/health", "unexpected HTTP status 502 (expected 200 or 267)"},
+		{"ui invalid json", "", 200, `not json`, true, false, false, "/ui/health", "invalid manifest: "},
+		{"custom 200 manifest", "/v1/health", 200, `{"name":"svc"}`, true, false, true, "/v1/health", ""},
+		{"custom 200 no name", "/v1/health", 200, `{"status":"ok"}`, true, false, false, "/v1/health", ""},
+		{"custom 200 not json", "/v1/health", 200, `ok`, true, false, false, "/v1/health", ""},
+		{"custom 218", "/v1/health", 218, `{"name":"svc"}`, true, false, true, "/v1/health", ""},
+		{"custom 503", "/v1/health", 503, `{"name":"svc"}`, false, false, false, "/v1/health", "unexpected HTTP status 503"},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			res := httpprober.New(5*time.Second).Probe(context.Background(), srv.URL+tc.path)
+			if res.Connected != tc.connected || res.UI != tc.ui || res.HasManifest != tc.hasManifest {
+				t.Fatalf("got %+v, want connected=%v ui=%v hasManifest=%v", res, tc.connected, tc.ui, tc.hasManifest)
+			}
+			if res.ProbeURL != srv.URL+tc.wantPath {
+				t.Errorf("ProbeURL = %q, want %q", res.ProbeURL, srv.URL+tc.wantPath)
+			}
+			if res.StatusCode != tc.status {
+				t.Errorf("StatusCode = %d, want %d", res.StatusCode, tc.status)
+			}
+			if tc.errContains == "" && res.Error != "" {
+				t.Errorf("Error = %q, want empty", res.Error)
+			}
+			if tc.errContains != "" && !strings.Contains(res.Error, tc.errContains) {
+				t.Errorf("Error = %q, want it to contain %q", res.Error, tc.errContains)
+			}
+			if !tc.hasManifest && tc.path == "" && res.Manifest.Name != "" {
+				t.Errorf("manifest = %+v, want empty", res.Manifest)
+			}
+		})
+	}
+}
+
+func TestProbe_UnreachableDiagnostics(t *testing.T) {
+	res := httpprober.New(5*time.Second).Probe(context.Background(), "http://127.0.0.1:1")
+	if res.Connected || res.UI || res.HasManifest || res.StatusCode != 0 {
+		t.Fatalf("got %+v, want disconnected", res)
+	}
+	if res.ProbeURL != "http://127.0.0.1:1/ui/health" {
+		t.Errorf("ProbeURL = %q", res.ProbeURL)
+	}
+	if res.Error == "" {
+		t.Error("expected a transport error diagnostic")
 	}
 }

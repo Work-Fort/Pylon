@@ -177,6 +177,36 @@ func (r *Registry) Poll(ctx context.Context) {
 	log.Debug("poll complete", "services", len(targets))
 }
 
+// ProbeTarget probes target once with the current probe timeout without
+// touching any registry state.
+func (r *Registry) ProbeTarget(ctx context.Context, target domain.ServiceTarget) domain.ProbeResult {
+	r.mu.RLock()
+	timeout := r.probeTimeout
+	r.mu.RUnlock()
+	return r.probe(ctx, probeAddress(target), timeout)
+}
+
+// PollTarget probes a single target and caches the result, as Poll does for
+// every target. It reports false, discarding the result, when target was
+// removed or edited while it was being probed.
+func (r *Registry) PollTarget(ctx context.Context, target domain.ServiceTarget) bool {
+	res := r.ProbeTarget(ctx, target)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, now := range r.targets {
+		if now.ID != target.ID {
+			continue
+		}
+		if now != target {
+			return false
+		}
+		r.entries[target.ID] = r.entry(target, res)
+		return true
+	}
+	return false
+}
+
 // entry builds the advertised entry for t. The caller holds r.mu.
 func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.ServiceEntry {
 	manifest := pr.Manifest
