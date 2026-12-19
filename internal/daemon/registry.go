@@ -29,6 +29,38 @@ type Registry struct {
 	lastManifest map[string]domain.HealthManifest // by target ID
 	interval     time.Duration
 	probeTimeout time.Duration
+
+	observer ProbeObserver
+	now      func() time.Time
+	// started is when Start began and lastPoll when the last full poll
+	// completed; both are zero until then.
+	started  time.Time
+	lastPoll time.Time
+}
+
+// ProbeObserver is told about every probe whose result the registry caches,
+// for metrics. It is not called for ProbeTarget pre-flight checks.
+type ProbeObserver interface {
+	// ObserveProbe reports the probe of service (the advertised name, else the
+	// target ID) that took d and produced res.
+	ObserveProbe(service string, d time.Duration, res domain.ProbeResult)
+}
+
+// PollStatus describes the poll loop for health checks.
+type PollStatus struct {
+	// Started is when the poll loop began; zero before Start.
+	Started time.Time
+	// LastPoll is when the last full poll completed; zero before the first.
+	LastPoll     time.Time
+	Interval     time.Duration
+	ProbeTimeout time.Duration
+}
+
+// ServiceStatus is the probe state of one service.
+type ServiceStatus struct {
+	// Name is the advertised service name, else the target ID; unique.
+	Name      string
+	Connected bool
 }
 
 // NewRegistry creates a registry for the given service targets.
@@ -39,6 +71,7 @@ func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry
 		reset:        make(chan struct{}, 1),
 		entries:      map[string]domain.ServiceEntry{},
 		lastManifest: map[string]domain.HealthManifest{},
+		now:          time.Now,
 	}
 	r.SetTargets(targets)
 	return r
@@ -103,6 +136,72 @@ func (r *Registry) SetProbeTimeout(d time.Duration) {
 	r.probeTimeout = d
 }
 
+// SetProbeObserver sets the observer of cached probes. Call it before Start.
+func (r *Registry) SetProbeObserver(o ProbeObserver) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observer = o
+}
+
+// PollStatus returns the state of the poll loop.
+func (r *Registry) PollStatus() PollStatus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return PollStatus{
+		Started:      r.started,
+		LastPoll:     r.lastPoll,
+		Interval:     r.interval,
+		ProbeTimeout: r.probeTimeout,
+	}
+}
+
+// ServiceStatuses returns the probe state of every probed service, in target
+// order. A name used by several services is made unique with the target ID.
+func (r *Registry) ServiceStatuses() []ServiceStatus {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	out := make([]ServiceStatus, 0, len(r.targets))
+	seen := make(map[string]bool, len(r.targets))
+	for _, t := range r.targets {
+		e, ok := r.entries[t.ID]
+		if !ok {
+			continue
+		}
+		name := serviceLabel(t, e)
+		if seen[name] {
+			name += "#" + t.ID
+		}
+		seen[name] = true
+		out = append(out, ServiceStatus{Name: name, Connected: e.Connected})
+	}
+	return out
+}
+
+// serviceLabel names t for metrics: its advertised name, else its ID.
+func serviceLabel(t domain.ServiceTarget, e domain.ServiceEntry) string {
+	if e.Name != "" {
+		return e.Name
+	}
+	return t.ID
+}
+
+// observed is a cached probe waiting to be reported to the observer.
+type observed struct {
+	service string
+	d       time.Duration
+	res     domain.ProbeResult
+}
+
+func (r *Registry) notify(o ProbeObserver, probes []observed) {
+	if o == nil {
+		return
+	}
+	for _, p := range probes {
+		o.ObserveProbe(p.service, p.d, p.res)
+	}
+}
+
 // Trigger asks the running loop to poll as soon as possible.
 func (r *Registry) Trigger() { signalOnce(r.trigger) }
 
@@ -139,6 +238,13 @@ func probeAddress(t domain.ServiceTarget) string {
 	return base
 }
 
+// timedProbe is probe that also reports how long it took.
+func (r *Registry) timedProbe(ctx context.Context, address string, timeout time.Duration) (domain.ProbeResult, time.Duration) {
+	start := time.Now()
+	res := r.probe(ctx, address, timeout)
+	return res, time.Since(start)
+}
+
 func (r *Registry) probe(ctx context.Context, address string, timeout time.Duration) domain.ProbeResult {
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -156,18 +262,28 @@ func (r *Registry) Poll(ctx context.Context) {
 	r.mu.RUnlock()
 
 	results := make([]domain.ProbeResult, len(targets))
+	durations := make([]time.Duration, len(targets))
 	var wg sync.WaitGroup
 	for i, target := range targets {
 		wg.Add(1)
 		go func(i int, address string) {
 			defer wg.Done()
-			results[i] = r.probe(ctx, address, timeout)
+			results[i], durations[i] = r.timedProbe(ctx, address, timeout)
 		}(i, probeAddress(target))
 	}
 	wg.Wait()
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	probes := make([]observed, 0, len(targets))
+	defer func() {
+		o := r.observer
+		r.mu.Unlock()
+		r.notify(o, probes)
+	}()
+	// A poll cut short by shutdown did not complete.
+	if ctx.Err() == nil {
+		r.lastPoll = r.now()
+	}
 
 	current := make(map[string]domain.ServiceTarget, len(r.targets))
 	for _, t := range r.targets {
@@ -178,7 +294,9 @@ func (r *Registry) Poll(ctx context.Context) {
 		if now, ok := current[t.ID]; !ok || now != t {
 			continue
 		}
-		r.entries[t.ID] = r.entry(t, results[i])
+		e := r.entry(t, results[i])
+		r.entries[t.ID] = e
+		probes = append(probes, observed{serviceLabel(t, e), durations[i], results[i]})
 	}
 
 	log.Debug("poll complete", "services", len(targets))
@@ -197,10 +315,18 @@ func (r *Registry) ProbeTarget(ctx context.Context, target domain.ServiceTarget)
 // every target. It reports false, discarding the result, when target was
 // removed or edited while it was being probed.
 func (r *Registry) PollTarget(ctx context.Context, target domain.ServiceTarget) bool {
-	res := r.ProbeTarget(ctx, target)
+	r.mu.RLock()
+	timeout := r.probeTimeout
+	r.mu.RUnlock()
+	res, d := r.timedProbe(ctx, probeAddress(target), timeout)
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var probes []observed
+	defer func() {
+		o := r.observer
+		r.mu.Unlock()
+		r.notify(o, probes)
+	}()
 	for _, now := range r.targets {
 		if now.ID != target.ID {
 			continue
@@ -208,7 +334,9 @@ func (r *Registry) PollTarget(ctx context.Context, target domain.ServiceTarget) 
 		if now != target {
 			return false
 		}
-		r.entries[target.ID] = r.entry(target, res)
+		e := r.entry(target, res)
+		r.entries[target.ID] = e
+		probes = append(probes, observed{serviceLabel(target, e), d, res})
 		return true
 	}
 	return false
@@ -307,6 +435,7 @@ func (r *Registry) Start(ctx context.Context, interval time.Duration) {
 		r.interval = interval
 	}
 	interval = r.interval
+	r.started = r.now()
 	r.mu.Unlock()
 
 	r.Poll(ctx)

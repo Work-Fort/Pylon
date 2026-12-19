@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// toggleProber connects to "up" targets only.
+type toggleProber struct{ down atomic.Bool }
+
+func (p *toggleProber) Probe(_ context.Context, address string) domain.ProbeResult {
+	if strings.Contains(address, "down") || p.down.Load() {
+		return domain.ProbeResult{Error: "connection refused"}
+	}
+	return domain.ProbeResult{Connected: true, StatusCode: 200}
+}
+
+func scrape(t *testing.T, m *Metrics) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scrape = %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func wantLines(t *testing.T, body string, lines ...string) {
+	t.Helper()
+	for _, l := range lines {
+		if !strings.Contains(body, l+"\n") {
+			t.Errorf("metrics lack %q", l)
+		}
+	}
+}
+
+func newObservedRegistry(prober domain.Prober, targets []domain.ServiceTarget, db Pinger) (*Registry, *Metrics) {
+	reg := NewRegistry(prober, targets)
+	m := NewMetrics("v1.2.3", db, reg)
+	reg.SetProbeObserver(m)
+	return reg, m
+}
+
+func TestMetrics_ServiceUpAndErrors(t *testing.T) {
+	prober := &toggleProber{}
+	reg, m := newObservedRegistry(prober, []domain.ServiceTarget{
+		{URL: "http://up:1", Name: "flow"},
+		{URL: "http://down:1", Name: "hive"},
+		{ID: "svc-3", URL: "http://down:2"}, // no name: labelled by ID
+	}, nil)
+
+	reg.Poll(context.Background())
+	body := scrape(t, m)
+	wantLines(t, body,
+		`pylon_build_info{version="v1.2.3"} 1`,
+		`pylon_service_up{service="flow"} 1`,
+		`pylon_service_up{service="hive"} 0`,
+		`pylon_service_up{service="svc-3"} 0`,
+		`pylon_probe_errors_total{service="flow"} 0`,
+		`pylon_probe_errors_total{service="hive"} 1`,
+		`pylon_probe_errors_total{service="svc-3"} 1`,
+		`pylon_probe_duration_seconds_count 3`,
+	)
+	if strings.Contains(body, "pylon_poll_last_completed_timestamp_seconds 0\n") {
+		t.Error("last poll timestamp still 0 after a poll")
+	}
+	if strings.Contains(body, "pylon_database_up") {
+		t.Error("pylon_database_up reported without a database")
+	}
+
+	prober.down.Store(true)
+	reg.Poll(context.Background())
+	wantLines(t, scrape(t, m),
+		`pylon_service_up{service="flow"} 0`,
+		`pylon_probe_errors_total{service="flow"} 1`,
+		`pylon_probe_errors_total{service="hive"} 2`,
+		`pylon_probe_duration_seconds_count 6`,
+	)
+
+	// A removed service disappears from pylon_service_up.
+	reg.SetTargets([]domain.ServiceTarget{{URL: "http://up:1", Name: "flow"}})
+	if body := scrape(t, m); strings.Contains(body, `pylon_service_up{service="hive"}`) {
+		t.Error("removed service still reported")
+	}
+}
+
+func TestMetrics_PollTargetObservedProbeTargetNot(t *testing.T) {
+	target := domain.ServiceTarget{ID: "x", URL: "http://down:1", Name: "flow"}
+	reg, m := newObservedRegistry(&toggleProber{}, []domain.ServiceTarget{target}, nil)
+
+	reg.ProbeTarget(context.Background(), target)
+	if got := testutil.CollectAndCount(m.probeDuration); got != 1 {
+		t.Fatalf("histogram series = %d", got)
+	}
+	if got := testutil.ToFloat64(m.probeErrors.WithLabelValues("flow")); got != 0 {
+		t.Errorf("pre-flight probe counted: errors = %v", got)
+	}
+
+	if !reg.PollTarget(context.Background(), target) {
+		t.Fatal("PollTarget discarded result")
+	}
+	if got := testutil.ToFloat64(m.probeErrors.WithLabelValues("flow")); got != 1 {
+		t.Errorf("errors = %v after PollTarget, want 1", got)
+	}
+}
+
+func TestMetrics_DuplicateNamesStayUnique(t *testing.T) {
+	reg, m := newObservedRegistry(&toggleProber{}, []domain.ServiceTarget{
+		{ID: "a", URL: "http://up:1", Name: "flow"},
+		{ID: "b", URL: "http://up:2", Name: "flow"},
+	}, nil)
+	reg.Poll(context.Background())
+	wantLines(t, scrape(t, m),
+		`pylon_service_up{service="flow"} 1`,
+		`pylon_service_up{service="flow#b"} 1`,
+	)
+}
+
+func TestMetrics_DatabaseUp(t *testing.T) {
+	reg := NewRegistry(&toggleProber{}, nil)
+	wantLines(t, scrape(t, NewMetrics("", stubPinger{}, reg)),
+		`pylon_database_up 1`,
+		`pylon_build_info{version="unknown"} 1`,
+		`pylon_poll_last_completed_timestamp_seconds 0`,
+	)
+	wantLines(t, scrape(t, NewMetrics("", stubPinger{err: errors.New("closed")}, reg)), `pylon_database_up 0`)
+}
+
+func TestRegistry_PollStatus(t *testing.T) {
+	reg := NewRegistry(&toggleProber{}, nil)
+	if st := reg.PollStatus(); !st.Started.IsZero() || !st.LastPoll.IsZero() {
+		t.Fatalf("fresh registry status = %+v", st)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { reg.Start(ctx, time.Hour); close(done) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for reg.PollStatus().LastPoll.IsZero() {
+		if time.Now().After(deadline) {
+			t.Fatal("first poll never recorded")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := reg.PollStatus()
+	if st.Started.IsZero() || st.Interval != time.Hour || st.LastPoll.Before(st.Started) {
+		t.Errorf("status = %+v", st)
+	}
+	cancel()
+	<-done
+}

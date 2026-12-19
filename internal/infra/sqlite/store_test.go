@@ -266,3 +266,18 @@ func TestServiceCommandsPathRoundTrip(t *testing.T) {
 		t.Errorf("commands_path after reopen = %q, %q", services[0].CommandsPath, services[1].CommandsPath)
 	}
 }
+
+func TestPing(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "ping.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ping(ctx); err != nil {
+		t.Fatalf("Ping open store: %v", err)
+	}
+	s.Close()
+	if err := s.Ping(ctx); err == nil {
+		t.Fatal("Ping closed store: want error")
+	}
+}

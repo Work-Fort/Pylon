@@ -100,5 +100,7 @@ type Store interface {
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)
+	// Ping checks that the database answers a query.
+	Ping(ctx context.Context) error
 	Close() error
 }
