@@ -1,0 +1,89 @@
+---
+name: pylon-admin
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, fort theme (/api/theme, /api/admin/theme) and /api/admin/policy grants and groups.
+---
+
+# Pylon Management API
+
+All routes need authentication (bearer JWT, or client certificate on the mTLS listener). Requests and responses are
+JSON; request bodies are strict (unknown fields and trailing data are `400`), at most 1 MiB.
+
+## 1. Roles
+
+| Role | Can |
+|---|---|
+| none | Read `GET /api/services` and `GET /api/theme`. |
+| `operator` | Manage services, settings and the theme. |
+| `super_admin` | Everything, plus policy (grants and groups). |
+
+A caller's role is the highest of: `--bootstrap-admin` entries (always super admin), grants on its user
+(`preferred_username` or `sub:<id>`), its mTLS name, or its groups (token `groups` claim plus Pylon group
+memberships). With `--local-auth` the local user is always super admin. A new database grants `operator` to group
+`agent-operations`.
+
+Errors: `{"error": "..."}` with `400` (validation), `401`, `403 forbidden`, `404`, `409` (conflict, or removing the
+last super admin), `500`.
+
+## 2. Services (`operator`)
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/services` | | `200 {"services":[ServiceRecord...]}` |
+| `POST /api/admin/services[?wait=true]` | service | `201` ServiceRecord |
+| `GET /api/admin/services/{id}` | | `200` ServiceRecord |
+| `PUT /api/admin/services/{id}[?wait=true]` | service (full replace) | `200` ServiceRecord |
+| `DELETE /api/admin/services/{id}` | | `204` |
+| `POST /api/admin/services/probe` | `{url, probe_url, health_path}` | `200` probe result |
+
+Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
+`health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).
+ServiceRecord adds `id`, `created_at`, `updated_at`.
+
+Writes apply to the live registry at once. Without `?wait` the poller probes asynchronously; with `?wait=true`
+(any Go boolean) the new target is probed before the response, so a following `GET /api/services` already shows its
+manifest.
+
+`POST /api/admin/services/probe` dry-runs one probe without touching the catalog: needs `url` or `probe_url` and
+returns `{probe_url, connected, ui, status_code?, manifest?, error?}`.
+
+```sh
+curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  'http://127.0.0.1:18000/api/admin/services?wait=true' \
+  -d '{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:8080"}'
+```
+
+## 3. Settings (`operator`)
+
+`GET /api/admin/settings` -> `{"fort_name":"...","poll_interval":"10s","probe_timeout":"5s"}`.
+
+`PATCH /api/admin/settings` with any subset of those fields; durations must be positive Go durations. Applied live
+(poll loop and `/api/discovery` fort name), and they win over startup flags from then on.
+
+## 4. Fort theme
+
+An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interprets it.
+
+| Method & path | Role | Answer |
+|---|---|---|
+| `GET /api/theme` | any authenticated | `200` stored object, or `204` when unset |
+| `GET /api/admin/theme` | `operator` | same |
+| `PUT /api/admin/theme` | `operator` | `200` compacted object; `400` if not a single JSON object; `413` if too large |
+| `DELETE /api/admin/theme` | `operator` | `204` (idempotent) |
+
+## 5. Policy (`super_admin`)
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/policy/grants` | | `200 {"grants":[...],"bootstrap_admins":[...]}` |
+| `POST /api/admin/policy/grants` | `{principal_type, principal, role}` | `201` grant |
+| `DELETE /api/admin/policy/grants/{id}` | | `204` |
+| `GET /api/admin/policy/groups` | | `200 {"members":[...]}` |
+| `POST /api/admin/policy/groups/{group}/members` | `{principal_type, principal}` | `201` member |
+| `DELETE /api/admin/policy/groups/{group}/members/{principal}?principal_type=<t>` | | `204` |
+
+- `principal_type`: `user`, `mtls` or (grants only) `group`. A redundant `group:`/`mtls:` prefix is stripped.
+- User principals are a username or `sub:<id>`.
+- `role`: `operator` or `super_admin`.
+- Without any `--bootstrap-admin`, removing the last super admin grant or membership is refused with `409`.
+
+A Go client for these routes is in `github.com/Work-Fort/Pylon/client/go`.
