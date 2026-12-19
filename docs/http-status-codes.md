@@ -133,20 +133,60 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 ## Pylon health
 
 Scope (or any monitoring tool) can check Pylon itself at
-`GET /v1/health` (unauthenticated):
+`GET /v1/health` (unauthenticated, on both the public and the mutual TLS
+listener). It uses the same contract as Flow and Hive:
 
 | Status | Meaning |
 |--------|---------|
-| 200    | Healthy |
-
-The body reports the running Pylon release (`dev` for builds without a
-release version), on both the public and the mutual TLS listener:
+| 200    | Healthy: every check is `ok` |
+| 218    | Degraded: at least one check is a `warning`, none an `error` |
+| 503    | Unhealthy: at least one check is an `error` |
 
 ```json
-{"status":"healthy","version":"v1.2.3"}
+{
+  "status": "healthy",
+  "version": "v1.2.3",
+  "checks": [
+    {"name": "database", "severity": "ok"},
+    {"name": "prober", "severity": "ok", "message": "last poll 4s ago"}
+  ],
+  "services": {"total": 5, "connected": 4}
+}
 ```
 
-`version` is omitted when no version is configured.
+| Check | `ok` | Not ok |
+|-------|------|--------|
+| `database` | The registry database answers a query within 2s | `error` (`"ping failed"`; the detail is logged) |
+| `prober` | The last full poll of all services completed within 2 × poll interval + probe timeout (3 × poll interval when the probe timeout is 0), or the first poll is still within that window | `warning`: the poll loop is stalled |
+
+`version` is the running Pylon release (`dev` for builds without a release
+version) and is omitted when no version is configured. `services` only counts
+the probed services: a service that is down never makes Pylon itself degraded
+or unhealthy. Watch it through `pylon_service_up` instead.
+
+## Pylon metrics
+
+`GET /metrics` serves Prometheus metrics on a separate plain-HTTP listener,
+off by default. Enable it with `--metrics-addr` (environment
+`PYLON_METRICS_ADDR`), for example `--metrics-addr 127.0.0.1:9464`. It has no
+TLS and no authentication, so bind it to a loopback or VPN-only address. That
+listener serves only `/metrics` (anything else is `404`); the public and
+mutual TLS listeners do not serve it. Startup fails if the address cannot be
+bound.
+
+| Metric | Type | Meaning |
+|--------|------|---------|
+| `pylon_service_up{service}` | gauge | 1 when the last probe of the service connected, else 0. Removed services disappear. |
+| `pylon_probe_duration_seconds` | histogram | Duration of each background probe (polls and `?wait=true` writes; not `POST /api/admin/services/probe`) |
+| `pylon_probe_errors_total{service}` | counter | Probes that failed: unreachable, unexpected status or invalid manifest |
+| `pylon_poll_last_completed_timestamp_seconds` | gauge | Unix time the last full poll completed; 0 before the first |
+| `pylon_database_up` | gauge | 1 when the registry database answered a ping at scrape time, else 0 |
+| `pylon_build_info{version}` | gauge | Always 1, labelled with the running release |
+
+`service` is the advertised service name, or the service record ID when the
+service has none yet; a name shared by several records gets `#<id>` appended
+for all but the first. The standard `go_*` and `process_*` metrics are also
+exported.
 
 ## Runtime store
 
@@ -166,6 +206,7 @@ seeded ones back.
 |----------|------------|----------------|
 | Public HTTP (`--bind`, `--port`) | always | OIDC bearer JWT, except `/v1/health`, `/api/discovery` and, with `--local-auth`, the [sign-in endpoints](local-auth.md) |
 | Mutual TLS | `--mtls-addr`, or `--mtls-port` on `--bind` | Client certificate chaining to `--mtls-ca-cert` (alias `--mtls-client-ca`), except `/v1/health` |
+| Metrics (plain HTTP) | `--metrics-addr` / `PYLON_METRICS_ADDR` (empty disables) | None; serves only `GET /metrics` |
 
 The mutual TLS listener also needs `--mtls-cert` and `--mtls-key`; renewed
 files are picked up without a restart. It requires TLS 1.2 or later and a

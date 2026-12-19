@@ -28,6 +28,8 @@ type ServerConfig struct {
 	Admin *Admin
 	// Version is reported by GET /v1/health when non-empty. Optional.
 	Version string
+	// DB is pinged by the GET /v1/health database check. Optional.
+	DB Pinger
 }
 
 // NewServer creates and configures the HTTP server.
@@ -59,13 +61,28 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	}
 
 	// Unauthenticated on the public listener
-	mux.HandleFunc("GET /v1/health", HandleHealth(cfg.Version))
+	mux.Handle("GET /v1/health", NewHealth(cfg.Version, cfg.DB, cfg.Registry))
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
 
 	return mux
+}
+
+// NewMetricsServer creates the plain-HTTP Prometheus listener on addr. It
+// serves only GET /metrics, without authentication, and 404 for anything
+// else; it is meant for a loopback or VPN-only address.
+func NewMetricsServer(addr string, m *Metrics) (*http.Server, error) {
+	if addr == "" {
+		return nil, fmt.Errorf("metrics address is required")
+	}
+	if m == nil {
+		return nil, fmt.Errorf("metrics are required")
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", m.Handler())
+	return newHTTPServer(addr, mux), nil
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
@@ -135,5 +152,21 @@ func ListenAndServe(srv *http.Server) error {
 		return fmt.Errorf("listen %s: %w", srv.Addr, err)
 	}
 	log.Info("pylon listening", "addr", ln.Addr())
+	return srv.Serve(ln)
+}
+
+// ListenMetrics binds the metrics server's address, so that a bad address
+// fails startup before any listener serves.
+func ListenMetrics(srv *http.Server) (net.Listener, error) {
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen metrics %s: %w", srv.Addr, err)
+	}
+	return ln, nil
+}
+
+// ServeMetrics serves the metrics server on ln.
+func ServeMetrics(srv *http.Server, ln net.Listener) error {
+	log.Info("pylon metrics listening", "addr", ln.Addr())
 	return srv.Serve(ln)
 }

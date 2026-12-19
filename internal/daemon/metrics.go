@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// Metrics exposes Pylon's Prometheus metrics. It observes probes as the
+// registry's ProbeObserver and reads service and database state on each
+// scrape.
+type Metrics struct {
+	reg           *prometheus.Registry
+	probeDuration prometheus.Histogram
+	probeErrors   *prometheus.CounterVec
+}
+
+var _ ProbeObserver = (*Metrics)(nil)
+
+// NewMetrics creates the metrics. db and registry may be nil, which leaves out
+// pylon_database_up and the per-service and poll metrics respectively.
+func NewMetrics(version string, db Pinger, registry *Registry) *Metrics {
+	m := &Metrics{
+		reg: prometheus.NewRegistry(),
+		probeDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "pylon_probe_duration_seconds",
+			Help:    "Duration of service health probes.",
+			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10},
+		}),
+		probeErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "pylon_probe_errors_total",
+			Help: "Service health probes that failed (unreachable, unexpected status or invalid manifest).",
+		}, []string{"service"}),
+	}
+	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "pylon_build_info",
+		Help: "Always 1; labelled with the running Pylon version.",
+	}, []string{"version"})
+	if version == "" {
+		version = "unknown"
+	}
+	buildInfo.WithLabelValues(version).Set(1)
+
+	m.reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		buildInfo,
+		m.probeDuration,
+		m.probeErrors,
+		&stateCollector{db: db, registry: registry},
+	)
+	return m
+}
+
+// ObserveProbe records a cached probe.
+func (m *Metrics) ObserveProbe(service string, d time.Duration, res domain.ProbeResult) {
+	m.probeDuration.Observe(d.Seconds())
+	if res.Error != "" || !res.Connected {
+		m.probeErrors.WithLabelValues(service).Inc()
+	} else {
+		// Make the series exist at 0 so rate() works from the first error.
+		m.probeErrors.WithLabelValues(service)
+	}
+}
+
+// Handler serves the metrics in the Prometheus exposition format.
+func (m *Metrics) Handler() http.Handler {
+	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{Registry: m.reg})
+}
+
+var (
+	serviceUpDesc = prometheus.NewDesc("pylon_service_up",
+		"Whether the last probe of the service connected (1) or not (0).", []string{"service"}, nil)
+	databaseUpDesc = prometheus.NewDesc("pylon_database_up",
+		"Whether the registry database answered a ping (1) or not (0).", nil, nil)
+	lastPollDesc = prometheus.NewDesc("pylon_poll_last_completed_timestamp_seconds",
+		"Unix time the last full poll of all services completed; 0 before the first.", nil, nil)
+)
+
+// stateCollector reports current state at scrape time, so removed services
+// disappear with no bookkeeping.
+type stateCollector struct {
+	db       Pinger
+	registry *Registry
+}
+
+func (c *stateCollector) Describe(ch chan<- *prometheus.Desc) {
+	if c.registry != nil {
+		ch <- serviceUpDesc
+		ch <- lastPollDesc
+	}
+	if c.db != nil {
+		ch <- databaseUpDesc
+	}
+}
+
+func (c *stateCollector) Collect(ch chan<- prometheus.Metric) {
+	if c.registry != nil {
+		for _, s := range c.registry.ServiceStatuses() {
+			ch <- prometheus.MustNewConstMetric(serviceUpDesc, prometheus.GaugeValue, boolValue(s.Connected), s.Name)
+		}
+		var last float64
+		if t := c.registry.PollStatus().LastPoll; !t.IsZero() {
+			last = float64(t.UnixNano()) / 1e9
+		}
+		ch <- prometheus.MustNewConstMetric(lastPollDesc, prometheus.GaugeValue, last)
+	}
+	if c.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+		defer cancel()
+		ch <- prometheus.MustNewConstMetric(databaseUpDesc, prometheus.GaugeValue, boolValue(c.db.Ping(ctx) == nil))
+	}
+}
+
+func boolValue(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}

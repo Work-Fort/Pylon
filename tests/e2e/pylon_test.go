@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,12 +77,124 @@ func TestHealth(t *testing.T) {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
 
-	var body map[string]string
+	var body struct {
+		Status string `json:"status"`
+		Checks []struct {
+			Name     string `json:"name"`
+			Severity string `json:"severity"`
+		} `json:"checks"`
+	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
-	if body["status"] != "healthy" {
-		t.Fatalf("expected status=healthy, got %q", body["status"])
+	if body.Status != "healthy" {
+		t.Fatalf("expected status=healthy, got %q", body.Status)
+	}
+	checks := map[string]string{}
+	for _, c := range body.Checks {
+		checks[c.Name] = c.Severity
+	}
+	if checks["database"] != "ok" || checks["prober"] != "ok" {
+		t.Fatalf("checks = %v, want database and prober ok", checks)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsAddr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr, harness.WithArgs("--metrics-addr", metricsAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	// The main listener does not serve metrics publicly.
+	mainResp, err := http.Get(fmt.Sprintf("http://%s/metrics", addr))
+	if err != nil {
+		t.Fatalf("GET main /metrics: %v", err)
+	}
+	mainResp.Body.Close()
+	if mainResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("main listener GET /metrics = %d, want 401", mainResp.StatusCode)
+	}
+
+	var resp *http.Response
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err = http.Get(fmt.Sprintf("http://%s/metrics", metricsAddr))
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"pylon_build_info{", "pylon_database_up 1", "pylon_poll_last_completed_timestamp_seconds"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+
+	other, err := http.Get(fmt.Sprintf("http://%s/v1/health", metricsAddr))
+	if err != nil {
+		t.Fatalf("GET metrics-listener /v1/health: %v", err)
+	}
+	other.Body.Close()
+	if other.StatusCode != http.StatusNotFound {
+		t.Errorf("metrics listener GET /v1/health = %d, want 404", other.StatusCode)
+	}
+}
+
+func TestMetricsDisabledByDefault(t *testing.T) {
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metricsAddr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := harness.StartDaemon(pylonBin, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	if conn, err := net.DialTimeout("tcp", metricsAddr, time.Second); err == nil {
+		conn.Close()
+		t.Fatalf("something listens on %s without --metrics-addr", metricsAddr)
+	}
+}
+
+func TestMetricsAddrBindFailure(t *testing.T) {
+	addr, err := harness.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	d, err := harness.StartDaemon(pylonBin, addr, harness.WithArgs("--metrics-addr", ln.Addr().String()))
+	if err == nil {
+		d.Stop()
+		t.Fatal("daemon started although --metrics-addr is in use")
 	}
 }
 

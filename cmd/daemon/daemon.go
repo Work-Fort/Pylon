@@ -44,6 +44,7 @@ type runOptions struct {
 	jwksCacheFile string
 	pollInterval  string
 	probeTimeout  string
+	metricsAddr   string
 
 	localAuth      bool
 	dbPath         string
@@ -111,6 +112,7 @@ func NewCmd() *cobra.Command {
 					}
 				}
 			}
+			fromViper(&opts.metricsAddr, "metrics-addr")
 			fromViper(&opts.dbPath, "db-path", "db")
 			fromViper(&opts.bootstrapAdmin, "bootstrap-admin")
 			fromViper(&opts.mtlsAddr, "mtls-addr")
@@ -155,6 +157,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.jwksCacheFile, "jwks-cache-file", "", "Optional file path for persisting fetched JWKS across issuer outages")
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
+	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
@@ -329,6 +332,8 @@ func run(opts runOptions) error {
 	}
 
 	registry := pylonDaemon.NewRegistry(prober, nil)
+	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
+	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, bootstrap)
 	if err := admin.Load(daemonCtx); err != nil {
 		return err
@@ -348,6 +353,7 @@ func run(opts runOptions) error {
 		Public:    auth.public,
 		Admin:     admin,
 		Version:   opts.version,
+		DB:        store,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
@@ -376,6 +382,20 @@ func run(opts runOptions) error {
 		}
 		servers = append(servers, mtlsSrv)
 		serve = append(serve, pylonDaemon.ListenAndServeTLS)
+	}
+
+	if opts.metricsAddr != "" {
+		metricsSrv, err := pylonDaemon.NewMetricsServer(opts.metricsAddr, metrics)
+		if err != nil {
+			return fmt.Errorf("create metrics server: %w", err)
+		}
+		// Bind now: an unusable address fails startup before anything serves.
+		metricsLn, err := pylonDaemon.ListenMetrics(metricsSrv)
+		if err != nil {
+			return err
+		}
+		servers = append(servers, metricsSrv)
+		serve = append(serve, func(s *http.Server) error { return pylonDaemon.ServeMetrics(s, metricsLn) })
 	}
 
 	go registry.Start(daemonCtx, pollInterval)

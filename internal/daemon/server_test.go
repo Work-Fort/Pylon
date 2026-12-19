@@ -4,8 +4,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -213,11 +215,79 @@ func TestServer_HealthReportsVersion(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rr.Code)
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 	if body["status"] != "healthy" || body["version"] != "v9.8.7" {
 		t.Errorf("body = %v, want status healthy and version v9.8.7", body)
+	}
+}
+
+func TestServer_MainListenerDoesNotServeMetrics(t *testing.T) {
+	reg := NewRegistry(&nopProber{}, nil)
+	srv, err := NewServer(ServerConfig{Registry: reg, Validator: &stubTokenValidator{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /metrics = %d, want 401 (not public)", rr.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer valid-oidc-jwt")
+	rr = httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("authenticated GET /metrics = %d, want 404", rr.Code)
+	}
+}
+
+func TestMetricsServer_ServesOnlyMetrics(t *testing.T) {
+	reg := NewRegistry(&nopProber{}, nil)
+	srv, err := NewMetricsServer("127.0.0.1:0", NewMetrics("v1.0.0", nil, reg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /metrics = %d, want 200", rr.Code)
+	}
+	if !strings.Contains(rr.Body.String(), `pylon_build_info{version="v1.0.0"} 1`) {
+		t.Errorf("body lacks build info:\n%s", rr.Body.String())
+	}
+	for _, path := range []string{"/v1/health", "/api/services", "/api/discovery", "/"} {
+		rr := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", path, rr.Code)
+		}
+	}
+}
+
+func TestNewMetricsServer_RequiresAddrAndMetrics(t *testing.T) {
+	m := NewMetrics("", nil, nil)
+	if _, err := NewMetricsServer("", m); err == nil {
+		t.Error("empty address: want error")
+	}
+	if _, err := NewMetricsServer("127.0.0.1:0", nil); err == nil {
+		t.Error("nil metrics: want error")
+	}
+}
+
+func TestListenMetrics_BindFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv, err := NewMetricsServer(ln.Addr().String(), NewMetrics("", nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListenMetrics(srv); err == nil {
+		t.Fatal("want bind error for an address in use")
 	}
 }
