@@ -1,0 +1,112 @@
+---
+name: pylon-daemon
+description: Run and operate pylon daemon: flags, PYLON_* env and YAML config, OIDC vs --local-auth, mTLS listener, --db, --metrics-addr, GET /v1/health (200/218/503) and Prometheus metric names.
+---
+
+# Running `pylon daemon`
+
+## 1. Configuration sources
+
+Precedence: command-line flag > `PYLON_*` environment variable > YAML config file > default.
+
+- Env names: `PYLON_` + upper-cased flag with `-` replaced by `_` (`--mtls-ca-cert` -> `PYLON_MTLS_CA_CERT`).
+- Config file: `--config <file>`, else `$XDG_CONFIG_HOME/pylon/config.yaml` (`~/.config/pylon/config.yaml`) if it exists.
+  Keys are the flag names (`oidc-issuer: ...`).
+- Logs: JSON to `$XDG_STATE_HOME/pylon/debug.log` (`~/.local/state/pylon/debug.log`) unless `--log-stderr`.
+  `-l/--log-level`: `disabled`, `debug` (default), `info`, `warn`, `error`.
+
+## 2. Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--bind` | `127.0.0.1` | Bind address of the main (bearer) listener. |
+| `--port` | `18000` | Main listener port. |
+| `--fort-name` | | Fort display name in `/api/discovery` (seed only, see section 3). |
+| `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
+| `--oidc-client-id` | | Public client ID advertised to Scope; required unless `--local-auth`. |
+| `--oidc-audiences` | | Extra accepted JWT audiences (CSV). |
+| `--oidc-scopes` | `openid,profile,email,groups` | Scopes advertised in discovery. |
+| `--oidc-ca-cert` | | PEM CA bundle for OIDC discovery/JWKS. |
+| `--probe-ca-cert` | `--oidc-ca-cert` | PEM CA bundle for HTTPS service probes. |
+| `--jwks-cache-file` | | Persist fetched JWKS across issuer outages. |
+| `--poll-interval` | `10s` | Service polling interval (seed only). |
+| `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
+| `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
+| `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
+| `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. |
+| `--bootstrap-admin` | | CSV of permanent super admins: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. |
+| `--mtls-port` | `0` | mTLS listener port on `--bind` (0 disables). |
+| `--mtls-addr` | | mTLS listen address, overriding `--bind`/`--mtls-port`. |
+| `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
+| `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
+| `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
+
+`--local-auth` cannot be combined with `--oidc-issuer` or `--oidc-client-id`. Durations must be positive Go durations.
+
+## 3. Seeding and the database
+
+The first start on an empty database seeds it from the startup configuration: services, `fort-name`,
+`poll-interval`, `probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those
+values**; change them through the management API (`pylon skills show pylon-admin`).
+
+Startup services come from the `services:` list in YAML (`url`, `probe_url`, `health_path`, `name`, `label`, `route`,
+`display`, `commands_path`) or from `PYLON_SERVICES`, a CSV of `<url>[|<probe_url>[|<health_path>[|<name>]]]`.
+
+## 4. Listeners
+
+- **Main**: `--bind:--port`. Bearer JWT on everything except `GET /v1/health`, `GET /api/discovery` and the
+  `--local-auth` OIDC endpoints.
+- **mTLS** (optional): same API, authenticated by client certificate; only `GET /v1/health` is exempt. The caller's
+  identity is `mtls:<name>` for grants. Setting certificate flags without `--mtls-port`/`--mtls-addr` only logs a warning.
+- **Metrics** (optional): `--metrics-addr`, unauthenticated, serves only `GET /metrics`. Keep it on loopback or a
+  private network. A bad address fails startup.
+
+## 5. `GET /v1/health`
+
+Unauthenticated, `Cache-Control: no-store`, computed per request:
+
+| Status | Code | When |
+|---|---|---|
+| `healthy` | `200` | All checks ok. |
+| `degraded` | `218` | A check is `warning`. |
+| `unhealthy` | `503` | A check is `error`. |
+
+```json
+{
+  "status": "healthy",
+  "version": "v0.12.0",
+  "checks": [
+    {"name": "database", "severity": "ok"},
+    {"name": "prober", "severity": "ok", "message": "last poll 3s ago"}
+  ],
+  "services": {"total": 4, "connected": 4}
+}
+```
+
+- `database`: SQLite ping within 2s; failure is `error` (message `ping failed`, detail only in the log).
+- `prober`: `warning` when no poll completed for longer than `2 x poll_interval + probe_timeout`.
+- `services` is informational: registered services being down **never** affects Pylon's own status.
+
+Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.
+
+## 6. Prometheus metrics
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `pylon_build_info` | gauge | `version` | Always 1. |
+| `pylon_service_up` | gauge | `service` | Last probe connected (1) or not (0). |
+| `pylon_database_up` | gauge | | Database answered a ping (1) or not (0). |
+| `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
+| `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
+| `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
+
+Go runtime (`go_*`) and process (`process_*`) collectors are included. `service` is the advertised name, else the
+registration ID.
+
+## 7. Examples
+
+```sh
+pylon daemon --oidc-issuer https://idp.example.com/realms/fort --oidc-client-id workfort-app \
+  --bind 0.0.0.0 --db /data/pylon.db --bootstrap-admin group:fort-admins --metrics-addr 127.0.0.1:9464
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
+```

@@ -1,0 +1,91 @@
+---
+name: pylon-discovery
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path and notification_sounds).
+---
+
+# Pylon Service Discovery
+
+Pylon is a fort's service registry. It probes every registered service's health endpoint on a fixed interval and
+serves the cached result. Clients (Scope, CLIs, agents) ask Pylon where services are instead of hard-coding URLs.
+
+Pylon listens on `127.0.0.1:18000` by default (`--bind`, `--port`). Every response is JSON.
+
+## 1. `GET /api/discovery` (public)
+
+No authentication. Sent with `Access-Control-Allow-Origin: *` and `Cache-Control: no-store`. Tells a client how to
+sign in before it has a token:
+
+```json
+{
+  "fort": "My Fort",
+  "oidc": {
+    "issuer_url": "https://idp.example.com/realms/fort",
+    "client_id": "workfort-app",
+    "scopes": ["openid", "profile", "email", "groups"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `fort` | Display name of the fort (live `fort_name` setting); omitted when empty. |
+| `oidc.issuer_url` | OIDC issuer (`--oidc-issuer`, or Pylon itself with `--local-auth`). |
+| `oidc.client_id` | Public client ID (`--oidc-client-id`; `workfort-app` with `--local-auth`). |
+| `oidc.scopes` | Scopes to request (`--oidc-scopes`; `openid`, `profile`, `offline_access` with `--local-auth`). |
+
+On the mTLS listener this route also needs a client certificate (only `/v1/health` is exempt there).
+
+## 2. `GET /api/services` (any authenticated caller)
+
+Send `Authorization: Bearer <JWT>` on the main listener, or a client certificate on the mTLS listener. Any valid
+caller may read the listing; no role is needed. Without a token the answer is `401` with
+`{"error":"authentication required","discovery_url":"/api/discovery"}` and `WWW-Authenticate: Bearer`; a bad token
+gets `401 {"error":"invalid token"}`.
+
+```sh
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
+```
+
+The body is `{"services": [ServiceEntry, ...]}` in registration order, served from cache (no probe per request).
+
+### ServiceEntry
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Service name from its manifest, else the registered fallback name. |
+| `label` | string | Display label; manifest, else registered label, else registered name. |
+| `route` | string | Scope route; manifest, else registered route, else `/<name>`. |
+| `base_url` | string | The **advertised** URL clients should call (the registered `url`, never the internal probe URL). |
+| `ui` | bool | `true` when `/ui/health` answered `200` (service ships a UI); `false` for `267` or custom health paths. |
+| `connected` | bool | The last probe reached the service and got an accepted answer. |
+| `setup_mode` | bool | Service reports it still needs first-time setup. |
+| `admin_only` | bool | Only admins should see the service in navigation. |
+| `display` | string | Navigation placement, default `nav`. |
+| `ws_paths` | string[] | WebSocket paths the service exposes. |
+| `notification_path` | string? | Optional notification stream path; omitted when unset. |
+| `version` | string? | Service version from its manifest. |
+| `ui_hash` | string? | Hash of the UI bundle, for cache busting. |
+| `commands_path` | string? | Same-service path of the service's command catalog (e.g. `/api/commands`). Resolve it against `base_url`. |
+| `notification_sounds` | map? | Up to 8 `key -> /ui/...` paths of notification sounds, relative to `base_url`. |
+
+Notes:
+
+- When a service goes down, Pylon keeps serving the **last good manifest** fields with `connected: false`, so names
+  and routes stay stable.
+- `commands_path` comes from the manifest, else from the registered fallback; any value failing validation is dropped
+  (it must start with `/`, not `//`, at most 256 bytes, no query, fragment, backslash, whitespace, control characters,
+  `.`/`..`/empty segments or percent-encoded `.`, `/`, `\`).
+- `notification_sounds` keys are 1-32 characters of `[a-z0-9_-]`; values must start with `/ui/`, follow the
+  `commands_path` path rules and not end in `/`. Invalid entries are dropped one by one; more than 8 entries drops the
+  whole map. Pylon forwards paths only and never fetches audio.
+- Fields are omitted, never `null`, when empty (`omitempty`), except `ws_paths` which may be `null`.
+
+## 3. Typical client flow
+
+1. `GET /api/discovery` and sign in with the advertised issuer, client ID and scopes.
+2. `GET /api/services` with the token.
+3. Pick a service by `name`, check `connected`, and call `base_url` (+ `commands_path` etc.).
+
+A Go client is published as `github.com/Work-Fort/Pylon/client/go`.
+
+See also: `pylon skills show pylon-ui-health` (what services must serve), `pylon-admin` (registering services).

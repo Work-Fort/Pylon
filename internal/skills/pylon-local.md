@@ -1,0 +1,85 @@
+---
+name: pylon-local
+description: Set up and run a single-host WorkFort install with Pylon: pylon local-init (database, seed files, flags), pylon daemon --local-auth, and pylon local-secret reset.
+---
+
+# Pylon Single-Host Install (local mode)
+
+On a single host, Pylon is both the service registry and the OIDC provider. Three commands are involved:
+
+1. `pylon local-init` once, as root, before the first daemon start.
+2. `pylon daemon --local-auth --db <db>` to run.
+3. `pylon local-secret reset` to rotate the app's client secret.
+
+`local-init` and `local-secret` log to stderr and never create XDG config/state directories.
+
+## 1. `pylon local-init`
+
+Writes Pylon's database (signing key, local user, admin grant, service registry) and one seed file per consumer at
+`<seed-out>/<consumer>/seed.json` (schema `workfort.local-seed/v1`) for each of `--services` and for `scope`.
+Re-running on an initialized database changes nothing. Seeds are mode `0400` in `0500` directories owned by
+the consumer's UID/GID.
+
+| Flag | Required | Meaning |
+|---|---|---|
+| `--db` | yes | SQLite database path. |
+| `--seed-out` | yes | Directory that receives `<consumer>/seed.json`. |
+| `--issuer` | yes | Token issuer: Pylon's **host-published** URL, loopback only, no path or trailing slash (e.g. `http://127.0.0.1:16180`). |
+| `--jwks-url` | yes | JWKS URL on the **container network** (e.g. `http://pylon:18000/.well-known/jwks.json`). |
+| `--user-name` | yes | OS account name; normalized to `[a-z][a-z0-9-]*`, at most 63 chars. |
+| `--user-display-name` | no | Display name (default `--user-name` as given). |
+| `--services` | yes | Comma-separated subset of `sharkfin, hive, flow, combine`. |
+| `--service-url` | per service | `<service>=<url>` advertised to clients (host-published port). |
+| `--probe-url` | per service | `<service>=<url>` probed by Pylon on the container network. |
+| `--peer-url` | per service except flow | `<service>=<url>` Flow uses to mint keys. |
+| `--worker-scopes` | per service except flow | `<service>=<scope,...>` of worker keys Flow mints. |
+| `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope` and each service. |
+
+Paired flags must name every expected service exactly once; unknown or duplicate entries are rejected.
+
+Seed import rules for consumers (first start only, version gate, `service` must match, refuse to start without
+policy) are documented in the repository's `docs/local-seed-schema.md`.
+
+## 2. `pylon daemon --local-auth`
+
+```sh
+pylon daemon --local-auth --db /data/pylon.db
+```
+
+Also `PYLON_LOCAL_AUTH=true` or `local-auth: true` in the config file. Issuer, audience (`workfort-local`), client ID
+(`workfort-app`), signing key and user come from the database. The daemon refuses to start when the database was not
+initialized by `local-init`, has no client secret, `--oidc-issuer`/`--oidc-client-id` is also set, or the issuer is
+not a loopback `http(s)://<host>[:<port>]`. Other `--oidc-*` flags and `--jwks-cache-file` are ignored.
+
+Extra public endpoints (main listener only, not mTLS):
+
+| Endpoint | Notes |
+|---|---|
+| `GET /.well-known/openid-configuration` | Any address. |
+| `GET /.well-known/jwks.json` | Any address; services fetch it on the container network. |
+| `GET /oauth2/authorize` | Issuer address only (`421` otherwise). Code + PKCE `S256`, client `workfort-app`, `openid` scope. |
+| `POST /oauth2/token` | Issuer address only. Requires `client_secret` in the form body for every grant. |
+
+Tokens are RS256 JWTs valid one hour; refresh tokens (with `offline_access`) are single-use and valid 30 days. The
+local user is always a super admin.
+
+In a container, publish the port on loopback only (e.g. `-p 127.0.0.1:16180:18000`) and never behind a reverse proxy.
+
+## 3. `pylon local-secret reset`
+
+The client secret is 32 random bytes; only Scope's seed holds the plaintext (`oidc.client_secret`), Pylon stores its
+SHA-256. If it is lost or exposed:
+
+```sh
+pylon local-secret reset --db /data/pylon.db --secret-out /out/client-secret --owner <uid>:<gid>
+```
+
+All flags are required. `--secret-out` must not exist (its directory must). The file is mode `0400` with only the
+secret, no newline. Use it only if the command exits 0, and delete it after the app stores the secret. The old secret
+stops working at once (also in a running daemon) and all refresh tokens are revoked.
+
+## 4. Security
+
+Whoever holds the client secret can sign in as the local super admin. Never mount the secret, another consumer's
+seed, Pylon's database or the container engine socket into an agent worker; never print or log the secret. Full
+threat model: `docs/local-auth.md` in the repository.
