@@ -44,7 +44,7 @@ func freeAddr(t *testing.T) string {
 
 func startDaemon(t *testing.T, opts ...harness.DaemonOption) *harness.Daemon {
 	t.Helper()
-	d, err := harness.StartDaemon(pylonBin, freeAddr(t), opts...)
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

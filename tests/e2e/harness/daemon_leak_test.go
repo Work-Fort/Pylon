@@ -14,12 +14,7 @@ func TestDaemonStop_KillsProcessGroup(t *testing.T) {
 		t.Skip("PYLON_BINARY not set; run via 'mise run e2e'")
 	}
 
-	addr, err := FreePort()
-	if err != nil {
-		t.Fatalf("FreePort: %v", err)
-	}
-
-	d, err := StartDaemon(binary, addr)
+	d, err := StartDaemon(binary, "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("StartDaemon: %v", err)
 	}
