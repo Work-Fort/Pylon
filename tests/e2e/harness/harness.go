@@ -3,8 +3,11 @@ package harness
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,11 +106,18 @@ type Daemon struct {
 	stderrFile *os.File // *os.File (not bytes.Buffer) — see hardening notes
 	stub       *OIDCStub
 	issuerURL  string
+	exited     chan struct{} // closed once cmd.Wait returns
+	waitErr    error         // valid after exited is closed
 }
 
 // StartDaemon builds a config file, starts the OIDC stub (unless overridden),
-// and launches the pylon daemon binary as a subprocess. It waits for the
-// daemon to accept TCP connections before returning.
+// and launches the pylon daemon binary as a subprocess. It waits until the
+// daemon answers GET /v1/health with Pylon's health JSON, and fails fast
+// with the daemon's output if the process exits first.
+//
+// Pass an address with port 0 (e.g. "127.0.0.1:0") to let the harness pick
+// the port; it then retries with a fresh port if the daemon loses a bind
+// race. Use Daemon.Addr for the chosen address.
 func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	cfg := &daemonConfig{
 		pollInterval: "10s",
@@ -174,9 +184,6 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	}
 
 	args := []string{
-		"daemon",
-		"--bind", host,
-		"--port", portStr,
 		"--log-level", "disabled",
 		"--poll-interval", cfg.pollInterval,
 	}
@@ -200,18 +207,75 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 
 	args = append(args, cfg.extraArgs...)
 
-	stderrFile, err := os.CreateTemp("", "pylon-e2e-stderr-*")
-	if err != nil {
+	cleanup := func() {
 		os.RemoveAll(xdgDir)
 		stopStub()
-		return nil, fmt.Errorf("create stderr temp file: %w", err)
 	}
 
-	cmd := exec.Command(binary, args...)
-	cmd.Env = append(os.Environ(),
+	env := append(os.Environ(),
 		"XDG_CONFIG_HOME="+filepath.Join(xdgDir, "config"),
 		"XDG_STATE_HOME="+filepath.Join(xdgDir, "state"),
 	)
+
+	// Port "0" means the harness picks the port itself and may retry
+	// with a fresh one if another listener grabbed it between
+	// FreePort and the daemon's bind. A caller-chosen port is used
+	// as-is (the caller may have baked it into state, e.g. a DB).
+	autoPort := portStr == "0"
+	attempts := 1
+	if autoPort {
+		attempts = maxStartAttempts
+	}
+
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		launchAddr := addr
+		if autoPort {
+			picked, err := FreePort()
+			if err != nil {
+				cleanup()
+				return nil, fmt.Errorf("pick free port: %w", err)
+			}
+			launchAddr = picked
+		}
+		_, launchPort, _ := net.SplitHostPort(launchAddr)
+		launchArgs := append([]string{"--bind", host, "--port", launchPort}, args...)
+
+		d, bindConflict, err := launch(binary, launchArgs, env, launchAddr)
+		if err == nil {
+			d.xdgDir = xdgDir
+			d.stub = stub
+			d.issuerURL = issuerURL
+			return d, nil
+		}
+		lastErr = err
+		if !bindConflict {
+			break
+		}
+	}
+	cleanup()
+	return nil, lastErr
+}
+
+// maxStartAttempts bounds port-conflict retries when StartDaemon is
+// asked to pick its own port.
+const maxStartAttempts = 5
+
+// readyTimeout bounds how long launch waits for /v1/health.
+const readyTimeout = 10 * time.Second
+
+// launch starts one daemon process and waits until it answers
+// GET /v1/health with Pylon's JSON body. It fails fast (returning the
+// daemon's output) if the process exits first; bindConflict reports
+// whether that exit was caused by the address already being in use.
+func launch(binary string, args, env []string, addr string) (d *Daemon, bindConflict bool, err error) {
+	stderrFile, err := os.CreateTemp("", "pylon-e2e-stderr-*")
+	if err != nil {
+		return nil, false, fmt.Errorf("create stderr temp file: %w", err)
+	}
+
+	cmd := exec.Command(binary, append([]string{"daemon"}, args...)...)
+	cmd.Env = env
 	// *os.File (not io.MultiWriter) so exec.Cmd does not create a
 	// copy goroutine; Setpgid puts the daemon and any descendants
 	// in a fresh process group; WaitDelay force-closes any inherited
@@ -225,36 +289,83 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 	if err := cmd.Start(); err != nil {
 		stderrFile.Close()
 		os.Remove(stderrFile.Name())
-		os.RemoveAll(xdgDir)
-		stopStub()
-		return nil, fmt.Errorf("start daemon: %w", err)
+		return nil, false, fmt.Errorf("start daemon: %w", err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	d = &Daemon{
+		cmd:        cmd,
+		addr:       addr,
+		stderrFile: stderrFile,
+		exited:     make(chan struct{}),
+	}
+	// Single owner of cmd.Wait: lets readiness detect an early exit
+	// and Stop wait with a timeout without racing a second Wait.
+	go func() {
+		d.waitErr = cmd.Wait()
+		close(d.exited)
+	}()
+
+	discard := func() []byte {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-d.exited
+		out, _ := os.ReadFile(stderrFile.Name())
+		stderrFile.Close()
+		os.Remove(stderrFile.Name())
+		return out
+	}
+
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	healthURL := "http://" + addr + "/v1/health"
+	var lastProbe string
+	deadline := time.Now().Add(readyTimeout)
 	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			return &Daemon{
-				cmd:        cmd,
-				addr:       addr,
-				xdgDir:     xdgDir,
-				stderrFile: stderrFile,
-				stub:       stub,
-				issuerURL:  issuerURL,
-			}, nil
+		select {
+		case <-d.exited:
+			out := discard()
+			return nil, bytes.Contains(out, []byte("address already in use")),
+				fmt.Errorf("daemon exited before becoming ready on %s (%v); output:\n%s", addr, d.waitErr, out)
+		default:
 		}
+
+		probeErr := probeHealth(client, healthURL)
+		if probeErr == nil {
+			// Re-check the process: a healthy answer from a daemon that
+			// has since died (or never bound) is not ours.
+			select {
+			case <-d.exited:
+				continue // reported by the exit branch above
+			default:
+				return d, false, nil
+			}
+		}
+		lastProbe = probeErr.Error()
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	pgid := cmd.Process.Pid
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-	cmd.Wait()
-	stderrFile.Close()
-	os.Remove(stderrFile.Name())
-	os.RemoveAll(xdgDir)
-	stopStub()
-	return nil, fmt.Errorf("daemon did not become ready on %s", addr)
+	out := discard()
+	return nil, false, fmt.Errorf("daemon did not become ready on %s within %s (last probe: %s); output:\n%s",
+		addr, readyTimeout, lastProbe, out)
+}
+
+// probeHealth requires GET /v1/health to answer 200 with Pylon's own
+// health JSON, so an unrelated listener on the same port never passes.
+func probeHealth(client *http.Client, url string) error {
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET /v1/health = %d: %s", resp.StatusCode, bytes.TrimSpace(body))
+	}
+	var h struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &h); err != nil || h.Status != "healthy" {
+		return fmt.Errorf("GET /v1/health returned non-Pylon body: %s", bytes.TrimSpace(body))
+	}
+	return nil
 }
 
 // Addr returns the daemon's listen address.
@@ -308,25 +419,15 @@ func (d *Daemon) Stop() ([]byte, error) {
 	if d.stub != nil {
 		d.stub.Stop()
 	}
-	if d.cmd.Process == nil {
-		var stderrBytes []byte
-		if d.stderrFile != nil {
-			stderrBytes, _ = os.ReadFile(d.stderrFile.Name())
-			d.stderrFile.Close()
-			os.Remove(d.stderrFile.Name())
-		}
-		return stderrBytes, nil
-	}
 	pgid := d.cmd.Process.Pid
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	done := make(chan error, 1)
-	go func() { done <- d.cmd.Wait() }()
 	var waitErr error
 	select {
-	case waitErr = <-done:
+	case <-d.exited:
+		waitErr = d.waitErr
 	case <-time.After(5 * time.Second):
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		<-done
+		<-d.exited
 		waitErr = fmt.Errorf("daemon did not exit after SIGTERM")
 	}
 	var stderrBytes []byte
@@ -341,7 +442,10 @@ func (d *Daemon) Stop() ([]byte, error) {
 
 // --- Helpers ---
 
-// FreePort returns a free TCP address on localhost.
+// FreePort returns a TCP address on localhost that was free when
+// checked. The port is released before returning, so another listener
+// may take it before the caller binds; prefer passing "127.0.0.1:0" to
+// StartDaemon, which retries on a lost bind race.
 func FreePort() (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

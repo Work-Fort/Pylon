@@ -56,14 +56,11 @@ func TestMain(m *testing.M) {
 // --- Tests ---
 
 func TestHealth(t *testing.T) {
-	addr, err := harness.FreePort()
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := harness.StartDaemon(pylonBin, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	resp, err := http.Get(fmt.Sprintf("http://%s/v1/health", addr))
@@ -86,16 +83,13 @@ func TestHealth(t *testing.T) {
 }
 
 func TestDiscovery(t *testing.T) {
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithFortName("example-fort"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	resp, err := http.Get(fmt.Sprintf("http://%s/api/discovery", addr))
@@ -138,14 +132,11 @@ func TestDiscovery(t *testing.T) {
 }
 
 func TestServices_Unauthenticated(t *testing.T) {
-	addr, err := harness.FreePort()
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := harness.StartDaemon(pylonBin, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	resp, err := http.Get(fmt.Sprintf("http://%s/api/services", addr))
@@ -187,17 +178,14 @@ func TestServices_Authenticated(t *testing.T) {
 	}))
 	defer fakeSvc.Close()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServices([]string{fakeSvc.URL}),
 		harness.WithPollInterval("1s"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	// Wait for at least one poll cycle to complete.
@@ -264,11 +252,7 @@ func TestServices_SeparateProbeURL(t *testing.T) {
 	}))
 	defer fakeInternalSvc.Close()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServiceTargets([]harness.ServiceTarget{
 			{
 				URL:      "https://chat.example.com",
@@ -280,6 +264,7 @@ func TestServices_SeparateProbeURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -344,11 +329,7 @@ func TestServices_CustomHealthPath(t *testing.T) {
 	}))
 	defer fakeHeadless.Close()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServiceTargets([]harness.ServiceTarget{
 			{
 				URL:        "https://api.example.com",
@@ -362,6 +343,7 @@ func TestServices_CustomHealthPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -420,11 +402,7 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 		})
 	}))
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServiceTargets([]harness.ServiceTarget{
 			{
 				URL:      "https://nexus.example.com",
@@ -436,6 +414,7 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -491,14 +470,11 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 }
 
 func TestServices_InvalidToken(t *testing.T) {
-	addr, err := harness.FreePort()
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := harness.StartDaemon(pylonBin, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	cases := []struct {
@@ -539,16 +515,13 @@ func TestServices_InvalidToken(t *testing.T) {
 func TestServices_JWKSCacheSurvivesIdPOutage(t *testing.T) {
 	cacheFile := filepath.Join(t.TempDir(), "jwks.json")
 
-	addr1, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d1, err := harness.StartDaemon(pylonBin, addr1,
+	d1, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithJWKSCacheFile(cacheFile),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr1 := d1.Addr()
 
 	token := d1.SignJWT("uuid-alice", "alice", "Alice")
 	deadIssuerURL := d1.IssuerURL()
@@ -584,17 +557,14 @@ func TestServices_JWKSCacheSurvivesIdPOutage(t *testing.T) {
 	d1.StopFatal(t)
 
 	// Start a second daemon pointing at the dead issuer URL with the persisted JWKS cache.
-	addr2, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d2, err := harness.StartDaemon(pylonBin, addr2,
+	d2, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithOIDCIssuerOverride(deadIssuerURL),
 		harness.WithJWKSCacheFile(cacheFile),
 	)
 	if err != nil {
 		t.Fatalf("StartDaemon with dead IdP + cache file: %v", err)
 	}
+	addr2 := d2.Addr()
 	defer d2.StopFatal(t)
 
 	req3, _ := http.NewRequest("GET", fmt.Sprintf("http://%s/api/services", addr2), nil)
@@ -624,17 +594,14 @@ func TestServices_267NoUI(t *testing.T) {
 	}))
 	defer fakeSvc.Close()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServices([]string{fakeSvc.URL}),
 		harness.WithPollInterval("1s"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -691,17 +658,14 @@ func TestServices_Unreachable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServices([]string{"http://" + deadAddr}),
 		harness.WithPollInterval("1s"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -751,17 +715,14 @@ func TestServices_5xxError(t *testing.T) {
 	}))
 	defer fakeSvc.Close()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServices([]string{fakeSvc.URL}),
 		harness.WithPollInterval("1s"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(2 * time.Second)
@@ -830,17 +791,14 @@ func TestServices_Timeout(t *testing.T) {
 		}
 	}()
 
-	addr, err := harness.FreePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := harness.StartDaemon(pylonBin, addr,
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 		harness.WithServices([]string{"http://" + hangAddr}),
 		harness.WithPollInterval("1s"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr := d.Addr()
 	defer d.StopFatal(t)
 
 	time.Sleep(8 * time.Second)
