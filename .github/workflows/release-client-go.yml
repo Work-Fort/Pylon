@@ -8,6 +8,15 @@ on:
     paths:
       - 'client/go/**'
 
+# Serialize runs so two close merges can't compute the same tag or push
+# `latest` out of order. Queued runs are not cancelled; GitHub keeps only the
+# newest pending run, which is safe because each run checks out its own push
+# SHA (a superset of any skipped commit) and tags/checks all commits since the
+# last tag.
+concurrency:
+  group: release-client-go
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
