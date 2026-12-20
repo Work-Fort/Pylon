@@ -65,7 +65,7 @@ type seedPeer struct {
 	BaseURL      string   `json:"base_url"`
 	AdminKey     string   `json:"admin_key,omitempty"`
 	WorkerScopes []string `json:"worker_scopes,omitempty"`
-	// Key is not an admin key: its identity may only start agent runtimes.
+	// Key is not an admin key: its identity may only start and stop agent runtimes.
 	Key string `json:"key,omitempty"`
 }
 

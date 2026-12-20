@@ -100,7 +100,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. In Hive's seed: Flow's runtime API, `http://flow:<port>`. |
 | `peers.<svc>.admin_key` | string | **Only in `flow`'s seed.** Plaintext admin key, the same one seeded into that peer's `flow` identity. Store it as a secret. |
 | `peers.<svc>.worker_scopes` | string[] | **Only in `flow`'s seed.** **Non-empty** scopes Flow sends when minting `local-worker-*` keys on that peer. Owned by the peer's lead. Flow refuses to mint if the list is empty (#scope#4311). |
-| `peers.flow.key` | string | **Only in `hive`'s seed**, and optional. Plaintext `flk_` key, the same one seeded into Flow's `hive` identity. Hive sends it to `POST /v1/runtime/agents/{id}/start`. It is not an admin key. Store it as a secret. |
+| `peers.flow.key` | string | **Only in `hive`'s seed**, and optional. Plaintext `flk_` key, the same one seeded into Flow's `hive` identity. Hive sends it to `POST /v1/runtime/agents/{id}/start` and `/stop`. It is not an admin key. Store it as a secret. |
 | `config` | object | Service-specific settings. Opaque to the schema and empty in v1. |
 
 ### Portable roles
@@ -112,7 +112,7 @@ or encode other services' permission lists.
 |---|---|
 | `super_admin` | Full control, including policy. Only `human` gets it. |
 | `admin` | Service administration, including **minting and revoking agent keys** for non-super-admin identities. Flow's identity gets it. |
-| `agent-runtime` | Starting agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
+| `agent-runtime` | Starting and stopping agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
 | `local-worker` | The standard agent permission set: whatever cluster agents get by default on that service. |
 
 ### Worker policy (#scope#4309)
@@ -140,7 +140,7 @@ hyphens only: `local-worker-wi-<id>` (#scope#4321).
 
 ### Hive to Flow (optional)
 
-Hive starts agent runtimes through Flow's `POST /v1/runtime/agents/{id}/start`. With `--peer-url flow=<url>`,
+Hive starts and stops agent runtimes through Flow's `POST /v1/runtime/agents/{id}/start` and `/stop`. With `--peer-url flow=<url>`,
 `local-init` generates one `flk_` key for this and writes it to two seeds and nowhere else:
 
 ```json
