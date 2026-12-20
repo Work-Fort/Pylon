@@ -162,8 +162,8 @@ in Flow's seed, and in Hive's:
 
 Without the flag, Flow's `identities` and Hive's `peers` stay empty.
 
-Give the flag only if the installed Flow knows the `agent-runtime` role: an older Flow rejects the whole seed because
-of the unknown role and doesn't start. An older Hive ignores `peers.flow`. Pin the Flow, Hive and Pylon versions together.
+Give the flag only with Flow `v0.90.0` or later: Flow `v0.89.0` and older reject the whole seed because of the
+unknown role and don't start. An older Hive ignores `peers.flow`. Pin the Flow, Hive and Pylon versions together.
 
 ### Auth keeper (optional)
 
@@ -184,8 +184,9 @@ and `/seed/auth-keeper/seed.json` has `"service": "auth-keeper"` and:
 `identities` is empty, and it has no `worker_policy` and no `client_secret`. Without the flag there is no such file, and
 Hive's seed doesn't change.
 
-**Hive version:** Hive `v0.57.0` and older refuse a seed with the role `auth-keeper` and don't start. Give the flag only
-with the Hive release that contains `wi_9e76ddb5`.
+**Hive version:** Hive `v0.60.0` or later is required. `v0.59.0` and older (including `v0.58.0`) refuse a seed with the
+role `auth-keeper` and don't start. From Hive `v0.60.0` and Flow `v0.90.0` on, both skip an identity with an unknown
+role and log a warning.
 
 **Handling the key:** the keeper has no database to import the seed into. The orchestrator copies the key once into the
 keeper's private state volume, as a file with mode `0600` that the keeper's user can read, and passes its path as
