@@ -102,6 +102,20 @@ func TestParseRejects(t *testing.T) {
 			f.PeerURLs = append(f.PeerURLs[:1], f.PeerURLs[2:]...)
 			f.WorkerScopes = append(f.WorkerScopes[:1], f.WorkerScopes[2:]...)
 		}, "--auth-keeper needs hive in --services"},
+		{"login keeper owner without the flag", func(f *Flags) { f.Owners = append(f.Owners, "login-keeper=1:1") }, `--owner: unexpected service "login-keeper"`},
+		{"login keeper without owner", func(f *Flags) { f.LoginKeeper = true }, "--owner: missing entry for login-keeper"},
+		{"login keeper without owner, auth keeper with", func(f *Flags) {
+			f.AuthKeeper, f.LoginKeeper, f.Owners = true, true, append(f.Owners, "auth-keeper=1:1")
+		}, "--owner: missing entry for login-keeper"},
+		{"login keeper without hive", func(f *Flags) {
+			f.LoginKeeper, f.Owners = true, append(f.Owners, "login-keeper=1:1")
+			f.Services = "sharkfin,flow,combine"
+			f.ServiceURLs = append(f.ServiceURLs[:1], f.ServiceURLs[2:]...)
+			f.ProbeURLs = append(f.ProbeURLs[:1], f.ProbeURLs[2:]...)
+			f.PeerURLs = append(f.PeerURLs[:1], f.PeerURLs[2:]...)
+			f.WorkerScopes = append(f.WorkerScopes[:1], f.WorkerScopes[2:]...)
+		}, "--login-keeper needs hive in --services"},
+		{"login keeper as a service", func(f *Flags) { f.Services += ",login-keeper" }, `unknown service "login-keeper"`},
 		{"auth keeper as a service", func(f *Flags) { f.Services += ",auth-keeper" }, `unknown service "auth-keeper"`},
 		{"named owner", func(f *Flags) { f.Owners[0] = "pylon=root:root" }, "--owner pylon must be"},
 		{"owner without gid", func(f *Flags) { f.Owners[0] = "pylon=1" }, "--owner pylon must be"},
@@ -150,6 +164,9 @@ func TestNormalizeUsername(t *testing.T) {
 		"scope":                        "user-scope",
 		"auth-keeper":                  "user-auth-keeper",
 		"Auth.Keeper":                  "user-auth-keeper",
+		"login-keeper":                 "user-login-keeper",
+		"Login.Keeper":                 "user-login-keeper",
+		"login-keepers":                "login-keepers",
 		"auth-keepers":                 "auth-keepers",
 		"flowers":                      "flowers",
 		"local-worker":                 "user-local-worker",

@@ -61,7 +61,7 @@ type seedWorkerPolicy struct {
 }
 
 // seedPeer holds AdminKey and WorkerScopes in Flow's seed, and Key in Hive's and
-// the auth keeper's.
+// the keepers'.
 type seedPeer struct {
 	BaseURL      string   `json:"base_url"`
 	AdminKey     string   `json:"admin_key,omitempty"`
@@ -89,7 +89,7 @@ func newKey(service string) string {
 }
 
 // buildSeeds returns one seed for each selected service, one for Scope and, if
-// selected, one for the auth keeper.
+// selected, one for each keeper.
 func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generated time.Time) []seedFile {
 	base := seedFile{
 		Schema:      seedSchema,
@@ -120,10 +120,10 @@ func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generate
 		runtimeKey = newKey(flow)
 	}
 
-	// Parse accepts the auth keeper only if Hive is selected.
-	var keeperKey string
-	if o.authKeeper {
-		keeperKey = newKey(hive)
+	// Each keeper has a key of its own. Parse accepts keepers only if Hive is selected.
+	keeperKeys := make([]string, len(o.keepers))
+	for i := range o.keepers {
+		keeperKeys[i] = newKey(hive)
 	}
 
 	var seeds []seedFile
@@ -146,17 +146,19 @@ func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generate
 		if hiveCallsFlow && svc == hive {
 			s.Peers = map[string]seedPeer{flow: {BaseURL: runtimeURL, Key: runtimeKey}}
 		}
-		if o.authKeeper && svc == hive {
-			s.Identities = append(s.Identities, seedIdentity{
-				Username: authKeeper, Type: "service", DisplayName: "Auth keeper", Role: "auth-keeper", Keys: []string{keeperKey},
-			})
+		if svc == hive {
+			for i, k := range o.keepers {
+				s.Identities = append(s.Identities, seedIdentity{
+					Username: k.name, Type: "service", DisplayName: k.displayName, Role: "auth-keeper", Keys: []string{keeperKeys[i]},
+				})
+			}
 		}
 		seeds = append(seeds, s)
 	}
-	if o.authKeeper {
+	for i, k := range o.keepers {
 		s := base
-		s.Service = authKeeper
-		s.Peers = map[string]seedPeer{hive: {BaseURL: o.peerURLs[hive], Key: keeperKey}}
+		s.Service = k.name
+		s.Peers = map[string]seedPeer{hive: {BaseURL: o.peerURLs[hive], Key: keeperKeys[i]}}
 		seeds = append(seeds, s)
 	}
 	s := base

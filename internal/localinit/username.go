@@ -13,7 +13,7 @@ const (
 )
 
 // reservedUsernames are taken by seeded identities or are names of services.
-var reservedUsernames = []string{pylon, sharkfin, hive, flow, combine, scope, authKeeper}
+var reservedUsernames = []string{pylon, sharkfin, hive, flow, combine, scope, authKeeper, loginKeeper}
 
 // normalizeUsername turns an operating system account name into one that every
 // service accepts: [a-z][a-z0-9-]*, at most 63 characters.
