@@ -185,7 +185,8 @@ and `/seed/auth-keeper/seed.json` has `"service": "auth-keeper"` and:
 Hive's seed doesn't change.
 
 **Hive version:** Hive `v0.60.0` or later is required. `v0.59.0` and older (including `v0.58.0`) refuse a seed with the
-role `auth-keeper` and don't start. From these releases on, Hive and Flow skip an identity with an unknown role and logs a warning.
+role `auth-keeper` and don't start. From Hive `v0.60.0` and Flow `v0.90.0` on, both skip an identity with an unknown
+role and log a warning.
 
 **Handling the key:** the keeper has no database to import the seed into. The orchestrator copies the key once into the
 keeper's private state volume, as a file with mode `0600` that the keeper's user can read, and passes its path as
