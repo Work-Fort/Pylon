@@ -17,7 +17,7 @@ On a single host, Pylon is both the service registry and the OIDC provider. Thre
 
 Writes Pylon's database (signing key, local user, admin grant, service registry) and one seed file per consumer at
 `<seed-out>/<consumer>/seed.json` (schema `workfort.local-seed/v1`) for each of `--services`, for `scope` and, with
-`--auth-keeper`, for `auth-keeper`.
+`--auth-keeper`, for `auth-keeper` and, with `--login-keeper`, for `login-keeper`.
 Re-running on an initialized database changes nothing. Seeds are mode `0400` in `0500` directories owned by
 the consumer's UID/GID.
 
@@ -35,13 +35,14 @@ the consumer's UID/GID.
 | `--peer-url` | per service except flow | `<service>=<url>` Flow uses to mint keys. |
 | `--peer-url flow=<url>` | no | Lets Hive start and stop agent runtimes on Flow: seeds one `flk_` key as Flow's `hive` identity (role `agent-runtime`) and as Hive's `peers.flow`. Needs `hive` and `flow` in `--services`, and Flow `v0.90.0` or later (`v0.89.0` and older refuse to start). No `--worker-scopes flow=`. |
 | `--worker-scopes` | per service except flow | `<service>=<scope,...>` of worker keys Flow mints. |
-| `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope`, each service and, with `--auth-keeper`, `auth-keeper`. |
+| `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope`, each service and, with `--auth-keeper`, `auth-keeper` and, with `--login-keeper`, `login-keeper`. |
 | `--auth-keeper` | no | Boolean. Seeds one `hvk_` key as Hive's `auth-keeper` identity (role `auth-keeper`, limited by Hive to `account:keep`) and as `peers.hive` in `auth-keeper/seed.json`. Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. |
+| `--login-keeper` | no | Boolean, independent of `--auth-keeper`. Seeds a second `hvk_` key, different from the auth keeper's, as Hive's `login-keeper` identity (role `auth-keeper`) and as `peers.hive` in `login-keeper/seed.json`. Needs `hive` in `--services` and `--owner login-keeper=<uid>:<gid>`. The orchestrator sets `HIVE_DEFAULT_LOGIN_KEEPER=login-keeper` on Hive (`v0.70.0` and older ignore it). |
 
 Paired flags must name every expected service exactly once (only `--peer-url flow=` is optional); unknown or duplicate entries are rejected.
 
-Give `--auth-keeper` only with Hive `v0.60.0` or later: `v0.59.0` and older (including `v0.58.0`) refuse the
-seed and don't start. The keeper doesn't import its seed. The orchestrator copies the key once into the keeper's
+Give `--auth-keeper` or `--login-keeper` only with Hive `v0.60.0` or later: `v0.59.0` and older (including `v0.58.0`) refuse the
+seed and don't start. A keeper doesn't import its seed. The orchestrator copies each key once into that keeper's
 private state volume (`0600`, readable by the keeper's user, passed as `HIVE_TOKEN_FILE`), never into the share that
 agents mount, and then deletes the seed volume as usual.
 

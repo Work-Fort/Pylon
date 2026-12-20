@@ -532,3 +532,132 @@ func TestRunWithoutAuthKeeper(t *testing.T) {
 		}
 	}
 }
+
+// withKeepers selects the keepers and hands their seeds to the current user.
+func withKeepers(f Flags, auth, login bool) Flags {
+	f.AuthKeeper, f.LoginKeeper = auth, login
+	for name, on := range map[string]bool{authKeeper: auth, loginKeeper: login} {
+		if on {
+			f.Owners = append(f.Owners, fmt.Sprintf("%s=%d:%d", name, os.Getuid(), os.Getgid()))
+		}
+	}
+	return f
+}
+
+func TestRunKeeperCombinations(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		auth, login bool
+	}{
+		{"neither", false, false},
+		{"auth keeper only", true, false},
+		{"login keeper only", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, logs := testFlags(t), captureLog(t)
+			f = withKeepers(f, tt.auth, tt.login)
+			if err := Run(context.Background(), openStore(t, f.DBPath), parse(t, f)); err != nil {
+				t.Fatal(err)
+			}
+			raw := readSeeds(t, f.SeedOut)
+			for _, k := range []string{authKeeper, loginKeeper} {
+				if data, err := os.ReadFile(filepath.Join(f.SeedOut, k, seedName)); err == nil {
+					raw[k] = data
+				}
+			}
+			want := map[string]string{authKeeper: "Auth keeper", loginKeeper: "Login keeper"}
+			enabled := map[string]bool{authKeeper: tt.auth, loginKeeper: tt.login}
+
+			hiveSeed := decode(t, raw[hive])
+			keys := map[string]string{}
+			var names []string
+			for _, id := range hiveSeed.Identities {
+				names = append(names, id.Username)
+				if display, ok := want[id.Username]; ok {
+					if !enabled[id.Username] || id.Type != "service" || id.DisplayName != display || id.Role != "auth-keeper" || len(id.Keys) != 1 {
+						t.Errorf("hive: unexpected identity %+v", id)
+					}
+					keys[id.Username] = id.Keys[0]
+				}
+			}
+			var wantNames []string
+			wantNames = append(wantNames, flow)
+			for _, k := range []string{authKeeper, loginKeeper} {
+				if enabled[k] {
+					wantNames = append(wantNames, k)
+				}
+			}
+			if !slices.Equal(names, wantNames) {
+				t.Fatalf("hive: identities = %v, want %v", names, wantNames)
+			}
+
+			for _, k := range []string{authKeeper, loginKeeper} {
+				data, seeded := raw[k]
+				if seeded != enabled[k] {
+					t.Fatalf("%s: seeded = %v, want %v", k, seeded, enabled[k])
+				}
+				if !enabled[k] {
+					if _, err := os.Stat(filepath.Join(f.SeedOut, k)); !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("%s got a seed: %v", k, err)
+					}
+					continue
+				}
+				key := keys[k]
+				if !regexp.MustCompile(`^hvk_[0-9a-f]{64}$`).MatchString(key) {
+					t.Errorf("%s: key is not in Hive's format", k)
+				}
+				for path, mode := range map[string]os.FileMode{k: 0o500, filepath.Join(k, seedName): 0o400} {
+					if info, err := os.Stat(filepath.Join(f.SeedOut, path)); err != nil || info.Mode().Perm() != mode {
+						t.Errorf("%s: %v, %v; want mode %o", path, info, err, mode)
+					}
+				}
+				seed := decode(t, data)
+				if seed.Schema != seedSchema || seed.Service != k || seed.OIDC != hiveSeed.OIDC || seed.Human != hiveSeed.Human {
+					t.Errorf("%s: unexpected header, oidc or human", k)
+				}
+				if len(seed.Identities) != 0 || seed.WorkerPolicy != nil || bytes.Contains(data, []byte("client_secret")) {
+					t.Errorf("%s: seed has identities, a worker policy or a client secret", k)
+				}
+				var parsed struct {
+					Peers map[string]map[string]any `json:"peers"`
+				}
+				if err := json.Unmarshal(data, &parsed); err != nil {
+					t.Fatal(err)
+				}
+				if w := map[string]map[string]any{hive: {"base_url": "http://hive:17000", "key": key}}; !reflect.DeepEqual(parsed.Peers, w) {
+					t.Errorf("%s: peers is not just hive with its base_url and its own key", k)
+				}
+				// The key is in Hive's seed and the keeper's own, nowhere else.
+				for c, d := range raw {
+					n := 0
+					if c == hive || c == k {
+						n = 1
+					}
+					if got := bytes.Count(d, []byte(key)); got != n {
+						t.Errorf("%s: seed holds the %s key %d times, want %d", c, k, got, n)
+					}
+				}
+				if strings.Contains(logs.String(), key) {
+					t.Errorf("the %s key was logged", k)
+				}
+				if databaseHolds(t, f.DBPath, key) {
+					t.Errorf("the database holds the %s key", k)
+				}
+			}
+			if tt.auth && tt.login && keys[authKeeper] == keys[loginKeeper] {
+				t.Error("the keepers share a key")
+			}
+			if entries, err := os.ReadDir(f.SeedOut); err != nil || len(entries) != len(raw) {
+				t.Errorf("seed directories = %v, %v; want %d", entries, err, len(raw))
+			}
+			if !tt.login {
+				for c, d := range raw {
+					if bytes.Contains(d, []byte(loginKeeper)) {
+						t.Errorf("%s: seed mentions the login keeper", c)
+					}
+				}
+			}
+		})
+	}
+}

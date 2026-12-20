@@ -15,7 +15,7 @@ prefix=pylon-local-init-test-$$
 db=/data/pylon.db
 services=(sharkfin hive flow combine)
 declare -A owner=([pylon]=10001 [sharkfin]=11001 [hive]=0 [flow]=11003 [combine]=11004 [scope]=11005
-  [auth-keeper]=11006)
+  [auth-keeper]=11006 [login-keeper]=11007)
 
 cleanup() {
   docker rm -f "$prefix-daemon" >/dev/null 2>&1 || true
@@ -34,7 +34,7 @@ for s in "${services[@]}"; do
   [ "$s" = flow ] || args+=(--peer-url "$s=http://$s:8080" --worker-scopes "$s=a:read")
   port=$((port + 1))
 done
-args+=(--peer-url flow=http://flow:8080 --auth-keeper)
+args+=(--peer-url flow=http://flow:8080 --auth-keeper --login-keeper)
 mounts=(-v "$prefix-pylon:/data")
 for c in "${!owner[@]}"; do
   args+=(--owner "$c=${owner[$c]}:${owner[$c]}")
@@ -43,7 +43,7 @@ done
 
 docker run --rm --user 0:0 "${mounts[@]}" "$image" "${args[@]}"
 
-for c in "${services[@]}" scope auth-keeper; do
+for c in "${services[@]}" scope auth-keeper login-keeper; do
   uid=${owner[$c]}
   vol=$prefix-$c:/seed:ro
   got=$(docker run --rm -v "$vol" "$helper" stat -c '%u:%g %a' /seed /seed/seed.json | paste -sd' ')
@@ -65,19 +65,25 @@ runtime_key() { seed_keys "$1" flk; }
 key=$(runtime_key flow)
 [ -n "$key" ] || fail "flow: no key for hive"
 [ "$(runtime_key hive)" = "$key" ] || fail "hive: key for flow differs from the one in flow's seed"
-for c in sharkfin combine scope auth-keeper; do
+for c in sharkfin combine scope auth-keeper login-keeper; do
   [ -z "$(runtime_key "$c")" ] || fail "$c: seed has a flow key"
 done
 
-# Hive and the auth keeper, and nobody else, hold the keeper's key.
-key=$(seed_keys auth-keeper hvk)
-[[ $key =~ ^hvk_[0-9a-f]{64}$ ]] || fail "auth-keeper: want exactly one key for hive"
-hive_keys=$(seed_keys hive hvk)
-grep -qxF "$key" <<<"$hive_keys" || fail "hive: the auth keeper's key is missing"
-for c in sharkfin flow combine scope; do
-  other_keys=$(seed_keys "$c" hvk)
-  ! grep -qxF "$key" <<<"$other_keys" || fail "$c: seed has the auth keeper's key"
+# Hive and each keeper, and nobody else, hold that keeper's key. The keys differ.
+declare -A keeper_key
+for k in auth-keeper login-keeper; do
+  keeper_key[$k]=$(seed_keys "$k" hvk)
+  [[ ${keeper_key[$k]} =~ ^hvk_[0-9a-f]{64}$ ]] || fail "$k: want exactly one key for hive"
+  hive_keys=$(seed_keys hive hvk)
+  grep -qxF "${keeper_key[$k]}" <<<"$hive_keys" || fail "hive: the $k key is missing"
+  for c in sharkfin flow combine scope; do
+    other_keys=$(seed_keys "$c" hvk)
+    ! grep -qxF "${keeper_key[$k]}" <<<"$other_keys" || fail "$c: seed has the $k key"
+  done
 done
+[ "${keeper_key[auth-keeper]}" != "${keeper_key[login-keeper]}" ] || fail "the keepers share a key"
+! grep -qxF "${keeper_key[login-keeper]}" <<<"$(seed_keys auth-keeper hvk)" || fail "auth-keeper: seed has the login keeper's key"
+! grep -qxF "${keeper_key[auth-keeper]}" <<<"$(seed_keys login-keeper hvk)" || fail "login-keeper: seed has the auth keeper's key"
 
 # Opening the database writes to it, so this proves that the image's own user,
 # which the daemon runs as, can use what root created.

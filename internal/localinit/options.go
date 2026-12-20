@@ -17,13 +17,23 @@ import (
 
 // Consumers of seed files. Pylon itself only appears in --owner.
 const (
-	pylon      = "pylon"
-	sharkfin   = "sharkfin"
-	hive       = "hive"
-	flow       = "flow"
-	combine    = "combine"
-	scope      = "scope"
-	authKeeper = "auth-keeper" // optional, see Flags.AuthKeeper
+	pylon       = "pylon"
+	sharkfin    = "sharkfin"
+	hive        = "hive"
+	flow        = "flow"
+	combine     = "combine"
+	scope       = "scope"
+	authKeeper  = "auth-keeper"  // optional, see Flags.AuthKeeper
+	loginKeeper = "login-keeper" // optional, see Flags.LoginKeeper
+)
+
+// keeper is an optional consumer that calls Hive with a key of its own, limited
+// by Hive's auth-keeper role.
+type keeper struct{ name, displayName string }
+
+var (
+	authKeeperSpec  = keeper{authKeeper, "Auth keeper"}
+	loginKeeperSpec = keeper{loginKeeper, "Login keeper"}
 )
 
 var (
@@ -50,6 +60,9 @@ type Flags struct {
 	Owners          []string
 	// AuthKeeper adds a Hive key and a seed for the local auth keeper.
 	AuthKeeper bool
+	// LoginKeeper adds a Hive key and a seed for the local login keeper. It is
+	// independent of AuthKeeper.
+	LoginKeeper bool
 }
 
 type owner struct{ uid, gid int }
@@ -66,12 +79,14 @@ type Options struct {
 	serviceURLs     map[string]string
 	probeURLs       map[string]string
 	owners          map[string]owner
-	authKeeper      bool
+	keepers         []keeper
 }
+
+// Parse accepts the keepers only if Hive is selected.
 
 // Parse validates f without touching the file system.
 func (f Flags) Parse() (Options, error) {
-	o := Options{dbPath: f.DBPath, seedOut: f.SeedOut, issuer: f.Issuer, jwksURL: f.JWKSURL, authKeeper: f.AuthKeeper}
+	o := Options{dbPath: f.DBPath, seedOut: f.SeedOut, issuer: f.Issuer, jwksURL: f.JWKSURL}
 	if f.DBPath == "" {
 		return Options{}, errors.New("--db must not be empty")
 	}
@@ -124,11 +139,19 @@ func (f Flags) Parse() (Options, error) {
 		return Options{}, err
 	}
 	owned := append([]string{pylon, scope}, o.services...)
-	if o.authKeeper {
-		if !slices.Contains(o.services, hive) {
-			return Options{}, errors.New("--auth-keeper needs hive in --services")
+	for _, k := range []struct {
+		on   bool
+		flag string
+		keeper
+	}{{f.AuthKeeper, "--auth-keeper", authKeeperSpec}, {f.LoginKeeper, "--login-keeper", loginKeeperSpec}} {
+		if !k.on {
+			continue
 		}
-		owned = append(owned, authKeeper)
+		if !slices.Contains(o.services, hive) {
+			return Options{}, fmt.Errorf("%s needs hive in --services", k.flag)
+		}
+		o.keepers = append(o.keepers, k.keeper)
+		owned = append(owned, k.name)
 	}
 	if o.owners, err = parsePairs("--owner", f.Owners, owned, parseOwner); err != nil {
 		return Options{}, err
