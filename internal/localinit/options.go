@@ -82,8 +82,6 @@ type Options struct {
 	keepers         []keeper
 }
 
-// Parse accepts the keepers only if Hive is selected.
-
 // Parse validates f without touching the file system.
 func (f Flags) Parse() (Options, error) {
 	o := Options{dbPath: f.DBPath, seedOut: f.SeedOut, issuer: f.Issuer, jwksURL: f.JWKSURL}

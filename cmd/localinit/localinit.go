@@ -23,10 +23,10 @@ func NewCmd() *cobra.Command {
 		Long: `Set up a new single-host install.
 
 Writes Pylon's database and <seed-out>/<consumer>/seed.json for each of
---services, for scope and, with --auth-keeper, for auth-keeper and, with
---login-keeper, for login-keeper. Run it once, as root, before the first start of the
-daemon: it hands every file to the UID and GID given with --owner. Running it
-again on an initialized database changes nothing.`,
+--services and for scope. --auth-keeper and --login-keeper add one for
+auth-keeper and login-keeper. Run it once, as root, before the first start of
+the daemon: it hands every file to the UID and GID given with --owner. Running
+it again on an initialized database changes nothing.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			opts, err := flags.Parse()

@@ -6,8 +6,8 @@ Context: `docs/local-mode-design.md` in the Scope repo (Bootstrap contract, depe
 ## Delivery
 
 `pylon local-init --seed-out /seed/` runs once. It writes one file per consumer to `/seed/<consumer>/seed.json`
-(`sharkfin`, `hive`, `flow`, `combine`, `scope`, with `--auth-keeper`, `auth-keeper` and, with `--login-keeper`, `login-keeper`). Each consumer directory is
-the temporary named volume `workfort-seed-<consumer>`. The orchestrator mounts **only** that volume, read-only, at
+(`sharkfin`, `hive`, `flow`, `combine` and `scope`; `--auth-keeper` adds `auth-keeper`, and `--login-keeper` adds
+`login-keeper`). Each consumer directory is the temporary named volume `workfort-seed-<consumer>`. The orchestrator mounts **only** that volume, read-only, at
 `/seed` in the consumer's container, so **each service parses `/seed/seed.json`**.
 
 Pylon doesn't write a seed for itself. `local-init` writes Pylon's signing key, the local user, the admin grant
@@ -117,7 +117,7 @@ or encode other services' permission lists.
 | `super_admin` | Full control, including policy. Only `human` gets it. |
 | `admin` | Service administration, including **minting and revoking agent keys** for non-super-admin identities. Flow's identity gets it. |
 | `agent-runtime` | Starting and stopping agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
-| `auth-keeper` | Keeping the local ChatGPT account signed in. Hive limits it to `account:keep`. Only the auth keeper's identity in Hive's seed gets it, if `--auth-keeper` is given, and the login keeper's, if `--login-keeper` is given. |
+| `auth-keeper` | Keeping local provider accounts signed in. Hive limits it to `account:keep`. Only the auth keeper's identity in Hive's seed gets it, if `--auth-keeper` is given, and the login keeper's, if `--login-keeper` is given. |
 | `local-worker` | The standard agent permission set: whatever cluster agents get by default on that service. |
 
 ### Worker policy (#scope#4309)
@@ -135,7 +135,7 @@ Either way is fine. Each service lead confirms which one their service uses.
 | Consumer | `identities` | `peers` | Notes |
 |---|---|---|---|
 | `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-wi-<id>` keys through the uniform `POST /v1/api-keys` (#scope#4321). |
-| `hive` | `flow` (`admin`, 1 × `hvk_`); `auth-keeper` (`auth-keeper`, 1 × `hvk_`), optional; `login-keeper` (`auth-keeper`, 1 × `hvk_`), optional | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional) and [Auth keeper](#auth-keeper-optional) and [Login keeper](#login-keeper-optional). |
+| `hive` | `flow` (`admin`, 1 × `hvk_`); `auth-keeper` (`auth-keeper`, 1 × `hvk_`), optional; `login-keeper` (`auth-keeper`, 1 × `hvk_`), optional | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional), [Auth keeper](#auth-keeper-optional) and [Login keeper](#login-keeper-optional). |
 | `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
 | `flow` | `hive` (`agent-runtime`, 1 × `flk_`), optional | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
 | `scope` | — | — | Only `oidc`, with `client_secret`, and `human`. Scope signs in through OIDC and stores no service keys. |
@@ -290,7 +290,7 @@ the stack manifest.
 | `--peer-url` | each of `--services` except `flow` | `peers.<svc>.base_url` in Flow's seed. |
 | `--peer-url flow=<url>` | optional | `peers.flow.base_url` in Hive's seed; also creates the [key for it](#hive-to-flow-optional). Needs both `hive` and `flow` in `--services`. It takes no `--worker-scopes`. |
 | `--worker-scopes` | each of `--services` except `flow` | `peers.<svc>.worker_scopes` in Flow's seed. Must not be empty. |
-| `--owner` | `pylon`, `scope`, each of `--services`, with `--auth-keeper`, `auth-keeper` and, with `--login-keeper`, `login-keeper` | Numeric UID and GID that the files are handed to. |
+| `--owner` | `pylon`, `scope` and each of `--services`; also `auth-keeper` with `--auth-keeper`, and `login-keeper` with `--login-keeper` | Numeric UID and GID that the files are handed to. |
 | `--auth-keeper` | optional, no value | Creates the [auth keeper's key and seed](#auth-keeper-optional). Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. Without it, that `--owner` is an error. |
 | `--login-keeper` | optional, no value | Creates the [login keeper's key and seed](#login-keeper-optional), with or without `--auth-keeper`. Needs `hive` in `--services` and `--owner login-keeper=<uid>:<gid>`. Without it, that `--owner` is an error. |
 
