@@ -55,7 +55,7 @@ again on an initialized database changes nothing.`,
 	f.StringVar(&flags.Services, "services", "", "Comma-separated services: sharkfin, hive, flow, combine (required)")
 	f.StringArrayVar(&flags.ServiceURLs, "service-url", nil, "<service>=<url> advertised to clients, on the host-published port (one for each of --services)")
 	f.StringArrayVar(&flags.ProbeURLs, "probe-url", nil, "<service>=<url> probed by Pylon on the container network (one for each of --services)")
-	f.StringArrayVar(&flags.PeerURLs, "peer-url", nil, "<service>=<url> Flow uses to mint keys (one for each of --services except flow)")
+	f.StringArrayVar(&flags.PeerURLs, "peer-url", nil, "<service>=<url> Flow uses to mint keys (one for each of --services except flow); flow=<url> is optional and lets Hive start agent runtimes on Flow")
 	f.StringArrayVar(&flags.WorkerScopes, "worker-scopes", nil, "<service>=<scope,...> of the worker keys Flow mints (one for each of --services except flow)")
 	f.StringArrayVar(&flags.Owners, "owner", nil, "<consumer>=<uid>:<gid> that runs the consumer (one for pylon, scope and each of --services)")
 	for _, name := range []string{"db", "seed-out", "issuer", "jwks-url", "user-name", "services"} {

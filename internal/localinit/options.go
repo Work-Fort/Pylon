@@ -105,7 +105,15 @@ func (f Flags) Parse() (Options, error) {
 	if o.probeURLs, err = parsePairs("--probe-url", f.ProbeURLs, o.services, parseURL); err != nil {
 		return Options{}, err
 	}
-	if o.peerURLs, err = parsePairs("--peer-url", f.PeerURLs, peers, parseURL); err != nil {
+	// Flow's own entry is optional: it gives Hive a key for Flow's runtime API.
+	peerURLKeys := peers
+	if slices.ContainsFunc(f.PeerURLs, func(item string) bool { return strings.HasPrefix(item, flow+"=") }) {
+		if !slices.Contains(o.services, hive) || !slices.Contains(o.services, flow) {
+			return Options{}, errors.New("--peer-url flow needs both hive and flow in --services")
+		}
+		peerURLKeys = append(slices.Clone(peers), flow)
+	}
+	if o.peerURLs, err = parsePairs("--peer-url", f.PeerURLs, peerURLKeys, parseURL); err != nil {
 		return Options{}, err
 	}
 	if o.workerScopes, err = parsePairs("--worker-scopes", f.WorkerScopes, peers, parseScopes); err != nil {

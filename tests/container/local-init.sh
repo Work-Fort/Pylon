@@ -33,6 +33,7 @@ for s in "${services[@]}"; do
   [ "$s" = flow ] || args+=(--peer-url "$s=http://$s:8080" --worker-scopes "$s=a:read")
   port=$((port + 1))
 done
+args+=(--peer-url flow=http://flow:8080)
 mounts=(-v "$prefix-pylon:/data")
 for c in "${!owner[@]}"; do
   args+=(--owner "$c=${owner[$c]}:${owner[$c]}")
@@ -51,6 +52,17 @@ for c in "${services[@]}" scope; do
   if docker run --rm --user 12000:12000 -v "$vol" "$helper" cat /seed/seed.json >/dev/null 2>&1; then
     fail "another user can read the $c seed"
   fi
+done
+
+# Hive and Flow, and nobody else, hold the key that Hive calls Flow with.
+runtime_key() {
+  docker run --rm -v "$prefix-$1:/seed:ro" "$helper" sed -n 's/.*"\(flk_[0-9a-f]\{64\}\)".*/\1/p' /seed/seed.json
+}
+key=$(runtime_key flow)
+[ -n "$key" ] || fail "flow: no key for hive"
+[ "$(runtime_key hive)" = "$key" ] || fail "hive: key for flow differs from the one in flow's seed"
+for c in sharkfin combine scope; do
+  [ -z "$(runtime_key "$c")" ] || fail "$c: seed has a flow key"
 done
 
 # Opening the database writes to it, so this proves that the image's own user,
