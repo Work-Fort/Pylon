@@ -60,13 +60,16 @@ type seedWorkerPolicy struct {
 	Role            string `json:"role"`
 }
 
+// seedPeer holds AdminKey and WorkerScopes in Flow's seed, and Key in Hive's.
 type seedPeer struct {
 	BaseURL      string   `json:"base_url"`
-	AdminKey     string   `json:"admin_key"`
-	WorkerScopes []string `json:"worker_scopes"`
+	AdminKey     string   `json:"admin_key,omitempty"`
+	WorkerScopes []string `json:"worker_scopes,omitempty"`
+	// Key is not an admin key: its identity may only start and stop agent runtimes.
+	Key string `json:"key,omitempty"`
 }
 
-// newKey returns a random API key in the native format of a peer service.
+// newKey returns a random API key in the native format of service.
 func newKey(service string) string {
 	b := make([]byte, 32)
 	rand.Read(b) //nolint:errcheck // never fails
@@ -75,6 +78,8 @@ func newKey(service string) string {
 		return "sfk_" + hex.EncodeToString(b)
 	case hive:
 		return "hvk_" + hex.EncodeToString(b)
+	case flow:
+		return "flk_" + hex.EncodeToString(b)
 	case combine:
 		return "cbk_" + base64.RawURLEncoding.EncodeToString(b)
 	}
@@ -98,8 +103,18 @@ func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generate
 	peers := map[string]seedPeer{}
 	if slices.Contains(o.services, flow) {
 		for svc, peerURL := range o.peerURLs {
+			if svc == flow {
+				continue // Hive's peer, see below.
+			}
 			peers[svc] = seedPeer{BaseURL: peerURL, AdminKey: newKey(svc), WorkerScopes: o.workerScopes[svc]}
 		}
+	}
+
+	// Parse accepts a peer URL for Flow only if both Hive and Flow are selected.
+	var runtimeKey string
+	runtimeURL, hiveCallsFlow := o.peerURLs[flow]
+	if hiveCallsFlow {
+		runtimeKey = newKey(flow)
 	}
 
 	var seeds []seedFile
@@ -113,6 +128,14 @@ func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generate
 			s.Identities = []seedIdentity{{
 				Username: flow, Type: "service", DisplayName: "Flow", Role: "admin", Keys: []string{peer.AdminKey},
 			}}
+		}
+		if hiveCallsFlow && svc == flow {
+			s.Identities = []seedIdentity{{
+				Username: hive, Type: "service", DisplayName: "Hive", Role: "agent-runtime", Keys: []string{runtimeKey},
+			}}
+		}
+		if hiveCallsFlow && svc == hive {
+			s.Peers = map[string]seedPeer{flow: {BaseURL: runtimeURL, Key: runtimeKey}}
 		}
 		seeds = append(seeds, s)
 	}

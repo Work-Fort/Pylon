@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// flowPeerURL is the optional --peer-url item that gives Hive a key for Flow.
+const flowPeerURL = "flow=http://flow:17200"
+
 // testFlags returns valid flags that hand every file to the current user.
 func testFlags(t *testing.T) Flags {
 	t.Helper()
@@ -66,7 +69,23 @@ func TestParseRejects(t *testing.T) {
 		{"missing probe url", func(f *Flags) { f.ProbeURLs = f.ProbeURLs[:3] }, "--probe-url: missing entry for combine"},
 		{"bad probe url", func(f *Flags) { f.ProbeURLs[0] = "sharkfin=sharkfin:16000" }, "--probe-url sharkfin must be"},
 		{"missing peer url", func(f *Flags) { f.PeerURLs = nil }, "--peer-url: missing entry for sharkfin"},
-		{"flow is not a peer", func(f *Flags) { f.PeerURLs = append(f.PeerURLs, "flow=http://flow:1") }, `unexpected service "flow"`},
+		{"bad flow peer url", func(f *Flags) { f.PeerURLs = append(f.PeerURLs, "flow=flow:17200") }, "--peer-url flow must be"},
+		{"duplicate flow peer url", func(f *Flags) { f.PeerURLs = append(f.PeerURLs, flowPeerURL, flowPeerURL) }, "--peer-url: duplicate entry for flow"},
+		{"flow peer url only", func(f *Flags) { f.PeerURLs = []string{flowPeerURL} }, "--peer-url: missing entry for sharkfin"},
+		{"flow peer url without flow", func(f *Flags) {
+			f.Services, f.PeerURLs = "sharkfin,hive,combine", append(f.PeerURLs, flowPeerURL)
+			f.ServiceURLs = append(f.ServiceURLs[:2], f.ServiceURLs[3])
+			f.ProbeURLs = append(f.ProbeURLs[:2], f.ProbeURLs[3])
+		}, "--peer-url flow needs both hive and flow"},
+		{"flow peer url without hive", func(f *Flags) {
+			f.Services, f.PeerURLs = "sharkfin,flow,combine", append(f.PeerURLs, flowPeerURL)
+			f.ServiceURLs = append(f.ServiceURLs[:1], f.ServiceURLs[2:]...)
+			f.ProbeURLs = append(f.ProbeURLs[:1], f.ProbeURLs[2:]...)
+		}, "--peer-url flow needs both hive and flow"},
+		{"scopes for flow", func(f *Flags) {
+			f.PeerURLs = append(f.PeerURLs, flowPeerURL)
+			f.WorkerScopes = append(f.WorkerScopes, "flow=a:read")
+		}, `--worker-scopes: unexpected service "flow"`},
 		{"missing scopes", func(f *Flags) { f.WorkerScopes = f.WorkerScopes[1:] }, "--worker-scopes: missing entry for sharkfin"},
 		{"empty scopes", func(f *Flags) { f.WorkerScopes[0] = "sharkfin=" }, "--worker-scopes sharkfin"},
 		{"empty scope item", func(f *Flags) { f.WorkerScopes[1] = "hive=role:read,," }, "--worker-scopes hive"},
@@ -140,6 +159,7 @@ func TestNewKey(t *testing.T) {
 	for svc, pattern := range map[string]string{
 		sharkfin: `^sfk_[0-9a-f]{64}$`,
 		hive:     `^hvk_[0-9a-f]{64}$`,
+		flow:     `^flk_[0-9a-f]{64}$`,
 		combine:  `^cbk_[A-Za-z0-9_-]{43}$`,
 	} {
 		a, b := newKey(svc), newKey(svc)

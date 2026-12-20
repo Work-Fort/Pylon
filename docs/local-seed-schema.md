@@ -29,6 +29,8 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 4. **Keys are plaintext in the seed only.** Hash and store them with your normal key path, and never log them.
    The seed volume is read-only and gets deleted. Don't copy the file anywhere. The exception is
    `oidc.client_secret`: Scope needs the plaintext, so it keeps it in secret storage that agent workers can't read.
+   A second exception is `peers.flow` in Hive's seed: Hive may save it in its own data volume, readable only by Hive,
+   because it needs the plaintext key after the seed volume is gone.
 5. **Refuse to start without policy in local mode** (#scope#4314). In local mode, a service that has neither an
    initialized policy nor a valid seed exits non-zero with a clear error. It must never start in an open or
    unauthenticated state.
@@ -94,10 +96,11 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `identities[].role` | string | One of the **portable roles** below, which the service maps to its own built-in role. |
 | `identities[].keys[]` | string | Plaintext keys in the service's **native** format (see Key formats), always encoding 32 random bytes. The service hashes and stores them. |
 | `worker_policy` | object | Any principal whose username starts with `principal_prefix` gets `role` (see below). |
-| `peers` | map | **Outbound** access this service uses to call other services, keyed by service name. Only Flow gets entries in v1. |
-| `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. |
-| `peers.<svc>.admin_key` | string | Plaintext admin key, the same one seeded into that peer's `flow` identity. Store it as a secret. |
-| `peers.<svc>.worker_scopes` | string[] | **Non-empty** scopes Flow sends when minting `local-worker-*` keys on that peer. Owned by the peer's lead. Flow refuses to mint if the list is empty (#scope#4311). |
+| `peers` | map | **Outbound** access this service uses to call other services, keyed by service name. Flow gets an entry for each peer it mints keys on. Hive gets one for `flow`, if `--peer-url flow=` is given. |
+| `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. In Hive's seed: Flow's runtime API, `http://flow:<port>`. |
+| `peers.<svc>.admin_key` | string | **Only in `flow`'s seed.** Plaintext admin key, the same one seeded into that peer's `flow` identity. Store it as a secret. |
+| `peers.<svc>.worker_scopes` | string[] | **Only in `flow`'s seed.** **Non-empty** scopes Flow sends when minting `local-worker-*` keys on that peer. Owned by the peer's lead. Flow refuses to mint if the list is empty (#scope#4311). |
+| `peers.flow.key` | string | **Only in `hive`'s seed**, and optional. Plaintext `flk_` key, the same one seeded into Flow's `hive` identity. Hive sends it to `POST /v1/runtime/agents/{id}/start` and `/stop`. It is not an admin key. Store it as a secret. |
 | `config` | object | Service-specific settings. Opaque to the schema and empty in v1. |
 
 ### Portable roles
@@ -109,6 +112,7 @@ or encode other services' permission lists.
 |---|---|
 | `super_admin` | Full control, including policy. Only `human` gets it. |
 | `admin` | Service administration, including **minting and revoking agent keys** for non-super-admin identities. Flow's identity gets it. |
+| `agent-runtime` | Starting and stopping agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
 | `local-worker` | The standard agent permission set: whatever cluster agents get by default on that service. |
 
 ### Worker policy (#scope#4309)
@@ -126,13 +130,35 @@ Either way is fine. Each service lead confirms which one their service uses.
 | Consumer | `identities` | `peers` | Notes |
 |---|---|---|---|
 | `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-wi-<id>` keys through the uniform `POST /v1/api-keys` (#scope#4321). |
-| `hive` | `flow` (`admin`, 1 × `hvk_`) | — | |
+| `hive` | `flow` (`admin`, 1 × `hvk_`) | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional). |
 | `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
-| `flow` | — | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
+| `flow` | `hive` (`agent-runtime`, 1 × `flk_`), optional | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
 | `scope` | — | — | Only `oidc`, with `client_secret`, and `human`. Scope signs in through OIDC and stores no service keys. |
 
 Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`. Worker identities are named with
 hyphens only: `local-worker-wi-<id>` (#scope#4321).
+
+### Hive to Flow (optional)
+
+Hive starts and stops agent runtimes through Flow's `POST /v1/runtime/agents/{id}/start` and `/stop`. With `--peer-url flow=<url>`,
+`local-init` generates one `flk_` key for this and writes it to two seeds and nowhere else:
+
+```json
+"identities": [
+  {"username": "hive", "type": "service", "display_name": "Hive", "role": "agent-runtime", "keys": ["flk_<64-hex>"]}
+]
+```
+
+in Flow's seed, and in Hive's:
+
+```json
+"peers": {"flow": {"base_url": "http://flow:<port>", "key": "flk_<64-hex>"}}
+```
+
+Without the flag, Flow's `identities` and Hive's `peers` stay empty.
+
+Give the flag only if the installed Flow knows the `agent-runtime` role: an older Flow rejects the whole seed because
+of the unknown role and doesn't start. An older Hive ignores `peers.flow`. Pin the Flow, Hive and Pylon versions together.
 
 ### `worker_scopes` (v1 values)
 
@@ -166,6 +192,8 @@ without touching Pylon or Flow code.
 | Sharkfin | prefix principal (`local-worker-*` member of `group:agent-build`) (#scope#4346) | `group:admin` (`manage_roles`; can't mint `admin`/`super_admin`) | built-in `agent` role via `group:agent-build` |
 | Flow | prefix principal (`local-worker-*`) (#scope#4340) | — (Flow is the minter) | `project:read`, `template:read`, `instance:read`, `work_item:read`, `work_item:write`, `vocabulary:read` |
 
+Flow maps `agent-runtime` (Hive) to `runtime:agents:write` only. The other services don't get this role.
+
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
 ## Pylon `local-init` flags
@@ -185,6 +213,7 @@ pylon local-init \
   --peer-url hive=http://hive:<port> \
   --peer-url combine=http://combine:<port>/api \
   --peer-url sharkfin=http://sharkfin:<port>/api \
+  --peer-url flow=http://flow:<port> \
   --worker-scopes combine=repo:read,repo:write,pr:read,pr:write,issue:read,issue:write \
   --worker-scopes hive=role:read,memory:read,memory:write,task:read,task:write \
   --worker-scopes sharkfin=agent-build \
@@ -202,6 +231,7 @@ the stack manifest.
 | `--service-url` | each of `--services` | The URL Pylon advertises as `base_url`. No two services may share one. |
 | `--probe-url` | each of `--services` | The URL Pylon probes, as in `probe_url` of the service catalog. It is not derived from `--peer-url`. |
 | `--peer-url` | each of `--services` except `flow` | `peers.<svc>.base_url` in Flow's seed. |
+| `--peer-url flow=<url>` | optional | `peers.flow.base_url` in Hive's seed; also creates the [key for it](#hive-to-flow-optional). Needs both `hive` and `flow` in `--services`. It takes no `--worker-scopes`. |
 | `--worker-scopes` | each of `--services` except `flow` | `peers.<svc>.worker_scopes` in Flow's seed. Must not be empty. |
 | `--owner` | `pylon`, `scope` and each of `--services` | Numeric UID and GID that the files are handed to. |
 

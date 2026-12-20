@@ -152,6 +152,9 @@ func TestRunWritesSeedsAndDatabase(t *testing.T) {
 			}
 			continue
 		}
+		if !bytes.Contains(raw[c], []byte(`"peers": {}`)) {
+			t.Errorf("%s: peers is not {}", c)
+		}
 		peer, ok := flowSeed.Peers[c]
 		if !ok || len(s.Identities) != 1 || s.Identities[0].Username != flow || len(s.Identities[0].Keys) != 1 {
 			t.Fatalf("%s: want one flow identity with one key and a peer entry", c)
@@ -328,6 +331,61 @@ func TestRunRefusesDaemonDatabase(t *testing.T) {
 	}
 	if _, err := os.Stat(f.SeedOut); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("seeds were written: %v", err)
+	}
+}
+
+func TestRunWithFlowPeerURL(t *testing.T) {
+	ctx, f, logs := context.Background(), testFlags(t), captureLog(t)
+	f.PeerURLs = append(f.PeerURLs, flowPeerURL)
+	if err := Run(ctx, openStore(t, f.DBPath), parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := readSeeds(t, f.SeedOut)
+	flowSeed, hiveSeed := decode(t, raw[flow]), decode(t, raw[hive])
+	if len(flowSeed.Identities) != 1 || len(flowSeed.Identities[0].Keys) != 1 {
+		t.Fatal("flow: want one identity with one key")
+	}
+	id := flowSeed.Identities[0]
+	key := id.Keys[0]
+	if id.Username != "hive" || id.Type != "service" || id.DisplayName != "Hive" || id.Role != "agent-runtime" {
+		t.Errorf("flow: identity = %s, %s, %s, %s", id.Username, id.Type, id.DisplayName, id.Role)
+	}
+	if !regexp.MustCompile(`^flk_[0-9a-f]{64}$`).MatchString(key) {
+		t.Error("flow: key is not in Flow's format")
+	}
+
+	// Compare the raw object: Hive's peer has no admin key and no scopes.
+	var hiveRaw struct {
+		Peers map[string]map[string]any `json:"peers"`
+	}
+	if err := json.Unmarshal(raw[hive], &hiveRaw); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]map[string]any{flow: {"base_url": "http://flow:17200", "key": key}}; !reflect.DeepEqual(hiveRaw.Peers, want) {
+		t.Error("hive: peers is not just flow with its base_url and the key in flow's seed")
+	}
+	if len(hiveSeed.Identities) != 1 || hiveSeed.Identities[0].Username != flow {
+		t.Error("hive: lost its flow identity")
+	}
+	if _, ok := flowSeed.Peers[flow]; ok || len(flowSeed.Peers) != len(peerServices) {
+		t.Errorf("flow: got %d peers, want only %v", len(flowSeed.Peers), peerServices)
+	}
+
+	for c, data := range raw {
+		want := 0
+		if c == flow || c == hive {
+			want = 1
+		}
+		if n := bytes.Count(data, []byte(key)); n != want {
+			t.Errorf("%s: seed holds the key %d times, want %d", c, n, want)
+		}
+	}
+	if strings.Contains(logs.String(), key) {
+		t.Error("the key was logged")
+	}
+	if databaseHolds(t, f.DBPath, key) {
+		t.Error("the database holds the key")
 	}
 }
 
