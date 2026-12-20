@@ -92,6 +92,17 @@ func TestParseRejects(t *testing.T) {
 		{"duplicate owner", func(f *Flags) { f.Owners = append(f.Owners, "pylon=1:1") }, "--owner: duplicate entry for pylon"},
 		{"missing pylon owner", func(f *Flags) { f.Owners = f.Owners[1:] }, "--owner: missing entry for pylon"},
 		{"unknown owner", func(f *Flags) { f.Owners = append(f.Owners, "nexus=1:1") }, `unexpected service "nexus"`},
+		{"auth keeper owner without the flag", func(f *Flags) { f.Owners = append(f.Owners, "auth-keeper=1:1") }, `--owner: unexpected service "auth-keeper"`},
+		{"auth keeper without owner", func(f *Flags) { f.AuthKeeper = true }, "--owner: missing entry for auth-keeper"},
+		{"auth keeper without hive", func(f *Flags) {
+			f.AuthKeeper, f.Owners = true, append(f.Owners, "auth-keeper=1:1")
+			f.Services = "sharkfin,flow,combine"
+			f.ServiceURLs = append(f.ServiceURLs[:1], f.ServiceURLs[2:]...)
+			f.ProbeURLs = append(f.ProbeURLs[:1], f.ProbeURLs[2:]...)
+			f.PeerURLs = append(f.PeerURLs[:1], f.PeerURLs[2:]...)
+			f.WorkerScopes = append(f.WorkerScopes[:1], f.WorkerScopes[2:]...)
+		}, "--auth-keeper needs hive in --services"},
+		{"auth keeper as a service", func(f *Flags) { f.Services += ",auth-keeper" }, `unknown service "auth-keeper"`},
 		{"named owner", func(f *Flags) { f.Owners[0] = "pylon=root:root" }, "--owner pylon must be"},
 		{"owner without gid", func(f *Flags) { f.Owners[0] = "pylon=1" }, "--owner pylon must be"},
 		{"owner -1", func(f *Flags) { f.Owners[0] = "pylon=4294967295:1" }, "--owner pylon must be"},
@@ -137,6 +148,9 @@ func TestNormalizeUsername(t *testing.T) {
 		"Flow":                         "user-flow",
 		"pylon.":                       "user-pylon",
 		"scope":                        "user-scope",
+		"auth-keeper":                  "user-auth-keeper",
+		"Auth.Keeper":                  "user-auth-keeper",
+		"auth-keepers":                 "auth-keepers",
 		"flowers":                      "flowers",
 		"local-worker":                 "user-local-worker",
 		"local_worker_wi-1":            "user-local-worker-wi-1",

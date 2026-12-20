@@ -5,9 +5,9 @@ Context: `docs/local-mode-design.md` in the Scope repo (Bootstrap contract, depe
 
 ## Delivery
 
-`pylon local-init --seed-out /seed/` runs once. It writes one file per consumer to
-`/seed/<consumer>/seed.json` (`sharkfin`, `hive`, `flow`, `combine`, `scope`). Each consumer directory is the
-temporary named volume `workfort-seed-<consumer>`. The orchestrator mounts **only** that volume, read-only, at
+`pylon local-init --seed-out /seed/` runs once. It writes one file per consumer to `/seed/<consumer>/seed.json`
+(`sharkfin`, `hive`, `flow`, `combine`, `scope` and, with `--auth-keeper`, `auth-keeper`). Each consumer directory is
+the temporary named volume `workfort-seed-<consumer>`. The orchestrator mounts **only** that volume, read-only, at
 `/seed` in the consumer's container, so **each service parses `/seed/seed.json`**.
 
 Pylon doesn't write a seed for itself. `local-init` writes Pylon's signing key, the local user, the admin grant
@@ -31,6 +31,8 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
    `oidc.client_secret`: Scope needs the plaintext, so it keeps it in secret storage that agent workers can't read.
    A second exception is `peers.flow` in Hive's seed: Hive may save it in its own data volume, readable only by Hive,
    because it needs the plaintext key after the seed volume is gone.
+   A third exception is `peers.hive.key` in the auth keeper's seed: the orchestrator copies it once into the keeper's
+   private state volume, see [Auth keeper](#auth-keeper-optional).
 5. **Refuse to start without policy in local mode** (#scope#4314). In local mode, a service that has neither an
    initialized policy nor a valid seed exits non-zero with a clear error. It must never start in an open or
    unauthenticated state.
@@ -96,11 +98,12 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `identities[].role` | string | One of the **portable roles** below, which the service maps to its own built-in role. |
 | `identities[].keys[]` | string | Plaintext keys in the service's **native** format (see Key formats), always encoding 32 random bytes. The service hashes and stores them. |
 | `worker_policy` | object | Any principal whose username starts with `principal_prefix` gets `role` (see below). |
-| `peers` | map | **Outbound** access this service uses to call other services, keyed by service name. Flow gets an entry for each peer it mints keys on. Hive gets one for `flow`, if `--peer-url flow=` is given. |
-| `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. In Hive's seed: Flow's runtime API, `http://flow:<port>`. |
+| `peers` | map | **Outbound** access this service uses to call other services, keyed by service name. Flow gets an entry for each peer it mints keys on. Hive gets one for `flow`, if `--peer-url flow=` is given. The auth keeper gets one for `hive`. |
+| `peers.<svc>.base_url` | URL | Container-network base for the uniform `/v1/api-keys` client: `http://hive:<port>`, `http://combine:<port>/api`, `http://sharkfin:<port>/api`. In Hive's seed: Flow's runtime API, `http://flow:<port>`. In the auth keeper's seed: the same Hive URL as in Flow's. |
 | `peers.<svc>.admin_key` | string | **Only in `flow`'s seed.** Plaintext admin key, the same one seeded into that peer's `flow` identity. Store it as a secret. |
 | `peers.<svc>.worker_scopes` | string[] | **Only in `flow`'s seed.** **Non-empty** scopes Flow sends when minting `local-worker-*` keys on that peer. Owned by the peer's lead. Flow refuses to mint if the list is empty (#scope#4311). |
 | `peers.flow.key` | string | **Only in `hive`'s seed**, and optional. Plaintext `flk_` key, the same one seeded into Flow's `hive` identity. Hive sends it to `POST /v1/runtime/agents/{id}/start` and `/stop`. It is not an admin key. Store it as a secret. |
+| `peers.hive.key` | string | **Only in `auth-keeper`'s seed.** Plaintext `hvk_` key, the same one seeded into Hive's `auth-keeper` identity. It is not an admin key. |
 | `config` | object | Service-specific settings. Opaque to the schema and empty in v1. |
 
 ### Portable roles
@@ -113,6 +116,7 @@ or encode other services' permission lists.
 | `super_admin` | Full control, including policy. Only `human` gets it. |
 | `admin` | Service administration, including **minting and revoking agent keys** for non-super-admin identities. Flow's identity gets it. |
 | `agent-runtime` | Starting and stopping agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
+| `auth-keeper` | Keeping the local ChatGPT account signed in. Hive limits it to `account:keep`. Only the auth keeper's identity in Hive's seed gets it, if `--auth-keeper` is given. |
 | `local-worker` | The standard agent permission set: whatever cluster agents get by default on that service. |
 
 ### Worker policy (#scope#4309)
@@ -130,12 +134,13 @@ Either way is fine. Each service lead confirms which one their service uses.
 | Consumer | `identities` | `peers` | Notes |
 |---|---|---|---|
 | `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-wi-<id>` keys through the uniform `POST /v1/api-keys` (#scope#4321). |
-| `hive` | `flow` (`admin`, 1 × `hvk_`) | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional). |
+| `hive` | `flow` (`admin`, 1 × `hvk_`); `auth-keeper` (`auth-keeper`, 1 × `hvk_`), optional | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional) and [Auth keeper](#auth-keeper-optional). |
 | `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
 | `flow` | `hive` (`agent-runtime`, 1 × `flk_`), optional | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
 | `scope` | — | — | Only `oidc`, with `client_secret`, and `human`. Scope signs in through OIDC and stores no service keys. |
+| `auth-keeper` | — | `hive`: `{base_url, key}` | Optional file, see [Auth keeper](#auth-keeper-optional). No `client_secret`. |
 
-Every service file (not `scope`) includes `oidc`, `human` and `worker_policy`. Worker identities are named with
+Every service file (not `scope` or `auth-keeper`) includes `oidc`, `human` and `worker_policy`. Worker identities are named with
 hyphens only: `local-worker-wi-<id>` (#scope#4321).
 
 ### Hive to Flow (optional)
@@ -159,6 +164,32 @@ Without the flag, Flow's `identities` and Hive's `peers` stay empty.
 
 Give the flag only if the installed Flow knows the `agent-runtime` role: an older Flow rejects the whole seed because
 of the unknown role and doesn't start. An older Hive ignores `peers.flow`. Pin the Flow, Hive and Pylon versions together.
+
+### Auth keeper (optional)
+
+The local auth keeper calls Hive with a key of its own. With `--auth-keeper`, `local-init` generates one `hvk_` key and
+writes it to two seeds and nowhere else. Hive's `identities` get, after the `flow` identity if there is one:
+
+```json
+{"username": "auth-keeper", "type": "service", "display_name": "Auth keeper", "role": "auth-keeper", "keys": ["hvk_<64-hex>"]}
+```
+
+and `/seed/auth-keeper/seed.json` has `"service": "auth-keeper"` and:
+
+```json
+"peers": {"hive": {"base_url": "http://hive:<port>", "key": "hvk_<64-hex>"}}
+```
+
+`base_url` is the value of `--peer-url hive=`. The file has the same owner rules and modes as the others. Its
+`identities` is empty, and it has no `worker_policy` and no `client_secret`. Without the flag there is no such file, and
+Hive's seed doesn't change.
+
+**Hive version:** Hive `v0.57.0` and older refuse a seed with the role `auth-keeper` and don't start. Give the flag only
+with the Hive release that contains `wi_9e76ddb5`.
+
+**Handling the key:** the keeper has no database to import the seed into. The orchestrator copies the key once into the
+keeper's private state volume, as a file with mode `0600` that the keeper's user can read, and passes its path as
+`HIVE_TOKEN_FILE`. It must never put the key into the share that agents mount. Then it deletes the seed volume as usual.
 
 ### `worker_scopes` (v1 values)
 
@@ -192,7 +223,8 @@ without touching Pylon or Flow code.
 | Sharkfin | prefix principal (`local-worker-*` member of `group:agent-build`) (#scope#4346) | `group:admin` (`manage_roles`; can't mint `admin`/`super_admin`) | built-in `agent` role via `group:agent-build` |
 | Flow | prefix principal (`local-worker-*`) (#scope#4340) | — (Flow is the minter) | `project:read`, `template:read`, `instance:read`, `work_item:read`, `work_item:write`, `vocabulary:read` |
 
-Flow maps `agent-runtime` (Hive) to `runtime:agents:write` only. The other services don't get this role.
+Flow maps `agent-runtime` (Hive) to `runtime:agents:write` only, and Hive maps `auth-keeper` to `account:keep` only. The
+other services don't get these roles.
 
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
@@ -233,7 +265,8 @@ the stack manifest.
 | `--peer-url` | each of `--services` except `flow` | `peers.<svc>.base_url` in Flow's seed. |
 | `--peer-url flow=<url>` | optional | `peers.flow.base_url` in Hive's seed; also creates the [key for it](#hive-to-flow-optional). Needs both `hive` and `flow` in `--services`. It takes no `--worker-scopes`. |
 | `--worker-scopes` | each of `--services` except `flow` | `peers.<svc>.worker_scopes` in Flow's seed. Must not be empty. |
-| `--owner` | `pylon`, `scope` and each of `--services` | Numeric UID and GID that the files are handed to. |
+| `--owner` | `pylon`, `scope`, each of `--services` and, with `--auth-keeper`, `auth-keeper` | Numeric UID and GID that the files are handed to. |
+| `--auth-keeper` | optional, no value | Creates the [auth keeper's key and seed](#auth-keeper-optional). Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. Without it, that `--owner` is an error. |
 
 `--services` takes `sharkfin`, `hive`, `flow` and `combine`. Scope isn't listed there, but always gets a seed. An
 unknown service, a duplicate or a missing entry is an error, and nothing is written.
@@ -255,9 +288,10 @@ them**, so give the database a directory of its own. Without this, the daemon co
 ### Username
 
 `human.username` is `--user-name` converted to `[a-z][a-z0-9-]*`, at most 63 characters, because not every service
-accepts names such as `john.doe` (`john-doe`) or `DOMAIN\john` (`domain-john`). If nothing is left, it is
-`local-user`. Service names, including `flow`, and names that start with `local-worker-` get the prefix `user-`. All
-seeds have the same username. Without `--user-display-name`, `human.display_name` is `--user-name` as given.
+accepts names such as `john.doe` (`john-doe`) or `DOMAIN\john` (`domain-john`). If nothing is left, it is `local-user`.
+Service names, including `flow`, the name `auth-keeper`, and names that start with `local-worker-` get the prefix
+`user-`. All seeds have the same username. Without `--user-display-name`, `human.display_name` is `--user-name` as
+given.
 
 ### Reruns
 

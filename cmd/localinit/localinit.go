@@ -23,7 +23,7 @@ func NewCmd() *cobra.Command {
 		Long: `Set up a new single-host install.
 
 Writes Pylon's database and <seed-out>/<consumer>/seed.json for each of
---services and for scope. Run it once, as root, before the first start of the
+--services, for scope and, with --auth-keeper, for auth-keeper. Run it once, as root, before the first start of the
 daemon: it hands every file to the UID and GID given with --owner. Running it
 again on an initialized database changes nothing.`,
 		Args: cobra.NoArgs,
@@ -57,7 +57,8 @@ again on an initialized database changes nothing.`,
 	f.StringArrayVar(&flags.ProbeURLs, "probe-url", nil, "<service>=<url> probed by Pylon on the container network (one for each of --services)")
 	f.StringArrayVar(&flags.PeerURLs, "peer-url", nil, "<service>=<url> Flow uses to mint keys (one for each of --services except flow); flow=<url> is optional and lets Hive start and stop agent runtimes on Flow")
 	f.StringArrayVar(&flags.WorkerScopes, "worker-scopes", nil, "<service>=<scope,...> of the worker keys Flow mints (one for each of --services except flow)")
-	f.StringArrayVar(&flags.Owners, "owner", nil, "<consumer>=<uid>:<gid> that runs the consumer (one for pylon, scope and each of --services)")
+	f.StringArrayVar(&flags.Owners, "owner", nil, "<consumer>=<uid>:<gid> that runs the consumer (one for pylon, scope, each of --services and, with --auth-keeper, auth-keeper)")
+	f.BoolVar(&flags.AuthKeeper, "auth-keeper", false, "Seed a Hive key for the local auth keeper, limited to account:keep; needs hive in --services, --owner auth-keeper=<uid>:<gid> and a Hive newer than v0.57.0 that knows the auth-keeper role (others refuse to start)")
 	for _, name := range []string{"db", "seed-out", "issuer", "jwks-url", "user-name", "services"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {
 			panic(err)

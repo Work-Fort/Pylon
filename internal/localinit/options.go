@@ -17,12 +17,13 @@ import (
 
 // Consumers of seed files. Pylon itself only appears in --owner.
 const (
-	pylon    = "pylon"
-	sharkfin = "sharkfin"
-	hive     = "hive"
-	flow     = "flow"
-	combine  = "combine"
-	scope    = "scope"
+	pylon      = "pylon"
+	sharkfin   = "sharkfin"
+	hive       = "hive"
+	flow       = "flow"
+	combine    = "combine"
+	scope      = "scope"
+	authKeeper = "auth-keeper" // optional, see Flags.AuthKeeper
 )
 
 var (
@@ -47,6 +48,8 @@ type Flags struct {
 	ServiceURLs     []string
 	ProbeURLs       []string
 	Owners          []string
+	// AuthKeeper adds a Hive key and a seed for the local auth keeper.
+	AuthKeeper bool
 }
 
 type owner struct{ uid, gid int }
@@ -63,11 +66,12 @@ type Options struct {
 	serviceURLs     map[string]string
 	probeURLs       map[string]string
 	owners          map[string]owner
+	authKeeper      bool
 }
 
 // Parse validates f without touching the file system.
 func (f Flags) Parse() (Options, error) {
-	o := Options{dbPath: f.DBPath, seedOut: f.SeedOut, issuer: f.Issuer, jwksURL: f.JWKSURL}
+	o := Options{dbPath: f.DBPath, seedOut: f.SeedOut, issuer: f.Issuer, jwksURL: f.JWKSURL, authKeeper: f.AuthKeeper}
 	if f.DBPath == "" {
 		return Options{}, errors.New("--db must not be empty")
 	}
@@ -120,6 +124,12 @@ func (f Flags) Parse() (Options, error) {
 		return Options{}, err
 	}
 	owned := append([]string{pylon, scope}, o.services...)
+	if o.authKeeper {
+		if !slices.Contains(o.services, hive) {
+			return Options{}, errors.New("--auth-keeper needs hive in --services")
+		}
+		owned = append(owned, authKeeper)
+	}
 	if o.owners, err = parsePairs("--owner", f.Owners, owned, parseOwner); err != nil {
 		return Options{}, err
 	}
