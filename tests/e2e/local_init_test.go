@@ -20,7 +20,7 @@ func localInitArgs(t *testing.T, db, out string, services []string) []string {
 	t.Helper()
 	t.Cleanup(func() {
 		// Finished seed directories are 0500, which would stop TempDir's cleanup.
-		for _, c := range append([]string{"scope"}, services...) {
+		for _, c := range append([]string{"scope", "auth-keeper"}, services...) {
 			os.Chmod(filepath.Join(out, c), 0o700)
 		}
 	})
@@ -97,41 +97,47 @@ func TestLocalInit_ThenDaemon(t *testing.T) {
 	call(t, http.DefaultClient, token, "GET", base+"/api/admin/policy/grants", "", http.StatusOK)
 }
 
+// runLocalInit runs local-init with extra arguments in a new directory, which
+// receives data/pylon.db and seed/.
+func runLocalInit(t *testing.T, services []string, extra ...string) (dir, output string, err error) {
+	t.Helper()
+	dir = t.TempDir()
+	args := localInitArgs(t, filepath.Join(dir, "data", "pylon.db"), filepath.Join(dir, "seed"), services)
+	out, err := exec.Command(pylonBin, append(args, extra...)...).CombinedOutput()
+	return dir, string(out), err
+}
+
+type seedFile struct {
+	Service    string
+	Identities []struct {
+		Username, Type, Role string
+		Keys                 []string
+	}
+	Peers map[string]map[string]any
+}
+
+func readSeed(t *testing.T, dir, consumer string) (seed seedFile, raw string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "seed", consumer, "seed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &seed); err != nil {
+		t.Fatal(err)
+	}
+	return seed, string(data)
+}
+
 func TestLocalInit_FlowPeerURL(t *testing.T) {
 	const flowPeer = "--peer-url=flow=http://flow:8080"
-	run := func(t *testing.T, services []string, extra ...string) (dir, output string, err error) {
-		t.Helper()
-		dir = t.TempDir()
-		args := localInitArgs(t, filepath.Join(dir, "data", "pylon.db"), filepath.Join(dir, "seed"), services)
-		out, err := exec.Command(pylonBin, append(args, extra...)...).CombinedOutput()
-		return dir, string(out), err
-	}
-	type seedFile struct {
-		Identities []struct {
-			Username, Type, Role string
-			Keys                 []string
-		}
-		Peers map[string]map[string]any
-	}
-	read := func(t *testing.T, dir, consumer string) (seed seedFile, raw string) {
-		t.Helper()
-		data, err := os.ReadFile(filepath.Join(dir, "seed", consumer, "seed.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(data, &seed); err != nil {
-			t.Fatal(err)
-		}
-		return seed, string(data)
-	}
 	all := []string{"sharkfin", "hive", "flow", "combine"}
 
 	t.Run("given", func(t *testing.T) {
-		dir, output, err := run(t, all, flowPeer)
+		dir, output, err := runLocalInit(t, all, flowPeer)
 		if err != nil {
 			t.Fatalf("local-init: %v\n%s", err, output)
 		}
-		flow, _ := read(t, dir, "flow")
+		flow, _ := readSeed(t, dir, "flow")
 		if len(flow.Identities) != 1 || len(flow.Identities[0].Keys) != 1 {
 			t.Fatal("flow: want one identity with one key")
 		}
@@ -140,12 +146,12 @@ func TestLocalInit_FlowPeerURL(t *testing.T) {
 		if id.Username != "hive" || id.Type != "service" || id.Role != "agent-runtime" || !strings.HasPrefix(key, "flk_") {
 			t.Errorf("flow: identity = %s, %s, %s", id.Username, id.Type, id.Role)
 		}
-		hive, _ := read(t, dir, "hive")
+		hive, _ := readSeed(t, dir, "hive")
 		if peer := hive.Peers["flow"]; len(peer) != 2 || peer["base_url"] != "http://flow:8080" || peer["key"] != key {
 			t.Error("hive: peers.flow is not the base_url and the key in flow's seed")
 		}
 		for _, c := range []string{"sharkfin", "combine", "scope"} {
-			if _, raw := read(t, dir, c); strings.Contains(raw, key) {
+			if _, raw := readSeed(t, dir, c); strings.Contains(raw, key) {
 				t.Errorf("%s: seed holds the key", c)
 			}
 		}
@@ -155,21 +161,21 @@ func TestLocalInit_FlowPeerURL(t *testing.T) {
 	})
 
 	t.Run("omitted", func(t *testing.T) {
-		dir, output, err := run(t, all)
+		dir, output, err := runLocalInit(t, all)
 		if err != nil {
 			t.Fatalf("local-init: %v\n%s", err, output)
 		}
-		if flow, _ := read(t, dir, "flow"); len(flow.Identities) != 0 {
+		if flow, _ := readSeed(t, dir, "flow"); len(flow.Identities) != 0 {
 			t.Error("flow: seed has an identity")
 		}
-		if hive, _ := read(t, dir, "hive"); len(hive.Peers) != 0 {
+		if hive, _ := readSeed(t, dir, "hive"); len(hive.Peers) != 0 {
 			t.Error("hive: seed has a peer")
 		}
 	})
 
 	for _, services := range [][]string{{"sharkfin", "flow"}, {"sharkfin", "hive"}} {
 		t.Run("only "+services[1], func(t *testing.T) {
-			dir, output, err := run(t, services, flowPeer)
+			dir, output, err := runLocalInit(t, services, flowPeer)
 			if err == nil || !strings.Contains(output, "--peer-url flow needs both hive and flow in --services") {
 				t.Errorf("local-init: %v\n%s", err, output)
 			}
@@ -178,4 +184,101 @@ func TestLocalInit_FlowPeerURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLocalInit_AuthKeeper(t *testing.T) {
+	const keeper = "--auth-keeper"
+	owner := fmt.Sprintf("--owner=auth-keeper=%d:%d", os.Getuid(), os.Getgid())
+	all := []string{"sharkfin", "hive", "flow", "combine"}
+
+	for _, tt := range []struct {
+		name       string
+		services   []string
+		extra      []string
+		identities int // in Hive's seed
+	}{
+		{"given", all, nil, 2},
+		{"with flow peer url", all, []string{"--peer-url=flow=http://flow:8080"}, 2},
+		{"without flow", []string{"sharkfin", "hive"}, nil, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, output, err := runLocalInit(t, tt.services, append(tt.extra, keeper, owner)...)
+			if err != nil {
+				t.Fatalf("local-init: %v\n%s", err, output)
+			}
+			hive, _ := readSeed(t, dir, "hive")
+			if len(hive.Identities) != tt.identities {
+				t.Fatalf("hive: %d identities, want %d", len(hive.Identities), tt.identities)
+			}
+			id := hive.Identities[tt.identities-1]
+			if id.Username != "auth-keeper" || id.Type != "service" || id.Role != "auth-keeper" || len(id.Keys) != 1 ||
+				!strings.HasPrefix(id.Keys[0], "hvk_") {
+				t.Fatalf("hive: identity = %s, %s, %s with %d keys", id.Username, id.Type, id.Role, len(id.Keys))
+			}
+			key := id.Keys[0]
+			if _, ok := hive.Peers["flow"]; ok != (len(tt.extra) > 0) {
+				t.Errorf("hive: has peers.flow: %v", ok)
+			}
+			seed, raw := readSeed(t, dir, "auth-keeper")
+			if peer := seed.Peers["hive"]; seed.Service != "auth-keeper" || len(seed.Peers) != 1 || len(peer) != 2 ||
+				peer["base_url"] != "http://hive:8080/api" || peer["key"] != key {
+				t.Error("auth-keeper: peers is not just hive with the base_url and the key in hive's seed")
+			}
+			if len(seed.Identities) != 0 || strings.Contains(raw, "worker_policy") || strings.Contains(raw, "client_secret") {
+				t.Error("auth-keeper: seed has identities, a worker policy or a client secret")
+			}
+			for _, c := range append([]string{"scope"}, tt.services...) {
+				if _, raw := readSeed(t, dir, c); c != "hive" && strings.Contains(raw, key) {
+					t.Errorf("%s: seed holds the key", c)
+				}
+			}
+			if strings.Contains(output, key) {
+				t.Error("local-init printed the key")
+			}
+		})
+	}
+
+	t.Run("omitted", func(t *testing.T) {
+		dir, output, err := runLocalInit(t, all)
+		if err != nil {
+			t.Fatalf("local-init: %v\n%s", err, output)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "seed", "auth-keeper")); !os.IsNotExist(err) {
+			t.Errorf("auth-keeper got a seed: %v", err)
+		}
+		if hive, _ := readSeed(t, dir, "hive"); len(hive.Identities) != 1 || hive.Identities[0].Username != "flow" {
+			t.Error("hive: want only the flow identity")
+		}
+	})
+
+	for _, tt := range []struct {
+		name     string
+		services []string
+		extra    []string
+		want     string
+	}{
+		{"without hive", []string{"sharkfin", "flow"}, []string{keeper, owner}, "--auth-keeper needs hive in --services"},
+		{"without owner", all, []string{keeper}, "--owner: missing entry for auth-keeper"},
+		{"owner without the flag", all, []string{owner}, "--owner: unexpected service"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, output, err := runLocalInit(t, tt.services, tt.extra...)
+			if err == nil || !strings.Contains(output, tt.want) {
+				t.Errorf("local-init: %v\n%s", err, output)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Errorf("wrote %v, %v; want nothing", entries, err)
+			}
+		})
+	}
+
+	t.Run("username collision", func(t *testing.T) {
+		dir, output, err := runLocalInit(t, all, keeper, owner, "--user-name=auth-keeper")
+		if err != nil {
+			t.Fatalf("local-init: %v\n%s", err, output)
+		}
+		if _, raw := readSeed(t, dir, "hive"); !strings.Contains(raw, `"username": "user-auth-keeper"`) {
+			t.Error("the local user did not get the user- prefix")
+		}
+	})
 }

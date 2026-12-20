@@ -12,10 +12,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -405,5 +407,128 @@ func TestRunWithoutFlow(t *testing.T) {
 	}
 	if !bytes.Contains(data, []byte(`"identities": []`)) {
 		t.Error("hive got an identity for a flow that is not installed")
+	}
+}
+
+// withAuthKeeper selects the auth keeper and hands its seed to the current user.
+func withAuthKeeper(f Flags) Flags {
+	f.AuthKeeper = true
+	f.Owners = append(f.Owners, fmt.Sprintf("auth-keeper=%d:%d", os.Getuid(), os.Getgid()))
+	return f
+}
+
+func TestRunWithAuthKeeper(t *testing.T) {
+	onlyHive := func(f *Flags) {
+		f.Services = "hive"
+		f.ServiceURLs, f.ProbeURLs, f.PeerURLs = f.ServiceURLs[1:2], f.ProbeURLs[1:2], f.PeerURLs[1:2]
+		f.WorkerScopes = f.WorkerScopes[1:2]
+		f.Owners = []string{f.Owners[0], f.Owners[2], f.Owners[5]}
+	}
+	for _, tt := range []struct {
+		name       string
+		edit       func(*Flags)
+		seeds      []string
+		identities []string // in Hive's seed
+		hivePeers  int
+	}{
+		{"all services", func(*Flags) {}, consumers, []string{flow, authKeeper}, 0},
+		{"with flow peer url", func(f *Flags) { f.PeerURLs = append(f.PeerURLs, flowPeerURL) }, consumers, []string{flow, authKeeper}, 1},
+		{"without flow", onlyHive, []string{hive, scope}, []string{authKeeper}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, logs := testFlags(t), captureLog(t)
+			tt.edit(&f)
+			f = withAuthKeeper(f)
+			if err := Run(context.Background(), openStore(t, f.DBPath), parse(t, f)); err != nil {
+				t.Fatal(err)
+			}
+			raw := map[string][]byte{}
+			for _, c := range append([]string{authKeeper}, tt.seeds...) {
+				data, err := os.ReadFile(filepath.Join(f.SeedOut, c, seedName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw[c] = data
+			}
+			if entries, err := os.ReadDir(f.SeedOut); err != nil || len(entries) != len(raw) {
+				t.Errorf("seed directories = %v, %v; want %d", entries, err, len(raw))
+			}
+
+			hiveSeed := decode(t, raw[hive])
+			var names []string
+			for _, id := range hiveSeed.Identities {
+				names = append(names, id.Username)
+			}
+			if !slices.Equal(names, tt.identities) {
+				t.Fatalf("hive: identities = %v, want %v", names, tt.identities)
+			}
+			id := hiveSeed.Identities[len(names)-1]
+			if id.Type != "service" || id.DisplayName != "Auth keeper" || id.Role != "auth-keeper" || len(id.Keys) != 1 {
+				t.Fatalf("hive: identity = %s, %s, %s with %d keys", id.Type, id.DisplayName, id.Role, len(id.Keys))
+			}
+			key := id.Keys[0]
+			if !regexp.MustCompile(`^hvk_[0-9a-f]{64}$`).MatchString(key) {
+				t.Error("hive: key is not in Hive's format")
+			}
+			if len(hiveSeed.Peers) != tt.hivePeers {
+				t.Errorf("hive: %d peers, want %d", len(hiveSeed.Peers), tt.hivePeers)
+			}
+
+			for path, want := range map[string]os.FileMode{authKeeper: 0o500, filepath.Join(authKeeper, seedName): 0o400} {
+				info, err := os.Stat(filepath.Join(f.SeedOut, path))
+				if err != nil || info.Mode().Perm() != want {
+					t.Errorf("%s: %v, %v; want mode %o", path, info, err, want)
+				}
+			}
+			keeper := decode(t, raw[authKeeper])
+			if keeper.Schema != seedSchema || keeper.Service != "auth-keeper" || keeper.OIDC != hiveSeed.OIDC || keeper.Human != hiveSeed.Human {
+				t.Error("auth-keeper: unexpected header, oidc or human")
+			}
+			if len(keeper.Identities) != 0 || keeper.WorkerPolicy != nil || bytes.Contains(raw[authKeeper], []byte("client_secret")) {
+				t.Error("auth-keeper: seed has identities, a worker policy or a client secret")
+			}
+			// Compare the raw object: the peer has no admin key and no scopes.
+			var keeperRaw struct {
+				Peers map[string]map[string]any `json:"peers"`
+			}
+			if err := json.Unmarshal(raw[authKeeper], &keeperRaw); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]map[string]any{hive: {"base_url": "http://hive:17000", "key": key}}; !reflect.DeepEqual(keeperRaw.Peers, want) {
+				t.Error("auth-keeper: peers is not just hive with its base_url and the key in hive's seed")
+			}
+
+			for c, data := range raw {
+				want := 0
+				if c == hive || c == authKeeper {
+					want = 1
+				}
+				if n := bytes.Count(data, []byte(key)); n != want {
+					t.Errorf("%s: seed holds the key %d times, want %d", c, n, want)
+				}
+			}
+			if strings.Contains(logs.String(), key) {
+				t.Error("the key was logged")
+			}
+			if databaseHolds(t, f.DBPath, key) {
+				t.Error("the database holds the key")
+			}
+		})
+	}
+}
+
+func TestRunWithoutAuthKeeper(t *testing.T) {
+	f := testFlags(t)
+	captureLog(t)
+	if err := Run(context.Background(), openStore(t, f.DBPath), parse(t, f)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(f.SeedOut, authKeeper)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("auth-keeper got a seed: %v", err)
+	}
+	for c, data := range readSeeds(t, f.SeedOut) {
+		if bytes.Contains(data, []byte(authKeeper)) {
+			t.Errorf("%s: seed mentions the auth keeper", c)
+		}
 	}
 }

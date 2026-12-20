@@ -16,7 +16,8 @@ On a single host, Pylon is both the service registry and the OIDC provider. Thre
 ## 1. `pylon local-init`
 
 Writes Pylon's database (signing key, local user, admin grant, service registry) and one seed file per consumer at
-`<seed-out>/<consumer>/seed.json` (schema `workfort.local-seed/v1`) for each of `--services` and for `scope`.
+`<seed-out>/<consumer>/seed.json` (schema `workfort.local-seed/v1`) for each of `--services`, for `scope` and, with
+`--auth-keeper`, for `auth-keeper`.
 Re-running on an initialized database changes nothing. Seeds are mode `0400` in `0500` directories owned by
 the consumer's UID/GID.
 
@@ -34,9 +35,15 @@ the consumer's UID/GID.
 | `--peer-url` | per service except flow | `<service>=<url>` Flow uses to mint keys. |
 | `--peer-url flow=<url>` | no | Lets Hive start and stop agent runtimes on Flow: seeds one `flk_` key as Flow's `hive` identity (role `agent-runtime`) and as Hive's `peers.flow`. Needs `hive` and `flow` in `--services`, and a Flow version that knows the role (an older one refuses to start). No `--worker-scopes flow=`. |
 | `--worker-scopes` | per service except flow | `<service>=<scope,...>` of worker keys Flow mints. |
-| `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope` and each service. |
+| `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope`, each service and, with `--auth-keeper`, `auth-keeper`. |
+| `--auth-keeper` | no | Boolean. Seeds one `hvk_` key as Hive's `auth-keeper` identity (role `auth-keeper`, limited by Hive to `account:keep`) and as `peers.hive` in `auth-keeper/seed.json`. Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. |
 
 Paired flags must name every expected service exactly once (only `--peer-url flow=` is optional); unknown or duplicate entries are rejected.
+
+Give `--auth-keeper` only with a Hive release that knows the `auth-keeper` role: Hive `v0.57.0` and older refuse the
+seed and don't start. The keeper doesn't import its seed. The orchestrator copies the key once into the keeper's
+private state volume (`0600`, readable by the keeper's user, passed as `HIVE_TOKEN_FILE`), never into the share that
+agents mount, and then deletes the seed volume as usual.
 
 Seed import rules for consumers (first start only, version gate, `service` must match, refuse to start without
 policy) are documented in the repository's `docs/local-seed-schema.md`.
