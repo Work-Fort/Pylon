@@ -33,14 +33,14 @@ the consumer's UID/GID.
 | `--service-url` | per service | `<service>=<url>` advertised to clients (host-published port). |
 | `--probe-url` | per service | `<service>=<url>` probed by Pylon on the container network. |
 | `--peer-url` | per service except flow | `<service>=<url>` Flow uses to mint keys. |
-| `--peer-url flow=<url>` | no | Lets Hive start and stop agent runtimes on Flow: seeds one `flk_` key as Flow's `hive` identity (role `agent-runtime`) and as Hive's `peers.flow`. Needs `hive` and `flow` in `--services`, and a Flow version that knows the role (an older one refuses to start). No `--worker-scopes flow=`. |
+| `--peer-url flow=<url>` | no | Lets Hive start and stop agent runtimes on Flow: seeds one `flk_` key as Flow's `hive` identity (role `agent-runtime`) and as Hive's `peers.flow`. Needs `hive` and `flow` in `--services`, and Flow `v0.90.0` or later (`v0.89.0` and older refuse to start). No `--worker-scopes flow=`. |
 | `--worker-scopes` | per service except flow | `<service>=<scope,...>` of worker keys Flow mints. |
 | `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope`, each service and, with `--auth-keeper`, `auth-keeper`. |
 | `--auth-keeper` | no | Boolean. Seeds one `hvk_` key as Hive's `auth-keeper` identity (role `auth-keeper`, limited by Hive to `account:keep`) and as `peers.hive` in `auth-keeper/seed.json`. Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. |
 
 Paired flags must name every expected service exactly once (only `--peer-url flow=` is optional); unknown or duplicate entries are rejected.
 
-Give `--auth-keeper` only with a Hive release that knows the `auth-keeper` role: Hive `v0.57.0` and older refuse the
+Give `--auth-keeper` only with Hive `v0.60.0` or later: `v0.59.0` and older (including `v0.58.0`) refuse the
 seed and don't start. The keeper doesn't import its seed. The orchestrator copies the key once into the keeper's
 private state volume (`0600`, readable by the keeper's user, passed as `HIVE_TOKEN_FILE`), never into the share that
 agents mount, and then deletes the seed volume as usual.

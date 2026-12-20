@@ -55,10 +55,10 @@ again on an initialized database changes nothing.`,
 	f.StringVar(&flags.Services, "services", "", "Comma-separated services: sharkfin, hive, flow, combine (required)")
 	f.StringArrayVar(&flags.ServiceURLs, "service-url", nil, "<service>=<url> advertised to clients, on the host-published port (one for each of --services)")
 	f.StringArrayVar(&flags.ProbeURLs, "probe-url", nil, "<service>=<url> probed by Pylon on the container network (one for each of --services)")
-	f.StringArrayVar(&flags.PeerURLs, "peer-url", nil, "<service>=<url> Flow uses to mint keys (one for each of --services except flow); flow=<url> is optional and lets Hive start and stop agent runtimes on Flow")
+	f.StringArrayVar(&flags.PeerURLs, "peer-url", nil, "<service>=<url> Flow uses to mint keys (one for each of --services except flow); flow=<url> is optional, needs Flow v0.90.0 or later (older releases refuse to start) and lets Hive start and stop agent runtimes on Flow")
 	f.StringArrayVar(&flags.WorkerScopes, "worker-scopes", nil, "<service>=<scope,...> of the worker keys Flow mints (one for each of --services except flow)")
 	f.StringArrayVar(&flags.Owners, "owner", nil, "<consumer>=<uid>:<gid> that runs the consumer (one for pylon, scope, each of --services and, with --auth-keeper, auth-keeper)")
-	f.BoolVar(&flags.AuthKeeper, "auth-keeper", false, "Seed a Hive key for the local auth keeper, limited to account:keep; needs hive in --services, --owner auth-keeper=<uid>:<gid> and a Hive newer than v0.57.0 that knows the auth-keeper role (others refuse to start)")
+	f.BoolVar(&flags.AuthKeeper, "auth-keeper", false, "Seed a Hive key for the local auth keeper, limited to account:keep; needs hive in --services, --owner auth-keeper=<uid>:<gid> and Hive v0.60.0 or later (older releases refuse to start)")
 	for _, name := range []string{"db", "seed-out", "issuer", "jwks-url", "user-name", "services"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {
 			panic(err)
