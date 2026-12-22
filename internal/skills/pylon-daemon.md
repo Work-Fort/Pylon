@@ -41,6 +41,8 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
 | `--games-domain` | | Domain for the addresses of Arcade games; empty disables. Must be unrelated to every other host of the fort. Startup is refused in this version: the access check it needs is not included yet. |
+| `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
+| `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. |
 
 `--local-auth` cannot be combined with `--oidc-issuer` or `--oidc-client-id`. Durations must be positive Go durations.
 
@@ -111,3 +113,7 @@ pylon daemon --oidc-issuer https://idp.example.com/realms/fort --oidc-client-id 
   --bind 0.0.0.0 --db /data/pylon.db --bootstrap-admin group:fort-admins --metrics-addr 127.0.0.1:9464
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 ```
+
+## Routes
+
+`/v1/routes` implements `pylon.v1` route.proto (operator role; `open` access needs super_admin). Routes name upstreams only by ID: register service endpoints first with `POST /api/admin/endpoints` (`{"id","project_id","url"}`). Overlapping listeners on the same transport are refused (`listener_conflict`). This version serves HTTP routes; HTTPS, TCP, TLS and UDP routes are stored and checked but stay `pending`, and `ticket` access is refused.
