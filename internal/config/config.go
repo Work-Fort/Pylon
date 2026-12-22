@@ -3,8 +3,11 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -90,35 +93,48 @@ func InitDirs() error {
 	return nil
 }
 
+// defaults holds every config key with its default value, whose type is the type
+// that the key must have in the config file. A default also registers its key
+// for PYLON_* environment binding. "db" and "mtls-client-ca" are accepted
+// aliases.
+var defaults = map[string]any{
+	"bind":            DefaultBind,
+	"port":            DefaultPort,
+	"log-level":       "debug",
+	"log-stderr":      false,
+	"config":          "",
+	"fort-name":       "",
+	"oidc-issuer":     "",
+	"oidc-client-id":  "",
+	"oidc-audiences":  "",
+	"oidc-scopes":     "openid,profile,email,groups",
+	"oidc-ca-cert":    "",
+	"probe-ca-cert":   "",
+	"jwks-cache-file": "",
+	"poll-interval":   DefaultPollInterval,
+	"probe-timeout":   DefaultProbeTimeout,
+	"metrics-addr":    "",
+	"db-path":         "",
+	"db":              "",
+	"bootstrap-admin": "",
+	"mtls-addr":       "",
+	"mtls-port":       0,
+	"mtls-cert":       "",
+	"mtls-key":        "",
+	"mtls-ca-cert":    "",
+	"mtls-client-ca":  "",
+	"mtls-san-suffix": "",
+	"games-domain":    "",
+	"local-auth":      false,
+}
+
 // InitViper sets up viper defaults and config file search paths.
 func InitViper() {
-	viper.SetDefault("bind", DefaultBind)
-	viper.SetDefault("port", DefaultPort)
-	viper.SetDefault("log-level", "debug")
-	viper.SetDefault("log-stderr", false)
-	viper.SetDefault("config", "")
-	viper.SetDefault("fort-name", "")
-	viper.SetDefault("oidc-issuer", "")
-	viper.SetDefault("oidc-client-id", "")
-	viper.SetDefault("oidc-audiences", "")
-	viper.SetDefault("oidc-scopes", "openid,profile,email,groups")
-	viper.SetDefault("oidc-ca-cert", "")
-	viper.SetDefault("probe-ca-cert", "")
-	viper.SetDefault("jwks-cache-file", "")
-	viper.SetDefault("poll-interval", DefaultPollInterval)
-	viper.SetDefault("probe-timeout", DefaultProbeTimeout)
-	viper.SetDefault("services", "")
-	// Empty defaults register the keys for PYLON_* environment binding. "db"
-	// and "mtls-client-ca" are accepted aliases.
-	for _, key := range []string{
-		"db-path", "db", "bootstrap-admin",
-		"mtls-addr", "mtls-cert", "mtls-key", "mtls-ca-cert", "mtls-client-ca", "mtls-san-suffix",
-		"games-domain",
-	} {
-		viper.SetDefault(key, "")
+	for key, value := range defaults {
+		viper.SetDefault(key, value)
 	}
-	viper.SetDefault("mtls-port", 0)
-	viper.SetDefault("local-auth", false)
+	// Not in defaults: a list or a string, checked by decodeServices.
+	viper.SetDefault("services", "")
 
 	viper.SetConfigName(ConfigFileName)
 	viper.SetConfigType(ConfigType)
@@ -129,14 +145,15 @@ func InitViper() {
 	viper.AutomaticEnv()
 }
 
-// LoadConfig reads the explicit config file (if set) or the XDG config file if present.
+// LoadConfig reads the explicit config file (if set) or the XDG config file if
+// present. It rejects a file with a value of the wrong type.
 func LoadConfig() error {
 	if cfgPath := strings.TrimSpace(viper.GetString("config")); cfgPath != "" {
 		viper.SetConfigFile(cfgPath)
 		if err := viper.ReadInConfig(); err != nil {
 			return fmt.Errorf("read config %q: %w", cfgPath, err)
 		}
-		return nil
+		return checkFile(cfgPath)
 	}
 
 	if err := viper.ReadInConfig(); err != nil {
@@ -144,6 +161,52 @@ func LoadConfig() error {
 			return nil
 		}
 		return fmt.Errorf("read config: %w", err)
+	}
+	return checkFile(viper.ConfigFileUsed())
+}
+
+// checkFile checks the types of the values in the config file at path. Viper's
+// getters return zero for a value they can't convert.
+func checkFile(path string) error {
+	// The global viper would return overrides from the environment and flags.
+	file := viper.New()
+	file.SetConfigFile(path)
+	file.SetConfigType(ConfigType)
+	if err := file.ReadInConfig(); err != nil {
+		return fmt.Errorf("read config %q: %w", path, err)
+	}
+	for _, key := range slices.Sorted(maps.Keys(defaults)) {
+		if err := checkType(file.Get(key), defaults[key]); err != nil {
+			return fmt.Errorf("config %q: %s: %w", path, key, err)
+		}
+	}
+	if _, err := decodeServices(file); err != nil {
+		return fmt.Errorf("config %q: %w", path, err)
+	}
+	return nil
+}
+
+// checkType reports whether value can stand for a key with the default def.
+// Numbers and booleans take the same spellings as their flags, also quoted.
+func checkType(value, def any) error {
+	if value == nil { // absent or null: the default applies
+		return nil
+	}
+	switch def.(type) {
+	case int:
+		if _, err := strconv.ParseInt(fmt.Sprint(value), 0, 0); err != nil {
+			return fmt.Errorf("must be a whole number, got %q", fmt.Sprint(value))
+		}
+	case bool:
+		if _, err := strconv.ParseBool(fmt.Sprint(value)); err != nil {
+			return fmt.Errorf("must be true or false, got %q", fmt.Sprint(value))
+		}
+	case string:
+		switch value.(type) {
+		case string, bool, int, int64, uint64, float64:
+		default:
+			return fmt.Errorf("must be a string, got %q", fmt.Sprint(value))
+		}
 	}
 	return nil
 }
@@ -177,16 +240,20 @@ func ParseCSV(s string) []string {
 // Services returns the configured services from YAML or PYLON_SERVICES env.
 // Each PYLON_SERVICES item is pipe-delimited:
 // "<url>[|<probe_url>[|<health_path>[|<name>]]]".
-func Services() []ServiceConfig {
+func Services() ([]ServiceConfig, error) {
+	return decodeServices(viper.GetViper())
+}
+
+func decodeServices(v *viper.Viper) ([]ServiceConfig, error) {
 	var services []ServiceConfig
-	if _, isStr := viper.Get("services").(string); !isStr {
-		if err := viper.UnmarshalKey("services", &services); err == nil && len(services) > 0 {
-			return services
+	raw, isStr := v.Get("services").(string)
+	if !isStr {
+		if err := v.UnmarshalKey("services", &services); err != nil {
+			return nil, fmt.Errorf("services: %w", err)
 		}
-		services = nil
+		return services, nil
 	}
 
-	raw := viper.GetString("services")
 	for _, entry := range ParseCSV(raw) {
 		parts := strings.SplitN(entry, "|", 4)
 		svc := ServiceConfig{URL: strings.TrimSpace(parts[0])}
@@ -203,5 +270,5 @@ func Services() []ServiceConfig {
 			services = append(services, svc)
 		}
 	}
-	return services
+	return services, nil
 }

@@ -106,3 +106,25 @@ func TestFlagAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRefusesMalformedServices(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	config.InitViper()
+	viper.Set("services", []any{map[string]any{"url": "https://ok.example.com"}, "https://b.example.com"})
+
+	db := filepath.Join(t.TempDir(), "pylon.db")
+	err := run(runOptions{
+		localAuth:    true,
+		dbPath:       db,
+		pollInterval: config.DefaultPollInterval,
+		probeTimeout: config.DefaultProbeTimeout,
+		probeCACert:  filepath.Join(t.TempDir(), "missing.pem"), // stops a run that accepts the services
+	})
+	if err == nil || !strings.Contains(err.Error(), "services: ") {
+		t.Errorf("error = %v, want it to name services", err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Errorf("database exists (stat error %v)", err)
+	}
+}

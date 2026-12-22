@@ -23,7 +23,10 @@ func TestServices_EnvPipeFormats(t *testing.T) {
 			"https://four.example.com|http://four:17000|/v1/health|hive,"+
 			"https://five.example.com||/v1/health")
 
-	got := config.Services()
+	got, err := config.Services()
+	if err != nil {
+		t.Fatalf("Services: %v", err)
+	}
 	if len(got) != 5 {
 		t.Fatalf("got %d services, want 5: %+v", len(got), got)
 	}
@@ -71,7 +74,10 @@ func TestServices_YAMLConfig(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	got := config.Services()
+	got, err := config.Services()
+	if err != nil {
+		t.Fatalf("Services: %v", err)
+	}
 	if len(got) != 2 {
 		t.Fatalf("got %d services, want 2", len(got))
 	}
