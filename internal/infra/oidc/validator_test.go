@@ -280,3 +280,29 @@ func TestValidator_KeyRotationRefreshesOnUnknownKid(t *testing.T) {
 		t.Fatalf("subject = %q, want user-rotated", claims.Subject)
 	}
 }
+
+func TestValidator_TellsMachinesFromPeople(t *testing.T) {
+	idp := newStubIdP(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	v, err := oidc.New(ctx, oidc.Config{IssuerURL: idp.srv.URL, ClientID: "scope"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, sub string
+		claims    map[string]any
+		want      bool
+	}{
+		{"person", "user-1", map[string]any{"azp": "scope", "client_id": "scope"}, false},
+		{"azp", "ci", map[string]any{"azp": "ci"}, true},
+		{"client_id", "ci", map[string]any{"client_id": "ci"}, true},
+		{"prefixed", "client-ci", map[string]any{"client_id": "ci"}, true},
+		{"audience", "scope", nil, true},
+	} {
+		tok := idp.sign(t, tc.sub, idp.srv.URL, []string{"scope"}, time.Now().Add(time.Hour), tc.claims)
+		if got, err := v.Validate(ctx, tok); err != nil || got.Machine != tc.want {
+			t.Errorf("%s: Machine = %v, %v; want %v", tc.name, got.Machine, err, tc.want)
+		}
+	}
+}

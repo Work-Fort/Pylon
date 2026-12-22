@@ -113,6 +113,7 @@ func InitViper() {
 	for _, key := range []string{
 		"db-path", "db", "bootstrap-admin",
 		"mtls-addr", "mtls-cert", "mtls-key", "mtls-ca-cert", "mtls-client-ca", "mtls-san-suffix",
+		"games-domain",
 	} {
 		viper.SetDefault(key, "")
 	}

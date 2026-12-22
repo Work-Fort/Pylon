@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package arcade starts games: it gives every player, build and save slot its
+// own address and issues the single-use tickets that open it.
+package arcade
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// maxDomain leaves room for a label and a dot in a 253-character host name.
+const maxDomain = 253 - labelLength - 1
+
+var (
+	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	numeric  = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// CheckDomain reports why domain can't be the parent of all game addresses.
+// Pages of games run code Pylon doesn't trust, so the domain must be unrelated
+// to the hosts of fortURLs: neither the same, nor above, nor below.
+func CheckDomain(domain string, fortURLs []string) error {
+	labels := strings.Split(domain, ".")
+	for _, l := range labels {
+		if !dnsLabel.MatchString(l) {
+			return errors.New("must be a lowercase host name without scheme, port, path, wildcard or leading or trailing dot")
+		}
+	}
+	if len(labels) < 2 || numeric.MatchString(labels[len(labels)-1]) {
+		return errors.New("must be a domain name with at least two labels")
+	}
+	if len(domain) > maxDomain {
+		return fmt.Errorf("must be at most %d characters", maxDomain)
+	}
+	for _, raw := range fortURLs {
+		host, err := hostOf(raw)
+		if err != nil {
+			return err
+		}
+		if host == domain || strings.HasSuffix(host, "."+domain) || strings.HasSuffix(domain, "."+host) {
+			return fmt.Errorf("must not equal, contain or be under %q, a host this fort uses", host)
+		}
+	}
+	return nil
+}
+
+// hostOf returns the lowercase host name of a configured URL. It never
+// includes the URL in an error, because it may carry credentials.
+func hostOf(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "//" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("can't be compared with the fort's URLs: one of them is not a valid URL")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return "", errors.New("can't be compared with the fort's URLs: one of them has no host")
+	}
+	for _, r := range host {
+		if r > 127 {
+			return "", fmt.Errorf("can't be compared with %q: write that host in its ASCII (xn--) form", host)
+		}
+	}
+	return host, nil
+}

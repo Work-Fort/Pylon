@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/log"
 
+	"github.com/Work-Fort/Pylon/internal/arcade"
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
@@ -30,6 +31,8 @@ type ServerConfig struct {
 	Version string
 	// DB is pinged by the GET /v1/health database check. Optional.
 	DB Pinger
+	// Games enables starting games from Arcade. Optional.
+	Games *arcade.Launcher
 }
 
 // NewServer creates and configures the HTTP server.
@@ -66,6 +69,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 
 	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
+	if cfg.Games != nil {
+		mux.HandleFunc("POST /api/arcade/launch", handleGameLaunch(cfg.Games))
+	}
 
 	return mux
 }

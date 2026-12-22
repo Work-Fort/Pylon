@@ -149,6 +149,37 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 | No theme set | 204 | empty |
 | Theme set | 200 | the stored JSON object, compact, exactly as stored |
 
+## Starting Arcade games: Scope → Pylon
+
+Off unless `--games-domain` (environment `PYLON_GAMES_DOMAIN`) is set; the route
+is then `404`. **This version refuses to start with it**, because the access
+check that must run before a ticket is issued is not included yet.
+
+The domain holds the addresses of all games, for example `games.example`. Games
+run code that Pylon does not trust, so it must not equal, contain or be under
+the host of the OIDC issuer or of any service `url` or `probe_url`; otherwise
+startup fails. A service added later is checked at the next start.
+
+`POST /api/arcade/launch` takes `CreateGameLaunchRequest` and answers `200` with
+`CreateGameLaunchResponse` (`workfort.pylon.v1`, `game_launch.proto`). The player
+is the subject of the sign-in; a player named in the body is ignored. Each
+combination of player, project, game, digest and slot has its own random
+address, which stays the same when it is opened again. The launch URL carries a
+ticket in its fragment that works once, on that address, for 60 seconds. Pylon
+stores only its hash. Never log the URL.
+
+Errors are `GameLaunchError`, except `401`, which is as for `/api/services`:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 400, 413 | `invalid_request` | Malformed or oversized body, missing ID or invalid digest |
+| 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
+| 404 | `no_access` | No access, or no such project, game or build |
+| 409 | `build_not_available` | The build can't be played any more |
+| 429 | `rate_limited` | More than 10 launches by this player within a minute |
+| 500 | `internal` | Unexpected failure; the detail is logged |
+| 502 | `upstream_unreachable` | A service Pylon needs can't be reached |
+
 ## Pylon health
 
 Scope (or any monitoring tool) can check Pylon itself at

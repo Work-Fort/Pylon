@@ -84,6 +84,9 @@ type Claims struct {
 	Issuer     string
 	Username   string
 	Groups     []string
+	// Machine is set when the token was issued to an OIDC client itself, not to
+	// a person who signed in through it.
+	Machine bool
 }
 
 // OIDCDiscovery is the public OIDC sign-in configuration served by GET /api/discovery.
