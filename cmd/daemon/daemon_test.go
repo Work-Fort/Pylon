@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+
+	"github.com/Work-Fort/Pylon/internal/config"
+)
+
+// execute runs the daemon command with only env and args as configuration. It
+// always fails: the CA bundle for probes does not exist, which stops a valid
+// command line before it contacts the issuer, opens the database or listens.
+func execute(t *testing.T, env map[string]string, args ...string) error {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, config.EnvPrefix+"_") {
+			t.Setenv(name, "") // viper ignores empty variables
+		}
+	}
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	config.InitViper()
+
+	dir := t.TempDir()
+	db := filepath.Join(dir, "pylon.db")
+	cmd := NewCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs(append([]string{"--db-path=" + db, "--probe-ca-cert=" + filepath.Join(dir, "missing.pem")}, args...))
+	err := cmd.ExecuteContext(t.Context())
+	if err == nil {
+		t.Fatal("daemon command succeeded")
+	}
+	if _, statErr := os.Stat(db); !os.IsNotExist(statErr) {
+		t.Errorf("database exists (stat error %v)", statErr)
+	}
+	return err
+}
+
+// accepted is the error of a command line that passes all validation.
+const accepted = "configure prober"
+
+func TestFlagValidation(t *testing.T) {
+	const issuer, client = "--oidc-issuer=https://id.example.com", "--oidc-client-id=pylon"
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"no issuer", nil, nil, "--oidc-issuer is required"},
+		{"no client ID", nil, []string{issuer}, "--oidc-client-id is required"},
+		{"valid", nil, []string{issuer, client}, accepted},
+		{"issuer and client ID from the environment",
+			map[string]string{"PYLON_OIDC_ISSUER": "https://id.example.com", "PYLON_OIDC_CLIENT_ID": "pylon"}, nil, accepted},
+
+		{"--local-auth", nil, []string{"--local-auth"}, accepted},
+		{"--local-auth with issuer", nil, []string{"--local-auth", issuer}, "--local-auth cannot be combined with"},
+		{"--local-auth with client ID", nil, []string{"--local-auth", client}, "--local-auth cannot be combined with"},
+		{"--local-auth from the environment with issuer",
+			map[string]string{"PYLON_LOCAL_AUTH": "true"}, []string{issuer}, "--local-auth cannot be combined with"},
+		{"--local-auth=false beats the environment",
+			map[string]string{"PYLON_LOCAL_AUTH": "true"}, []string{"--local-auth=false"}, "--oidc-issuer is required"},
+
+		{"malformed --poll-interval", nil, []string{issuer, client, "--poll-interval=soon"}, `invalid poll-interval "soon"`},
+		{"negative --poll-interval", nil, []string{issuer, client, "--poll-interval=-1s"}, `invalid poll-interval "-1s": must be positive`},
+		{"poll interval from the environment",
+			map[string]string{"PYLON_POLL_INTERVAL": "soon"}, []string{issuer, client}, `invalid poll-interval "soon"`},
+		{"--poll-interval beats the environment",
+			map[string]string{"PYLON_POLL_INTERVAL": "soon"}, []string{issuer, client, "--poll-interval=1s"}, accepted},
+		{"zero --probe-timeout", nil, []string{issuer, client, "--probe-timeout=0s"}, `invalid probe-timeout "0s": must be positive`},
+
+		{"valid --bootstrap-admin", nil, []string{issuer, client, "--bootstrap-admin=someone, sub:42,group:ops"}, accepted},
+		{"--bootstrap-admin without a name", nil, []string{issuer, client, "--bootstrap-admin=someone,group:"}, `invalid bootstrap-admin entry "group:"`},
+		{"--bootstrap-admin without a subject", nil, []string{issuer, client, "--bootstrap-admin=sub:"}, `invalid bootstrap-admin entry "sub:"`},
+
+		{"malformed --port", nil, []string{"--port=http"}, `invalid argument "http" for "--port" flag`},
+		{"unknown flag", nil, []string{"--nope"}, "unknown flag: --nope"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := execute(t, tt.env, tt.args...); !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestFlagAliases(t *testing.T) {
+	flags := NewCmd().Flags()
+	if err := flags.Parse([]string{"--db=/tmp/a.db", "--mtls-client-ca=/tmp/ca.pem"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"db-path": "/tmp/a.db", "mtls-ca-cert": "/tmp/ca.pem"} {
+		if got, err := flags.GetString(name); err != nil || got != want {
+			t.Errorf("--%s = %q (error %v), want %q", name, got, err, want)
+		}
+	}
+}
