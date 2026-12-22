@@ -248,3 +248,16 @@ func TestDeleteRefreshFamily(t *testing.T) {
 	}
 	wantRefreshRows(t, path, refreshRow{"b1", "b", false})
 }
+
+func TestRotateRefreshTokenRollsBack(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	s := open(t, path)
+	addTokens(t, s, token("a1", "a", time.Hour), token("b1", "b", time.Hour))
+
+	// The successor's hash is taken, so storing it fails after a1 was marked.
+	err := s.RotateRefreshToken(ctx, "a1", token("b1", "", time.Hour))
+	if err == nil || errors.Is(err, domain.ErrTokenReused) || errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("rotating to a taken hash: %v, want a storage error", err)
+	}
+	wantRefreshRows(t, path, refreshRow{"a1", "a", false}, refreshRow{"b1", "b", false})
+}

@@ -281,3 +281,46 @@ func TestPing(t *testing.T) {
 		t.Fatal("Ping closed store: want error")
 	}
 }
+
+func TestOpenFails(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	file := filepath.Join(dir, "not-a-database")
+	if err := os.WriteFile(file, []byte("this is plain text, not a SQLite database\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"not a database":   file,
+		"directory":        dir,
+		"parent is a file": filepath.Join(file, "pylon.db"),
+	} {
+		if s, err := sqlite.Open(ctx, path); err == nil {
+			s.Close()
+			t.Errorf("%s: Open succeeded", name)
+		}
+	}
+}
+
+func TestSettingsBeforeSeed(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "p.db"))
+	if _, err := s.GetSettings(context.Background()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("GetSettings before Seed: %v, want ErrNotFound", err)
+	}
+}
+
+func TestOpenExistingKeepsContent(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "p.db")
+	s := open(t, path)
+	if _, err := s.Seed(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err := sqlite.OpenExisting(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.GetSettings(ctx); err != nil || got != seed.Settings {
+		t.Fatalf("GetSettings = %+v, %v; want %+v", got, err, seed.Settings)
+	}
+}
