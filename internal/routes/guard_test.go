@@ -106,7 +106,7 @@ func TestProxyStripsClientAddressHeaders(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() }))
 	defer up.Close()
 	u, _ := http.NewRequest("GET", up.URL, nil)
-	p := newPlane(nil, nil)
+	p := newPlane(nil, nil, nil)
 	h := p.routeHandler(target{route: mkRoute("r", pHTTP, 80, "a.test", "/", access(pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN, "pol")), endpoint: u.URL})
 	req := httptest.NewRequest("GET", "http://a.test/", nil)
 	req.Header.Set("X-Real-IP", "1.2.3.4")
@@ -124,6 +124,8 @@ func TestProxyStripsClientAddressHeaders(t *testing.T) {
 		t.Errorf("X-Forwarded-For = %q kept the client's value", v)
 	}
 }
+
+var operator = Caller{Operator: true}
 
 func openStore(t *testing.T) domain.Store {
 	t.Helper()
@@ -164,21 +166,21 @@ func TestReservedPorts(t *testing.T) {
 	own := freePort(t)
 	// A route stored before the port became Pylon's own.
 	old := New(Config{Store: store})
-	r, err := old.Create(ctx, endpointRoute(own, "a.test"), false)
+	r, err := old.Create(ctx, endpointRoute(own, "a.test"), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old.Close(ctx)
+	old.Close()
 
 	g := New(Config{Store: store, Reserved: []uint32{own}})
-	if _, err := g.Create(ctx, endpointRoute(own, "b.test"), false); err == nil || !strings.Contains(err.Error(), CodeListenerConflict) {
+	if _, err := g.Create(ctx, endpointRoute(own, "b.test"), operator); err == nil || !strings.Contains(err.Error(), CodeListenerConflict) {
 		t.Fatalf("route on a reserved port: got %v, want listener_conflict", err)
 	}
 	if err := g.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer g.Close(ctx)
-	got, err := g.Get(ctx, r.GetId())
+	defer g.Close()
+	got, err := g.Get(ctx, r.GetId(), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,9 +224,9 @@ func TestReloadSurvivesCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(bg)
 	g := New(Config{Store: cancelOnWrite{Store: store, cancel: cancel}})
-	defer g.Close(bg)
+	defer g.Close()
 	port := freePort(t)
-	r, err := g.Create(ctx, endpointRoute(port, "a.test"), false)
+	r, err := g.Create(ctx, endpointRoute(port, "a.test"), operator)
 	if err != nil {
 		t.Fatalf("create after commit: %v", err)
 	}
@@ -247,7 +249,7 @@ func TestReloadSurvivesCancel(t *testing.T) {
 	}
 	ctx2, cancel2 := context.WithCancel(bg)
 	g.store = cancelOnWrite{Store: store, cancel: cancel2}
-	if err := g.Delete(ctx2, r.GetId()); err != nil {
+	if err := g.Delete(ctx2, r.GetId(), operator); err != nil {
 		t.Fatalf("delete after commit: %v", err)
 	}
 	if s := status(); s != 0 {
@@ -262,18 +264,18 @@ func TestDeleteEndpointInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := New(Config{Store: store})
-	defer g.Close(ctx)
-	r, err := g.Create(ctx, endpointRoute(freePort(t), "a.test"), false)
+	defer g.Close()
+	r, err := g.Create(ctx, endpointRoute(freePort(t), "a.test"), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.DeleteEndpoint(ctx, "ep_1"); err != domain.ErrConflict {
+	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != domain.ErrConflict {
 		t.Fatalf("delete in use: %v, want ErrConflict", err)
 	}
-	if err := g.Delete(ctx, r.GetId()); err != nil {
+	if err := g.Delete(ctx, r.GetId(), operator); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.DeleteEndpoint(ctx, "ep_1"); err != nil {
+	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
 		t.Fatalf("delete unused: %v", err)
 	}
 }

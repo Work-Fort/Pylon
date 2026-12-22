@@ -37,6 +37,9 @@ type ServerConfig struct {
 	// Routes enables the route API (pylon.v1 route.proto). Needs Admin.
 	// Optional.
 	Routes *routes.Registry
+	// Projects says whose projects a caller may manage routes of. Without it
+	// only operators can. Optional.
+	Projects domain.ProjectAccess
 }
 
 // NewServer creates and configures the HTTP server.
@@ -66,7 +69,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 		fortName = cfg.Admin.FortName
 		cfg.Admin.register(mux)
 		if cfg.Routes != nil {
-			cfg.Admin.registerRoutes(mux, cfg.Routes)
+			cfg.Admin.registerRoutes(mux, cfg.Routes, cfg.Projects)
 		}
 	}
 

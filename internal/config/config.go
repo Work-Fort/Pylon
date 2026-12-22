@@ -125,6 +125,10 @@ var defaults = map[string]any{
 	"mtls-client-ca":  "",
 	"mtls-san-suffix": "",
 	"games-domain":    "",
+	"hive-url":        "",
+	"hive-cert":       "",
+	"hive-key":        "",
+	"hive-ca-cert":    "",
 	"local-auth":      false,
 }
 

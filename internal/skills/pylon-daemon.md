@@ -43,6 +43,9 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--games-domain` | | Domain for the addresses of Arcade games; empty disables. Must be unrelated to every other host of the fort. Startup is refused in this version: the access check it needs is not included yet. |
 | `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. |
+| `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
+| `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
+| `--hive-ca-cert` | | CA bundle for Hive, added to the system roots. |
 
 `--local-auth` cannot be combined with `--oidc-issuer` or `--oidc-client-id`. Durations must be positive Go durations.
 
@@ -116,4 +119,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ## Routes
 
-`/v1/routes` implements `pylon.v1` route.proto (operator role; `open` access needs super_admin). Routes name upstreams only by ID: register service endpoints first with `POST /api/admin/endpoints` (`{"id","project_id","url"}`). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP/HTTPS routes on a host another project already serves (any port). Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches. This version serves HTTP routes; HTTPS, TCP, TLS and UDP routes are stored and checked but stay `pending`, and `ticket` access is refused.
+`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators register or remove endpoints. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: an operator first registers service endpoints with `POST /api/admin/endpoints` (`{"id","project_id","url"}`). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP/HTTPS routes on a host another project already serves (any port). Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches. This version serves HTTP routes; HTTPS, TCP, TLS and UDP routes are stored and checked but stay `pending`, and `ticket` access is refused.
+
+`authenticated` routes admit only effective members of the project's owning team, by OIDC subject (operators get no exception): 401 without a valid token, 403 for anyone else, and the upstream never sees refused requests. Membership comes from the last Hive sync. Nobody is a member before the first sync after a start, or once Hive hasn't confirmed the copy for 24 hours.
+
+Deleting or disabling a route, or changing its listener, upstream or access, closes its WebSocket connections at once and gives other requests 5 seconds to finish. Static bundles are cached up to 512 MiB in total; the least recently used go first. A bundle that doesn't match its digest is never served: the route turns `failed` at the first request and Pylon logs it, until the file is replaced.

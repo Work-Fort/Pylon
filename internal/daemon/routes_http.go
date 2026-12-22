@@ -24,44 +24,55 @@ const maxRouteBody = 64 << 10
 var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // registerRoutes adds the pylon.v1 route API and the endpoint registry.
-// Pylon has no view of Hive project permissions yet, so changing routes and
-// endpoints needs the operator role; setting open access needs super_admin,
-// the explicit grant the contract asks for.
-func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry) {
-	operator := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleOperator, h) }
-	h := &routeAPI{admin: a, reg: reg}
+// Callers manage the routes of the projects their Hive teams own, and list
+// those projects' endpoints. Operators manage all routes, and only they change
+// endpoints. Setting open access needs super_admin, the explicit grant the
+// contract asks for.
+func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, projects domain.ProjectAccess) {
+	h := &routeAPI{admin: a, reg: reg, projects: projects}
 
-	mux.HandleFunc("POST /v1/routes", operator(h.create))
-	mux.HandleFunc("GET /v1/routes", operator(h.list))
-	mux.HandleFunc("GET /v1/routes/{id}", operator(h.get))
-	mux.HandleFunc("PATCH /v1/routes/{id}", operator(h.update))
-	mux.HandleFunc("DELETE /v1/routes/{id}", operator(h.delete))
+	mux.HandleFunc("POST /v1/routes", h.as(h.create))
+	mux.HandleFunc("GET /v1/routes", h.as(h.list))
+	mux.HandleFunc("GET /v1/routes/{id}", h.as(h.get))
+	mux.HandleFunc("PATCH /v1/routes/{id}", h.as(h.update))
+	mux.HandleFunc("DELETE /v1/routes/{id}", h.as(h.delete))
 
-	mux.HandleFunc("GET /api/admin/endpoints", operator(h.listEndpoints))
-	mux.HandleFunc("POST /api/admin/endpoints", operator(h.createEndpoint))
-	mux.HandleFunc("DELETE /api/admin/endpoints/{id}", operator(h.deleteEndpoint))
+	mux.HandleFunc("GET /api/admin/endpoints", h.as(h.listEndpoints))
+	mux.HandleFunc("POST /api/admin/endpoints", h.as(h.createEndpoint))
+	mux.HandleFunc("DELETE /api/admin/endpoints/{id}", h.as(h.deleteEndpoint))
 }
 
 type routeAPI struct {
-	admin *Admin
-	reg   *routes.Registry
+	admin    *Admin
+	reg      *routes.Registry
+	projects domain.ProjectAccess // nil: only operators manage routes
 }
 
-func (h *routeAPI) canOpen(r *http.Request) bool {
-	claims, ok := ClaimsFromContext(r.Context())
-	if !ok {
-		return false
-	}
-	role, err := h.admin.role(r.Context(), claims)
-	return err == nil && role >= domain.RoleSuperAdmin
+// as passes the handler what the signed-in caller may do.
+func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Caller)) http.HandlerFunc {
+	return requireClaims(func(w http.ResponseWriter, r *http.Request) {
+		claims, _ := ClaimsFromContext(r.Context())
+		role, err := h.admin.role(r.Context(), claims)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		next(w, r, routes.Caller{
+			Operator: role >= domain.RoleOperator,
+			Open:     role >= domain.RoleSuperAdmin,
+			Project: func(id string) bool {
+				return h.projects != nil && h.projects.AllowsProject(claims, id)
+			},
+		})
+	})
 }
 
-func (h *routeAPI) create(w http.ResponseWriter, r *http.Request) {
+func (h *routeAPI) create(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	var req pylonv1.CreateRouteRequest
 	if !readProto(w, r, &req) {
 		return
 	}
-	route, err := h.reg.Create(r.Context(), req.GetRoute(), h.canOpen(r))
+	route, err := h.reg.Create(r.Context(), req.GetRoute(), c)
 	if err != nil {
 		writeRouteErr(w, err)
 		return
@@ -69,8 +80,8 @@ func (h *routeAPI) create(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusCreated, &pylonv1.CreateRouteResponse{Route: route})
 }
 
-func (h *routeAPI) get(w http.ResponseWriter, r *http.Request) {
-	route, err := h.reg.Get(r.Context(), r.PathValue("id"))
+func (h *routeAPI) get(w http.ResponseWriter, r *http.Request, c routes.Caller) {
+	route, err := h.reg.Get(r.Context(), r.PathValue("id"), c)
 	if err != nil {
 		writeRouteErr(w, err)
 		return
@@ -78,7 +89,7 @@ func (h *routeAPI) get(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusOK, &pylonv1.GetRouteResponse{Route: route})
 }
 
-func (h *routeAPI) list(w http.ResponseWriter, r *http.Request) {
+func (h *routeAPI) list(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	q := r.URL.Query()
 	var limit uint64
 	if s := q.Get("limit"); s != "" {
@@ -88,7 +99,7 @@ func (h *routeAPI) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	list, next, err := h.reg.List(r.Context(), q.Get("project_id"), uint32(limit), q.Get("page_token"))
+	list, next, err := h.reg.List(r.Context(), q.Get("project_id"), uint32(limit), q.Get("page_token"), c)
 	if err != nil {
 		writeRouteErr(w, err)
 		return
@@ -96,7 +107,7 @@ func (h *routeAPI) list(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusOK, &pylonv1.ListRoutesResponse{Routes: list, NextPageToken: next})
 }
 
-func (h *routeAPI) update(w http.ResponseWriter, r *http.Request) {
+func (h *routeAPI) update(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	var req pylonv1.UpdateRouteRequest
 	if !readProto(w, r, &req) {
 		return
@@ -105,7 +116,7 @@ func (h *routeAPI) update(w http.ResponseWriter, r *http.Request) {
 	if req.Disabled != nil {
 		disabled = req.Disabled
 	}
-	route, err := h.reg.Update(r.Context(), r.PathValue("id"), req.GetRoute(), req.GetBaseRevision(), disabled, h.canOpen(r))
+	route, err := h.reg.Update(r.Context(), r.PathValue("id"), req.GetRoute(), req.GetBaseRevision(), disabled, c)
 	if err != nil {
 		writeRouteErr(w, err)
 		return
@@ -113,16 +124,16 @@ func (h *routeAPI) update(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusOK, &pylonv1.UpdateRouteResponse{Route: route})
 }
 
-func (h *routeAPI) delete(w http.ResponseWriter, r *http.Request) {
-	if err := h.reg.Delete(r.Context(), r.PathValue("id")); err != nil {
+func (h *routeAPI) delete(w http.ResponseWriter, r *http.Request, c routes.Caller) {
+	if err := h.reg.Delete(r.Context(), r.PathValue("id"), c); err != nil {
 		writeRouteErr(w, err)
 		return
 	}
 	writeProto(w, http.StatusOK, &pylonv1.DeleteRouteResponse{})
 }
 
-func (h *routeAPI) listEndpoints(w http.ResponseWriter, r *http.Request) {
-	list, err := h.reg.Endpoints().ListEndpoints(r.Context())
+func (h *routeAPI) listEndpoints(w http.ResponseWriter, r *http.Request, c routes.Caller) {
+	list, err := h.reg.ListEndpoints(r.Context(), c)
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -132,7 +143,7 @@ func (h *routeAPI) listEndpoints(w http.ResponseWriter, r *http.Request) {
 
 // createEndpoint registers a running service for one project. Only the
 // operator ever supplies an address; routes name endpoints by ID.
-func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request) {
+func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	var e domain.Endpoint
 	if !decodeBody(w, r, &e) {
 		return
@@ -152,23 +163,32 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.CreatedAt = time.Now().UTC()
-	if err := h.reg.Endpoints().CreateEndpoint(r.Context(), e); err != nil {
-		writeStoreError(w, err)
+	if err := h.reg.CreateEndpoint(r.Context(), e, c); err != nil {
+		writeEndpointErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, e)
 }
 
-func (h *routeAPI) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
-	if err := h.reg.DeleteEndpoint(r.Context(), r.PathValue("id")); err != nil {
+func (h *routeAPI) deleteEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {
+	if err := h.reg.DeleteEndpoint(r.Context(), r.PathValue("id"), c); err != nil {
 		if errors.Is(err, domain.ErrConflict) {
 			writeError(w, http.StatusConflict, "a route still uses this endpoint")
 			return
 		}
-		writeStoreError(w, err)
+		writeEndpointErr(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeEndpointErr(w http.ResponseWriter, err error) {
+	var re *routes.Error
+	if errors.As(err, &re) {
+		writeError(w, routeStatus[re.Code], re.Message)
+		return
+	}
+	writeStoreError(w, err)
 }
 
 func readProto(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
