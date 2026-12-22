@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: Apache-2.0
+package routes
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+const (
+	defaultPageSize = 50
+	maxPageSize     = 200
+)
+
+// Registry stores routes and endpoints and keeps the listeners serving the
+// active routes.
+type Registry struct {
+	store domain.RouteStore
+	binds Binds
+	plane *plane
+	now   func() time.Time
+
+	mu     sync.Mutex
+	status map[string]*pylonv1.RouteStatus // from the last apply
+}
+
+// Config configures a Registry.
+type Config struct {
+	Store     domain.RouteStore
+	Binds     Binds
+	Bundles   *Bundles
+	Validator domain.TokenValidator
+}
+
+// New returns a Registry. Call Load to start serving the stored routes.
+func New(cfg Config) *Registry {
+	return &Registry{
+		store:  cfg.Store,
+		binds:  cfg.Binds,
+		plane:  newPlane(cfg.Validator, cfg.Bundles),
+		now:    func() time.Time { return time.Now().UTC() },
+		status: map[string]*pylonv1.RouteStatus{},
+	}
+}
+
+// Load starts serving the stored routes.
+func (g *Registry) Load(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reload(ctx)
+}
+
+// Close stops every route listener.
+func (g *Registry) Close(ctx context.Context) { g.plane.close(ctx) }
+
+// Create checks and stores a new route. canOpen says whether the caller
+// holds the grant open access needs.
+func (g *Registry) Create(ctx context.Context, in *pylonv1.Route, canOpen bool) (*pylonv1.Route, error) {
+	r := cloneInput(in)
+	r.Id = "rte_" + randomHex(8)
+	r.Revision = 1
+	ts := timestamppb.New(g.now())
+	r.CreatedAt, r.UpdatedAt = ts, ts
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.check(ctx, r, canOpen); err != nil {
+		return nil, err
+	}
+	rec, err := record(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.store.CreateRoute(ctx, rec); err != nil {
+		return nil, err
+	}
+	if err := g.reload(ctx); err != nil {
+		return nil, err
+	}
+	return g.output(r), nil
+}
+
+// Get returns a route, or a not_found Error.
+func (g *Registry) Get(ctx context.Context, id string) (*pylonv1.Route, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, err := g.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return g.output(r), nil
+}
+
+// List returns one page of routes, newest first.
+func (g *Registry) List(ctx context.Context, projectID string, limit uint32, pageToken string) ([]*pylonv1.Route, string, error) {
+	offset := 0
+	if pageToken != "" {
+		n, err := strconv.Atoi(pageToken)
+		if err != nil || n < 0 {
+			return nil, "", invalid("page_token", "page_token is not valid.")
+		}
+		offset = n
+	}
+	size := int(limit)
+	if size == 0 {
+		size = defaultPageSize
+	}
+	size = min(size, maxPageSize)
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all, err := g.all(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	var match []*pylonv1.Route
+	for _, r := range all {
+		if projectID == "" || r.GetProjectId() == projectID {
+			match = append(match, r)
+		}
+	}
+	if offset > len(match) {
+		offset = len(match)
+	}
+	end := min(offset+size, len(match))
+	out := make([]*pylonv1.Route, 0, end-offset)
+	for _, r := range match[offset:end] {
+		out = append(out, g.output(r))
+	}
+	next := ""
+	if end < len(match) {
+		next = strconv.Itoa(end)
+	}
+	return out, next, nil
+}
+
+// Update replaces a route's listener, upstream, access, display name or
+// enabled state.
+func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, baseRevision int64, disabled *bool, canOpen bool) (*pylonv1.Route, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	cur, err := g.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if baseRevision != cur.GetRevision() {
+		return nil, &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("The route is at revision %d.", cur.GetRevision()), Field: "base_revision"}
+	}
+	r := cloneInput(in)
+	r.Id, r.ProjectId = cur.GetId(), cur.GetProjectId()
+	r.Revision = cur.GetRevision() + 1
+	r.CreatedAt, r.UpdatedAt = cur.GetCreatedAt(), timestamppb.New(g.now())
+	isDisabled := cur.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED
+	if disabled != nil {
+		isDisabled = *disabled
+	}
+	if isDisabled {
+		r.Status = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
+	}
+	if err := g.check(ctx, r, canOpen); err != nil {
+		return nil, err
+	}
+	rec, err := record(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.store.UpdateRoute(ctx, rec); err != nil {
+		return nil, err
+	}
+	if err := g.reload(ctx); err != nil {
+		return nil, err
+	}
+	return g.output(r), nil
+}
+
+// Delete removes a route and stops serving it.
+func (g *Registry) Delete(ctx context.Context, id string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	err := g.store.DeleteRoute(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return notFound()
+	}
+	if err != nil {
+		return err
+	}
+	return g.reload(ctx)
+}
+
+// check validates r and checks its bind, upstream and conflicts.
+func (g *Registry) check(ctx context.Context, r *pylonv1.Route, canOpen bool) error {
+	Normalize(r)
+	if err := Validate(r); err != nil {
+		return err
+	}
+	if _, err := g.binds.Addresses(r.GetListener().GetBind()); err != nil {
+		return err
+	}
+	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !canOpen {
+		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
+	}
+	if _, err := g.upstream(ctx, r); err != nil {
+		return err
+	}
+	all, err := g.all(ctx)
+	if err != nil {
+		return err
+	}
+	if err := Conflict(r, all); err != nil {
+		return err
+	}
+	return nil
+}
+
+// upstream resolves the endpoint URL a route names (nil for a static
+// bundle), refusing upstreams not registered for the route's project.
+func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, error) {
+	if sb := r.GetUpstream().GetStaticBundle(); sb != nil {
+		if !g.plane.bundles.Exists(r.GetProjectId(), sb) {
+			return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The app's bundle isn't available to this project.", Field: "route.upstream.static_bundle"}
+		}
+		return nil, nil
+	}
+	id := r.GetUpstream().GetServiceEndpoint().GetEndpointId()
+	e, err := g.store.GetEndpoint(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) || (err == nil && e.ProjectID != r.GetProjectId()) {
+		return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint isn't registered for this project.", Field: "route.upstream.service_endpoint.endpoint_id"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(e.URL)
+	if err != nil {
+		return nil, fmt.Errorf("endpoint %s: %w", id, err)
+	}
+	return u, nil
+}
+
+// reload applies the stored routes to the listeners and records statuses.
+func (g *Registry) reload(ctx context.Context) error {
+	all, err := g.all(ctx)
+	if err != nil {
+		return err
+	}
+	status := map[string]*pylonv1.RouteStatus{}
+	var targets []target
+	for _, r := range all {
+		if r.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED {
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
+			continue
+		}
+		if r.GetListener().GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP {
+			status[r.GetId()] = &pylonv1.RouteStatus{
+				State:   pylonv1.RouteState_ROUTE_STATE_PENDING,
+				Message: "This Pylon doesn't serve " + protoName(r.GetListener().GetProtocol()) + " routes yet.",
+			}
+			continue
+		}
+		addrs, berr := g.binds.Addresses(r.GetListener().GetBind())
+		u, uerr := g.upstream(ctx, r)
+		switch {
+		case berr != nil:
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: berr.Message}
+			continue
+		case uerr != nil:
+			msg := "The upstream isn't available."
+			var re *Error
+			if errors.As(uerr, &re) {
+				msg = re.Message
+			}
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
+			continue
+		}
+		targets = append(targets, target{route: r, addresses: addrs, endpoint: u})
+		status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_ACTIVE}
+	}
+	for id, msg := range g.plane.apply(targets) {
+		status[id] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
+	}
+	g.status = status
+	return nil
+}
+
+func (g *Registry) get(ctx context.Context, id string) (*pylonv1.Route, error) {
+	rec, err := g.store.GetRoute(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, notFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parse(rec)
+}
+
+func (g *Registry) all(ctx context.Context) ([]*pylonv1.Route, error) {
+	recs, err := g.store.ListRoutes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pylonv1.Route, 0, len(recs))
+	for _, rec := range recs {
+		r, err := parse(rec)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// output is r with its current status.
+func (g *Registry) output(r *pylonv1.Route) *pylonv1.Route {
+	out := proto.Clone(r).(*pylonv1.Route)
+	if s, ok := g.status[r.GetId()]; ok {
+		out.Status = proto.Clone(s).(*pylonv1.RouteStatus)
+	} else {
+		out.Status = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_PENDING}
+	}
+	return out
+}
+
+func notFound() *Error {
+	return &Error{Code: CodeNotFound, Message: "No such route."}
+}
+
+// cloneInput copies the caller's route without its output-only fields.
+func cloneInput(in *pylonv1.Route) *pylonv1.Route {
+	r := proto.Clone(in).(*pylonv1.Route)
+	if r == nil {
+		r = &pylonv1.Route{}
+	}
+	r.Id, r.Status, r.Revision, r.CreatedAt, r.UpdatedAt = "", nil, 0, nil, nil
+	return r
+}
+
+func record(r *pylonv1.Route) (domain.RouteRecord, error) {
+	body, err := protojson.Marshal(r)
+	if err != nil {
+		return domain.RouteRecord{}, fmt.Errorf("encode route: %w", err)
+	}
+	return domain.RouteRecord{
+		ID:         r.GetId(),
+		ProjectID:  r.GetProjectId(),
+		EndpointID: r.GetUpstream().GetServiceEndpoint().GetEndpointId(),
+		Body:       body,
+		CreatedAt:  r.GetCreatedAt().AsTime(),
+	}, nil
+}
+
+func parse(rec domain.RouteRecord) (*pylonv1.Route, error) {
+	var r pylonv1.Route
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(rec.Body, &r); err != nil {
+		return nil, fmt.Errorf("decode route %s: %w", rec.ID, err)
+	}
+	return &r, nil
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// Endpoints exposes the endpoint registry.
+func (g *Registry) Endpoints() domain.RouteStore { return g.store }

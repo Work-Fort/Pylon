@@ -106,6 +106,19 @@ CREATE TABLE IF NOT EXISTS game_tickets (
 	expires_at  INTEGER NOT NULL -- Unix milliseconds
 );
 CREATE INDEX IF NOT EXISTS game_tickets_expires_at ON game_tickets (expires_at);
+CREATE TABLE IF NOT EXISTS routes (
+	id         TEXT PRIMARY KEY,
+	project_id TEXT NOT NULL,
+	endpoint   TEXT NOT NULL DEFAULT '', -- service endpoint ID, if any
+	body       TEXT NOT NULL,            -- pylon.v1 Route as ProtoJSON
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS route_endpoints (
+	id         TEXT PRIMARY KEY,
+	project_id TEXT NOT NULL,
+	url        TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 

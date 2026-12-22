@@ -29,6 +29,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/localauth"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 type runOptions struct {
@@ -58,6 +59,8 @@ type runOptions struct {
 	mtlsCACert     string
 	mtlsSANSuffix  string
 	gamesDomain    string
+	routeAddrs     string
+	bundleDir      string
 }
 
 func NewCmd() *cobra.Command {
@@ -124,6 +127,8 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
 			fromViper(&opts.gamesDomain, "games-domain")
+			fromViper(&opts.routeAddrs, "route-private-addrs")
+			fromViper(&opts.bundleDir, "bundle-dir")
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
@@ -162,6 +167,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
+	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
+	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes)")
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
@@ -389,6 +396,21 @@ func run(opts runOptions) error {
 		}
 	}
 
+	binds, err := routes.NewBinds(config.ParseCSV(opts.routeAddrs))
+	if err != nil {
+		return fmt.Errorf("--route-private-addrs: %w", err)
+	}
+	routeRegistry := routes.New(routes.Config{
+		Store:     store,
+		Binds:     binds,
+		Bundles:   routes.NewBundles(opts.bundleDir),
+		Validator: auth.validator,
+	})
+	if err := routeRegistry.Load(daemonCtx); err != nil {
+		return fmt.Errorf("load routes: %w", err)
+	}
+	defer routeRegistry.Close(context.Background())
+
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,
 		Port:      opts.port,
@@ -400,6 +422,7 @@ func run(opts runOptions) error {
 		Version:   opts.version,
 		DB:        store,
 		Games:     games,
+		Routes:    routeRegistry,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
