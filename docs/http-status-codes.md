@@ -47,7 +47,9 @@ manifest:
   "notification_sounds": {
     "default": "/ui/sounds/ping.ogg",
     "mention": "/ui/sounds/mention.ogg"
-  }
+  },
+  "capabilities": ["workfort.policy.v1"],
+  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"}
 }
 ```
 
@@ -88,6 +90,23 @@ fallback. Pylon forwards paths only; it never fetches or caches audio.
 
 Invalid keys or values are dropped individually with a warning; the probe
 still succeeds and `/api/services` never carries an invalid entry.
+
+Optional `capabilities` lists the shared contracts the service serves (for
+example `workfort.policy.v1`), and `capability_base_paths` maps a capability to
+the base path, relative to the service's base URL, where it is served. Both are
+forwarded into `/api/services` entries (omitted when empty) and cached across
+disconnects like `notification_sounds`. Pylon only relays them: it does not
+interpret names or check that the two fields match, and there is no
+service-record fallback.
+
+- names and paths are whitespace-trimmed; empty capability names are dropped;
+- base paths must be non-empty and follow every `commands_path` rule above; an
+  invalid entry is dropped individually with a warning;
+- at most 32 entries per field; a field with more is dropped whole with a
+  warning, and the other field is kept.
+
+None of these drops fails the probe. A wrong JSON type (for example a number in
+`capabilities`) makes the whole manifest invalid, as for every other field.
 
 ## Public Sign-In Discovery: Pylon → Scope
 

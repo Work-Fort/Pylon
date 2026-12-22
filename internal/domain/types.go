@@ -15,6 +15,10 @@ type HealthManifest struct {
 	UIHash             string            `json:"ui_hash,omitempty"`
 	CommandsPath       string            `json:"commands_path,omitempty"`
 	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
+	// Capabilities lists the shared contracts the service serves.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// CapabilityBasePaths maps a capability to its base path on the service.
+	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
 }
 
 // ProbeResult is the outcome of probing a single service.
@@ -50,6 +54,10 @@ type ServiceEntry struct {
 	UIHash             string            `json:"ui_hash,omitempty"`
 	CommandsPath       string            `json:"commands_path,omitempty"`
 	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
+	// Capabilities lists the shared contracts the service serves.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// CapabilityBasePaths maps a capability to its base path on the service.
+	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.

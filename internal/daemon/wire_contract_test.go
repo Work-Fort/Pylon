@@ -100,7 +100,9 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 				Name: "chat", Label: "Chat", Route: "/chat", SetupMode: true, AdminOnly: true,
 				Display: "nav", WSPaths: []string{"/ws"}, NotificationPath: &np,
 				Version: "v1.2.3", UIHash: "deadbeef", CommandsPath: "/api/commands",
-				NotificationSounds: map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
+				NotificationSounds:  map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
+				Capabilities:        []string{"workfort.policy.v1"},
+				CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"},
 			},
 			Connected: true,
 			UI:        true,
@@ -117,8 +119,10 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 		Ui: true, Connected: true, SetupMode: true, AdminOnly: true, Display: "nav",
 		WsPaths: []string{"/ws"}, NotificationPath: proto.String(np),
 		Version: proto.String("v1.2.3"), UiHash: proto.String("deadbeef"),
-		CommandsPath:       proto.String("/api/commands"),
-		NotificationSounds: map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
+		CommandsPath:        proto.String("/api/commands"),
+		NotificationSounds:  map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
+		Capabilities:        []string{"workfort.policy.v1"},
+		CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"},
 	}}}
 	if !proto.Equal(&got, want) {
 		t.Fatalf("ServiceList mismatch:\n got %v\nwant %v", &got, want)
@@ -139,7 +143,7 @@ func TestServicesWireContract_EmitsDefaultsForOlderScope(t *testing.T) {
 			t.Errorf("body must contain %s, got %s", want, body)
 		}
 	}
-	for _, absent := range []string{`"metadata"`, `"notification_sounds"`} {
+	for _, absent := range []string{`"metadata"`, `"notification_sounds"`, `"capabilities"`, `"capability_base_paths"`} {
 		if strings.Contains(body, absent) {
 			t.Errorf("body must not contain %s, got %s", absent, body)
 		}
@@ -195,5 +199,24 @@ func TestServicesWireContract_NotificationSoundsOmitted(t *testing.T) {
 	}
 	if n := len(got.GetServices()[0].GetNotificationSounds()); n != 0 {
 		t.Errorf("notification_sounds has %d entries, want 0", n)
+	}
+}
+
+// Both capability fields are omitted from the wire (not null, [] or {}) when a
+// connected service's manifest has none or empty ones.
+func TestServicesWireContract_CapabilitiesOmitted(t *testing.T) {
+	for name, m := range map[string]domain.HealthManifest{
+		"missing": {Name: "chat"},
+		"empty":   {Name: "chat", Capabilities: []string{}, CapabilityBasePaths: map[string]string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prober := &fakeProber{results: map[string]domain.ProbeResult{
+				"http://svc:3000": {Manifest: m, Connected: true, UI: true},
+			}}
+			body := servicesBody(t, prober, []domain.ServiceTarget{{URL: "http://svc:3000"}})
+			if strings.Contains(body, "capabilit") {
+				t.Errorf("body must omit both capability fields, got %s", body)
+			}
+		})
 	}
 }

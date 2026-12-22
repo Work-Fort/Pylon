@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,6 +174,8 @@ func manifestFromProto(pb *commonv1.ServiceManifest) domain.HealthManifest {
 		m.NotificationPath = &np
 	}
 	m.NotificationSounds = notificationSounds(pb.GetName(), pb.GetNotificationSounds())
+	m.Capabilities = capabilities(pb.GetName(), pb.GetCapabilities())
+	m.CapabilityBasePaths = capabilityBasePaths(pb.GetName(), pb.GetCapabilityBasePaths())
 	return m
 }
 
@@ -201,6 +205,52 @@ func notificationSounds(service string, raw map[string]string) map[string]string
 			continue
 		}
 		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// capabilities trims the manifest's capability names and drops empty ones. More
+// than domain.MaxCapabilities entries drops the whole list. Names are relayed
+// as-is: Pylon attaches no meaning to them.
+func capabilities(service string, raw []string) []string {
+	if len(raw) > domain.MaxCapabilities {
+		log.Warn("dropping capabilities from health manifest: too many entries",
+			"service", service, "entries", len(raw), "max", domain.MaxCapabilities)
+		return nil
+	}
+	var out []string
+	for _, c := range raw {
+		if c = strings.TrimSpace(c); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// capabilityBasePaths validates the manifest's capability_base_paths map. More
+// than domain.MaxCapabilities entries drops the whole map; otherwise entries
+// with an empty name or unsafe path are dropped individually. Every drop is
+// logged and none fails the probe.
+func capabilityBasePaths(service string, raw map[string]string) map[string]string {
+	if len(raw) > domain.MaxCapabilities {
+		log.Warn("dropping capability_base_paths from health manifest: too many entries",
+			"service", service, "entries", len(raw), "max", domain.MaxCapabilities)
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	// Sorted so that names equal after trimming resolve the same way each probe.
+	for _, k := range slices.Sorted(maps.Keys(raw)) {
+		name, path := strings.TrimSpace(k), strings.TrimSpace(raw[k])
+		err := domain.ValidateCapabilityBasePath(name, path)
+		if err != nil {
+			log.Warn("dropping invalid capability_base_paths entry from health manifest",
+				"service", service, "capability", k, "err", err)
+			continue
+		}
+		out[name] = path
 	}
 	if len(out) == 0 {
 		return nil

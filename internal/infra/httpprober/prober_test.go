@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -442,4 +443,87 @@ func TestProbe_NotificationSounds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProbe_Capabilities(t *testing.T) {
+	// names and paths build n valid entries.
+	names := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("cap.v%d", i)
+		}
+		return out
+	}
+	paths := func(n int) map[string]string {
+		out := make(map[string]string, n)
+		for _, c := range names(n) {
+			out[c] = "/api/" + c
+		}
+		return out
+	}
+	manifest := func(caps []string, basePaths map[string]string) string {
+		raw, err := json.Marshal(map[string]any{"name": "svc", "capabilities": caps, "capability_base_paths": basePaths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	for _, tc := range []struct {
+		name, body string
+		wantCaps   []string
+		wantPaths  map[string]string
+	}{
+		{"absent", `{"name":"svc"}`, nil, nil},
+		{"empty", `{"name":"svc","capabilities":[],"capability_base_paths":{}}`, nil, nil},
+		{"valid and trimmed", `{"name":"svc","capabilities":[" workfort.policy.v1 ","x.v1"],
+			"capability_base_paths":{" workfort.policy.v1 ":" /api/v1/policy/shared "}}`,
+			[]string{"workfort.policy.v1", "x.v1"}, map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"}},
+		{"empty names dropped", `{"name":"svc","capabilities":[""," ","x.v1"],"capability_base_paths":{" ":"/a","x.v1":"/x"}}`,
+			[]string{"x.v1"}, map[string]string{"x.v1": "/x"}},
+		{"unsafe paths dropped, rest kept", `{"name":"svc","capabilities":["ok"],"capability_base_paths":{
+			"ok":"/api/ok","empty":"","relative":"api","host":"//evil.example.com","url":"https://evil.example.com/x",
+			"traversal":"/api/../admin","encoded":"/api/%2e%2e/admin","query":"/api?x=1","backslash":"/api\\x"}}`,
+			[]string{"ok"}, map[string]string{"ok": "/api/ok"}},
+		{"all invalid omitted", `{"name":"svc","capabilities":[" "],"capability_base_paths":{"a":"nope"}}`, nil, nil},
+		{"exactly max kept", manifest(names(32), paths(32)), names(32), paths(32)},
+		{"too many capabilities drops only that field", manifest(names(33), paths(1)), nil, paths(1)},
+		{"too many base paths drops only that field", manifest(names(1), paths(33)), names(1), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := probeBody(t, tc.body)
+			if !res.Connected || !res.HasManifest || !res.UI || res.Error != "" {
+				t.Fatalf("capabilities must never fail the probe: %+v", res)
+			}
+			if !reflect.DeepEqual(res.Manifest.Capabilities, tc.wantCaps) {
+				t.Errorf("capabilities = %#v, want %#v", res.Manifest.Capabilities, tc.wantCaps)
+			}
+			if !reflect.DeepEqual(res.Manifest.CapabilityBasePaths, tc.wantPaths) {
+				t.Errorf("capability_base_paths = %#v, want %#v", res.Manifest.CapabilityBasePaths, tc.wantPaths)
+			}
+		})
+	}
+}
+
+// A wrong JSON type invalidates the manifest, as for every other field.
+func TestProbe_CapabilitiesWrongType(t *testing.T) {
+	for _, body := range []string{
+		`{"name":"svc","capabilities":[1]}`,
+		`{"name":"svc","capability_base_paths":{"x.v1":1}}`,
+	} {
+		if res := probeBody(t, body); res.HasManifest || !strings.Contains(res.Error, "invalid manifest") {
+			t.Errorf("%s: want an invalid manifest, got %+v", body, res)
+		}
+	}
+}
+
+// probeBody probes a server whose /ui/health answers 200 with body.
+func probeBody(t *testing.T, body string) domain.ProbeResult {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	return httpprober.New(5*time.Second).Probe(t.Context(), srv.URL)
 }
