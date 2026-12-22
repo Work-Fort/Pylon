@@ -4,6 +4,7 @@ package daemon
 import (
 	"context"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -221,6 +222,8 @@ func (r *Registry) Services() []domain.ServiceEntry {
 	for _, t := range r.targets {
 		if e, ok := r.entries[t.ID]; ok {
 			e.NotificationSounds = maps.Clone(e.NotificationSounds)
+			e.Capabilities = slices.Clone(e.Capabilities)
+			e.CapabilityBasePaths = maps.Clone(e.CapabilityBasePaths)
 			out = append(out, e)
 		}
 	}
@@ -377,21 +380,23 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 		}
 	}
 	return domain.ServiceEntry{
-		Name:               name,
-		Label:              label,
-		Route:              route,
-		BaseURL:            t.URL,
-		UI:                 pr.UI,
-		Connected:          pr.Connected,
-		SetupMode:          manifest.SetupMode,
-		AdminOnly:          manifest.AdminOnly,
-		Display:            display,
-		WSPaths:            manifest.WSPaths,
-		NotificationPath:   manifest.NotificationPath,
-		Version:            manifest.Version,
-		UIHash:             manifest.UIHash,
-		CommandsPath:       commandsPath(t, manifest),
-		NotificationSounds: maps.Clone(manifest.NotificationSounds),
+		Name:                name,
+		Label:               label,
+		Route:               route,
+		BaseURL:             t.URL,
+		UI:                  pr.UI,
+		Connected:           pr.Connected,
+		SetupMode:           manifest.SetupMode,
+		AdminOnly:           manifest.AdminOnly,
+		Display:             display,
+		WSPaths:             manifest.WSPaths,
+		NotificationPath:    manifest.NotificationPath,
+		Version:             manifest.Version,
+		UIHash:              manifest.UIHash,
+		CommandsPath:        commandsPath(t, manifest),
+		NotificationSounds:  maps.Clone(manifest.NotificationSounds),
+		Capabilities:        slices.Clone(manifest.Capabilities),
+		CapabilityBasePaths: maps.Clone(manifest.CapabilityBasePaths),
 	}
 }
 
@@ -424,6 +429,8 @@ func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
 		m.NotificationPath = &v
 	}
 	m.NotificationSounds = maps.Clone(m.NotificationSounds)
+	m.Capabilities = slices.Clone(m.Capabilities)
+	m.CapabilityBasePaths = maps.Clone(m.CapabilityBasePaths)
 	return m
 }
 

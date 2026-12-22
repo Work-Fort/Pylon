@@ -49,7 +49,9 @@ types and `wire` marshaller rather than hand-written JSON so field names stay in
   "version": "v1.2.3",
   "ui_hash": "3f2a9c",
   "commands_path": "/api/commands",
-  "notification_sounds": {"mention": "/ui/sounds/mention.ogg"}
+  "notification_sounds": {"mention": "/ui/sounds/mention.ogg"},
+  "capabilities": ["workfort.policy.v1"],
+  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"}
 }
 ```
 
@@ -64,6 +66,8 @@ types and `wire` marshaller rather than hand-written JSON so field names stay in
 | `version`, `ui_hash` | Optional, forwarded as-is. |
 | `commands_path` | Optional same-service relative path: starts with `/` (not `//`), at most 256 bytes, no query, fragment, backslash, whitespace or control characters, no empty/`.`/`..` segments, no percent-encoded `.`, `/` or `\`. Invalid values are dropped (logged), the probe still succeeds. |
 | `notification_sounds` | Optional map, at most 8 entries. Keys: 1-32 chars of `[a-z0-9_-]`. Values: start with `/ui/`, at least one segment after it, no trailing `/`, plus the `commands_path` rules. Invalid entries are dropped individually; more than 8 drops the whole map. |
+| `capabilities` | Optional list of shared contracts the service serves (e.g. `workfort.policy.v1`), at most 32. Trimmed; empty names are dropped; more than 32 drops the whole list. |
+| `capability_base_paths` | Optional map of capability name to the base path serving it, at most 32 entries. Non-empty paths following the `commands_path` rules. Invalid entries are dropped individually; more than 32 drops the whole map. |
 
 A manifest that does not decode gives `connected: true` with an `invalid manifest` probe error.
 
