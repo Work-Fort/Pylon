@@ -79,7 +79,7 @@ func TestServeRefusesTraversal(t *testing.T) {
 			t.Fatal(err)
 		}
 		io.WriteString(conn, "GET "+p+" HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n") //nolint:errcheck // test
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))                                    //nolint:errcheck // test
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))                                   //nolint:errcheck // test
 		resp, _ := io.ReadAll(conn)
 		conn.Close()
 		if !strings.HasPrefix(string(resp), "HTTP/1.1 400") {
