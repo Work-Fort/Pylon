@@ -98,10 +98,34 @@ type Store interface {
 	LocalStore
 	LocalAuthStore
 	GameStore
+	RouteStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)
 	// Ping checks that the database answers a query.
 	Ping(ctx context.Context) error
 	Close() error
+}
+
+// RouteStore persists routes (pylon.v1 Route, stored as ProtoJSON) and the
+// service endpoints routes may name.
+type RouteStore interface {
+	// ListRoutes returns every route, newest first.
+	ListRoutes(ctx context.Context) ([]RouteRecord, error)
+	// GetRoute returns ErrNotFound for an unknown ID.
+	GetRoute(ctx context.Context, id string) (RouteRecord, error)
+	CreateRoute(ctx context.Context, r RouteRecord) error
+	// UpdateRoute returns ErrNotFound for an unknown ID.
+	UpdateRoute(ctx context.Context, r RouteRecord) error
+	// DeleteRoute returns ErrNotFound for an unknown ID.
+	DeleteRoute(ctx context.Context, id string) error
+
+	ListEndpoints(ctx context.Context) ([]Endpoint, error)
+	// GetEndpoint returns ErrNotFound for an unknown ID.
+	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
+	// CreateEndpoint returns ErrConflict when the ID is taken.
+	CreateEndpoint(ctx context.Context, e Endpoint) error
+	// DeleteEndpoint returns ErrNotFound for an unknown ID and ErrConflict
+	// while a route names it.
+	DeleteEndpoint(ctx context.Context, id string) error
 }

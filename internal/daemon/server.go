@@ -13,6 +13,7 @@ import (
 
 	"github.com/Work-Fort/Pylon/internal/arcade"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 // ServerConfig holds configuration for the HTTP server.
@@ -33,6 +34,9 @@ type ServerConfig struct {
 	DB Pinger
 	// Games enables starting games from Arcade. Optional.
 	Games *arcade.Launcher
+	// Routes enables the route API (pylon.v1 route.proto). Needs Admin.
+	// Optional.
+	Routes *routes.Registry
 }
 
 // NewServer creates and configures the HTTP server.
@@ -61,6 +65,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	if cfg.Admin != nil {
 		fortName = cfg.Admin.FortName
 		cfg.Admin.register(mux)
+		if cfg.Routes != nil {
+			cfg.Admin.registerRoutes(mux, cfg.Routes)
+		}
 	}
 
 	// Unauthenticated on the public listener

@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+package routes
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+// One project holds a host: another project can't add any path on it, on
+// any port or bind (cookies ignore ports).
+func TestConflictOtherProjectOnHost(t *testing.T) {
+	a := mkRoute("a", pHTTP, 8080, "a.test", "/app")
+	project := func(p string) func(*pylonv1.Route) { return func(r *pylonv1.Route) { r.ProjectId = p } }
+	for _, path := range []string{"/", "/app", "/app/", "/app/admin", "/other"} {
+		for _, port := range []uint32{8080, 9090} {
+			b := mkRoute("b", pHTTP, port, "a.test", path, project("other"))
+			if err := Conflict(b, []*pylonv1.Route{a}); err == nil || err.Code != CodeListenerConflict {
+				t.Errorf("other project on a.test%s port %d: got %v, want listener_conflict", path, port, err)
+			}
+		}
+	}
+	b := mkRoute("b", pHTTPS, 443, "a.test", "/x", project("other"), bind(private, ""))
+	if err := Conflict(b, []*pylonv1.Route{a}); err == nil {
+		t.Error("other project's https route on the same host was accepted")
+	}
+	same := mkRoute("b", pHTTP, 8080, "a.test", "/other")
+	if err := Conflict(same, []*pylonv1.Route{a}); err != nil {
+		t.Errorf("same project, other path: %v", err)
+	}
+	elsewhere := mkRoute("b", pHTTP, 8080, "b.test", "/app", project("other"))
+	if err := Conflict(elsewhere, []*pylonv1.Route{a}); err != nil {
+		t.Errorf("other project, other host: %v", err)
+	}
+}
+
+func TestServeRefusesTraversal(t *testing.T) {
+	var reached atomic.Int32
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		io.WriteString(w, "ok") //nolint:errcheck // test
+	})
+	deny := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+	})
+	l := &httpListener{}
+	table := []served{
+		{route: mkRoute("pub", pHTTP, 80, "a.test", "/public"), handler: backend},
+		{route: mkRoute("priv", pHTTP, 80, "a.test", "/"), handler: deny},
+	}
+	l.routes.Store(&table)
+	srv := httptest.NewServer(http.HandlerFunc(l.serve))
+	defer srv.Close()
+
+	for _, p := range []string{
+		"/public/../private",
+		"/public/%2e%2e/private",
+		"/public%2f..%2fprivate",
+		"/public/%2E%2E/private",
+		"/public%5c..%5cprivate",
+		"/public/./x",
+	} {
+		// Write the request line by hand so no client cleans the path.
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "GET "+p+" HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n") //nolint:errcheck // test
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))                                   //nolint:errcheck // test
+		resp, _ := io.ReadAll(conn)
+		conn.Close()
+		if !strings.HasPrefix(string(resp), "HTTP/1.1 400") {
+			t.Errorf("%s: got %q, want 400", p, strings.SplitN(string(resp), "\r\n", 2)[0])
+		}
+	}
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("backend reached %d times", n)
+	}
+	req, _ := http.NewRequest("GET", srv.URL+"/public/page", nil)
+	req.Host = "a.test"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || reached.Load() != 1 {
+		t.Fatalf("clean path: status %d, reached %d", resp.StatusCode, reached.Load())
+	}
+}
+
+func TestProxyStripsClientAddressHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() }))
+	defer up.Close()
+	u, _ := http.NewRequest("GET", up.URL, nil)
+	p := newPlane(nil, nil)
+	h := p.routeHandler(target{route: mkRoute("r", pHTTP, 80, "a.test", "/", access(pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN, "pol")), endpoint: u.URL})
+	req := httptest.NewRequest("GET", "http://a.test/", nil)
+	req.Header.Set("X-Real-IP", "1.2.3.4")
+	req.Header.Set("Forwarded", "for=1.2.3.4")
+	req.Header.Set("X-Forwarded-For", "1.2.3.4")
+	req.Header.Set("Authorization", "Bearer x")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	hd := <-got
+	for _, k := range []string{"X-Real-Ip", "Forwarded", "Authorization"} {
+		if v := hd.Get(k); v != "" {
+			t.Errorf("%s = %q reached the upstream", k, v)
+		}
+	}
+	if v := hd.Get("X-Forwarded-For"); strings.Contains(v, "1.2.3.4") {
+		t.Errorf("X-Forwarded-For = %q kept the client's value", v)
+	}
+}
+
+func openStore(t *testing.T) domain.Store {
+	t.Helper()
+	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "pylon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func freePort(t *testing.T) uint32 {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return uint32(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func endpointRoute(port uint32, host string) *pylonv1.Route {
+	return &pylonv1.Route{
+		ProjectId: "prj",
+		Listener:  &pylonv1.Listener{Protocol: pHTTP, Port: port, Match: &pylonv1.ListenerMatch{Host: host}},
+		Upstream: &pylonv1.Upstream{Kind: &pylonv1.Upstream_ServiceEndpoint{
+			ServiceEndpoint: &pylonv1.ServiceEndpoint{EndpointId: "ep_1"}}},
+		Access: &pylonv1.Access{Mode: pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED},
+	}
+}
+
+func TestReservedPorts(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	if err := store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	own := freePort(t)
+	// A route stored before the port became Pylon's own.
+	old := New(Config{Store: store})
+	r, err := old.Create(ctx, endpointRoute(own, "a.test"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close(ctx)
+
+	g := New(Config{Store: store, Reserved: []uint32{own}})
+	if _, err := g.Create(ctx, endpointRoute(own, "b.test"), false); err == nil || !strings.Contains(err.Error(), CodeListenerConflict) {
+		t.Fatalf("route on a reserved port: got %v, want listener_conflict", err)
+	}
+	if err := g.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close(ctx)
+	got, err := g.Get(ctx, r.GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GetStatus().GetState() != pylonv1.RouteState_ROUTE_STATE_FAILED {
+		t.Fatalf("stored route on a reserved port: state %v", got.GetStatus().GetState())
+	}
+	// The port stayed free for Pylon.
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(own))))
+	if err != nil {
+		t.Fatalf("reserved port was bound: %v", err)
+	}
+	ln.Close()
+}
+
+// cancelOnWrite cancels the request context right after a route write
+// commits, as a client disconnect would.
+type cancelOnWrite struct {
+	domain.Store
+	cancel context.CancelFunc
+}
+
+func (c cancelOnWrite) CreateRoute(ctx context.Context, r domain.RouteRecord) error {
+	err := c.Store.CreateRoute(ctx, r)
+	c.cancel()
+	return err
+}
+
+func (c cancelOnWrite) DeleteRoute(ctx context.Context, id string) error {
+	err := c.Store.DeleteRoute(ctx, id)
+	c.cancel()
+	return err
+}
+
+func TestReloadSurvivesCancel(t *testing.T) {
+	store := openStore(t)
+	bg := context.Background()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "up") })) //nolint:errcheck // test
+	defer up.Close()
+	if err := store.CreateEndpoint(bg, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: up.URL, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(bg)
+	g := New(Config{Store: cancelOnWrite{Store: store, cancel: cancel}})
+	defer g.Close(bg)
+	port := freePort(t)
+	r, err := g.Create(ctx, endpointRoute(port, "a.test"), false)
+	if err != nil {
+		t.Fatalf("create after commit: %v", err)
+	}
+	if s := r.GetStatus().GetState(); s != pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+		t.Fatalf("state %v, want active", s)
+	}
+	addr := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	status := func() int {
+		req, _ := http.NewRequest("GET", addr+"/", nil)
+		req.Host = "a.test"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if s := status(); s != http.StatusUnauthorized {
+		t.Fatalf("route not serving after create: %d", s)
+	}
+	ctx2, cancel2 := context.WithCancel(bg)
+	g.store = cancelOnWrite{Store: store, cancel: cancel2}
+	if err := g.Delete(ctx2, r.GetId()); err != nil {
+		t.Fatalf("delete after commit: %v", err)
+	}
+	if s := status(); s != 0 {
+		t.Fatalf("deleted route still serving: %d", s)
+	}
+}
+
+func TestDeleteEndpointInUse(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	if err := store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	g := New(Config{Store: store})
+	defer g.Close(ctx)
+	r, err := g.Create(ctx, endpointRoute(freePort(t), "a.test"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.DeleteEndpoint(ctx, "ep_1"); err != domain.ErrConflict {
+		t.Fatalf("delete in use: %v, want ErrConflict", err)
+	}
+	if err := g.Delete(ctx, r.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.DeleteEndpoint(ctx, "ep_1"); err != nil {
+		t.Fatalf("delete unused: %v", err)
+	}
+}
