@@ -102,3 +102,23 @@ func TestDaemonSetsUpDirectoriesAndConfig(t *testing.T) {
 		t.Errorf("error = %v, want it to name %s", err, missing)
 	}
 }
+
+func TestDaemonRefusesWrongTypes(t *testing.T) {
+	for _, tt := range []struct{ key, content string }{
+		{"port", "port: http\n"},
+		{"mtls-port", "mtls-port: https\n"},
+		{"local-auth", "local-auth: maybe\n"},
+		{"services", "services:\n  - url: https://ok.example.com\n  - url: [b]\n"},
+	} {
+		t.Run(tt.key, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "pylon.yaml")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := run(t, map[string]string{"PYLON_CONFIG": path}, "daemon")
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), ": "+tt.key+": ") {
+				t.Errorf("error = %v, want it to name %s and %s", err, tt.key, path)
+			}
+		})
+	}
+}

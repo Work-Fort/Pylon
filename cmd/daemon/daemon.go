@@ -187,10 +187,9 @@ func NewCmd() *cobra.Command {
 	return cmd
 }
 
-// seedStore seeds store from the startup configuration if it has never been
+// seedStore seeds store from services and the startup options if it has never been
 // seeded.
-func seedStore(ctx context.Context, store domain.Store, opts runOptions) error {
-	services := config.Services()
+func seedStore(ctx context.Context, store domain.Store, services []config.ServiceConfig, opts runOptions) error {
 	records := make([]domain.ServiceRecord, len(services))
 	for i, svc := range services {
 		records[i] = domain.ServiceRecord{
@@ -274,14 +273,14 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 }
 
 // newLauncher returns nil when gamesDomain is empty. Otherwise it checks the
-// domain against every URL the fort is configured with, including startup
-// services that a seeded database ignores.
-func newLauncher(ctx context.Context, store domain.Store, gamesDomain, issuerURL string) (*arcade.Launcher, error) {
+// domain against every URL the fort is configured with, including the startup
+// services, which a seeded database ignores.
+func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, gamesDomain, issuerURL string) (*arcade.Launcher, error) {
 	if gamesDomain == "" {
 		return nil, nil
 	}
 	urls := []string{issuerURL}
-	for _, svc := range config.Services() {
+	for _, svc := range services {
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
 	records, err := store.ListServices(ctx)
@@ -314,6 +313,11 @@ func run(opts runOptions) error {
 		return err
 	}
 	if _, err := pylonDaemon.ParseSettingDuration("probe-timeout", opts.probeTimeout); err != nil {
+		return err
+	}
+
+	services, err := config.Services()
+	if err != nil {
 		return err
 	}
 
@@ -359,11 +363,11 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
-	games, err := newLauncher(daemonCtx, store, opts.gamesDomain, auth.discovery.IssuerURL)
+	games, err := newLauncher(daemonCtx, store, services, opts.gamesDomain, auth.discovery.IssuerURL)
 	if err != nil {
 		return err
 	}
-	if err := seedStore(daemonCtx, store, opts); err != nil {
+	if err := seedStore(daemonCtx, store, services, opts); err != nil {
 		return err
 	}
 

@@ -11,7 +11,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 
 - Env names: `PYLON_` + upper-cased flag with `-` replaced by `_` (`--mtls-ca-cert` -> `PYLON_MTLS_CA_CERT`).
 - Config file: `--config <file>`, else `$XDG_CONFIG_HOME/pylon/config.yaml` (`~/.config/pylon/config.yaml`) if it exists.
-  Keys are the flag names (`oidc-issuer: ...`).
+  Keys are the flag names (`oidc-issuer: ...`). A value of the wrong type fails startup with an error naming the key.
 - Logs: JSON to `$XDG_STATE_HOME/pylon/debug.log` (`~/.local/state/pylon/debug.log`) unless `--log-stderr`.
   `-l/--log-level`: `disabled`, `debug` (default), `info`, `warn`, `error`.
 

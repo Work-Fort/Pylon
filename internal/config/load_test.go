@@ -122,8 +122,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	wantString(t, "poll-interval", config.DefaultPollInterval)
 	wantString(t, "probe-timeout", config.DefaultProbeTimeout)
 	wantString(t, "oidc-scopes", "openid,profile,email,groups")
-	if got := config.Services(); len(got) != 0 {
-		t.Errorf("services = %+v, want none", got)
+	if got, err := config.Services(); err != nil || len(got) != 0 {
+		t.Errorf("services = %+v (error %v), want none", got, err)
 	}
 }
 
@@ -208,6 +208,66 @@ func TestLoadConfigRejects(t *testing.T) {
 			t.Errorf("error = %v, want a YAML error", err)
 		}
 	})
+}
+
+func TestLoadConfigRejectsWrongTypes(t *testing.T) {
+	const valid = "services:\n  - url: https://ok.example.com\n"
+	for _, tt := range []struct{ name, content, want string }{
+		{"port", "port: http\n", `port: must be a whole number, got "http"`},
+		{"boolean port", "port: true\n", `port: must be a whole number, got "true"`},
+		{"fractional port", "port: 80.5\n", `port: must be a whole number, got "80.5"`},
+		{"empty port", "port: ''\n", `port: must be a whole number, got ""`},
+		{"mtls-port", "mtls-port: [9443]\n", `mtls-port: must be a whole number, got "[9443]"`},
+		{"local-auth", "local-auth: maybe\n", `local-auth: must be true or false, got "maybe"`},
+		{"log-stderr", "log-stderr: {a: b}\n", `log-stderr: must be true or false`},
+		{"string key", "oidc-audiences: [a, b]\n", `oidc-audiences: must be a string, got "[a b]"`},
+		{"service with a list as URL", valid + "  - url: [b]\n", "services: "},
+		{"service that is a string", valid + "  - https://b.example.com\n", "services: "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+			// Overrides don't hide a mistake in the file.
+			t.Setenv("PYLON_PORT", "19000")
+			path := writeFile(t, filepath.Join(config.GlobalPaths.ConfigDir, "config.yaml"), tt.content)
+			err := config.LoadConfig()
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), path) {
+				t.Errorf("error = %v, want %q and %s", err, tt.want, path)
+			}
+		})
+	}
+}
+
+func TestLoadConfigAcceptsConvertibleValues(t *testing.T) {
+	setup(t)
+	writeFile(t, filepath.Join(config.GlobalPaths.ConfigDir, "config.yaml"), `port: "19000"
+mtls-port: 9443
+local-auth: "true"
+log-stderr: 1
+bind:
+fort-name: 42
+unknown: [a]
+services: https://a.example.com|http://a:1,https://b.example.com
+`)
+	load(t)
+	if port, mtls := viper.GetInt("port"), viper.GetInt("mtls-port"); port != 19000 || mtls != 9443 {
+		t.Errorf("port = %d, mtls-port = %d, want 19000 and 9443", port, mtls)
+	}
+	if !viper.GetBool("local-auth") || !viper.GetBool("log-stderr") {
+		t.Error("local-auth or log-stderr is false, want true")
+	}
+	wantString(t, "bind", config.DefaultBind)
+	wantString(t, "fort-name", "42")
+	if got, err := config.Services(); err != nil || len(got) != 2 || got[0].ProbeURL != "http://a:1" {
+		t.Errorf("services = %+v (error %v), want two", got, err)
+	}
+}
+
+func TestServicesReportsMalformedEntry(t *testing.T) {
+	setup(t)
+	viper.Set("services", []any{map[string]any{"url": "https://ok.example.com"}, "https://b.example.com"})
+	if got, err := config.Services(); err == nil || !strings.Contains(err.Error(), "services: ") {
+		t.Errorf("services = %+v (error %v), want an error that names services", got, err)
+	}
 }
 
 func TestBindFlagsRejectsMissingFlag(t *testing.T) {
