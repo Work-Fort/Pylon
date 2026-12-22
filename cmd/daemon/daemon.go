@@ -25,6 +25,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
@@ -61,6 +62,10 @@ type runOptions struct {
 	gamesDomain    string
 	routeAddrs     string
 	bundleDir      string
+	hiveURL        string
+	hiveCert       string
+	hiveKey        string
+	hiveCACert     string
 }
 
 func NewCmd() *cobra.Command {
@@ -129,6 +134,10 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.gamesDomain, "games-domain")
 			fromViper(&opts.routeAddrs, "route-private-addrs")
 			fromViper(&opts.bundleDir, "bundle-dir")
+			fromViper(&opts.hiveURL, "hive-url")
+			fromViper(&opts.hiveCert, "hive-cert")
+			fromViper(&opts.hiveKey, "hive-key")
+			fromViper(&opts.hiveCACert, "hive-ca-cert")
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
@@ -169,6 +178,10 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
 	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes)")
+	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
+	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
+	cmd.Flags().StringVar(&opts.hiveKey, "hive-key", "", "PEM client key presented to Hive (required with --hive-url)")
+	cmd.Flags().StringVar(&opts.hiveCACert, "hive-ca-cert", "", "Optional PEM CA certificate bundle for Hive")
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
@@ -277,6 +290,29 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 		public:    provider.Routes(),
 		admins:    []domain.PrincipalRef{provider.Admin()},
 	}, nil
+}
+
+// projectAccess says who belongs to a project: the effective members of its
+// owning team in Hive, or the one user of a local install without Hive. It
+// returns nil, which allows nobody, when there is neither.
+func projectAccess(ctx context.Context, opts runOptions, admins []domain.PrincipalRef) (domain.ProjectAccess, error) {
+	if opts.hiveURL != "" {
+		dir, err := hive.New(hive.Config{URL: opts.hiveURL, CertFile: opts.hiveCert, KeyFile: opts.hiveKey, CACertFile: opts.hiveCACert})
+		if err != nil {
+			return nil, fmt.Errorf("--hive-url: %w", err)
+		}
+		go dir.Run(ctx)
+		return dir, nil
+	}
+	if opts.hiveCert+opts.hiveKey+opts.hiveCACert != "" {
+		log.Warn("Hive certificate options are set but --hive-url is not; project access is off")
+	}
+	if opts.localAuth && len(admins) == 1 {
+		if sub, ok := strings.CutPrefix(admins[0].Principal, "sub:"); ok {
+			return domain.SingleUserAccess(sub), nil
+		}
+	}
+	return nil, nil
 }
 
 // newLauncher returns nil when gamesDomain is empty. Otherwise it checks the
@@ -412,17 +448,22 @@ func run(opts runOptions) error {
 			}
 		}
 	}
+	projects, err := projectAccess(daemonCtx, opts, auth.admins)
+	if err != nil {
+		return err
+	}
 	routeRegistry := routes.New(routes.Config{
 		Reserved:  reserved,
 		Store:     store,
 		Binds:     binds,
 		Bundles:   routes.NewBundles(opts.bundleDir),
 		Validator: auth.validator,
+		Projects:  projects,
 	})
 	if err := routeRegistry.Load(daemonCtx); err != nil {
 		return fmt.Errorf("load routes: %w", err)
 	}
-	defer routeRegistry.Close(context.Background())
+	defer routeRegistry.Close()
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,
@@ -436,6 +477,7 @@ func run(opts runOptions) error {
 		DB:        store,
 		Games:     games,
 		Routes:    routeRegistry,
+		Projects:  projects,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {

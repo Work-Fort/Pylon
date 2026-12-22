@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/charmbracelet/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -26,23 +28,57 @@ type served struct {
 	handler http.Handler
 }
 
+// running is a route being served, with its open connections.
+type running struct {
+	target target
+	live   *live
+	served served
+}
+
 // httpListener is one bound address and port shared by HTTP routes.
 type httpListener struct {
-	srv    *http.Server
-	routes atomic.Pointer[[]served]
+	srv      *http.Server
+	ln       net.Listener
+	stopping atomic.Bool
+	routes   atomic.Pointer[[]served]
 }
+
+// stop frees the port at once and serves nothing more. drain ends the rest.
+func (l *httpListener) stop() {
+	l.stopping.Store(true)
+	l.routes.Store(&[]served{})
+	l.ln.Close() //nolint:errcheck // Shutdown closes it again
+}
+
+// drain waits for the open connections and closes them when ctx ends.
+func (l *httpListener) drain(ctx context.Context) {
+	if err := l.srv.Shutdown(ctx); err != nil {
+		l.srv.Close() //nolint:errcheck // best effort
+	}
+}
+
+// shutdownGrace is how long requests in progress may finish after their
+// route stopped being served.
+const shutdownGrace = 5 * time.Second
 
 // plane runs the listeners of the active routes.
 type plane struct {
 	validator domain.TokenValidator
+	projects  domain.ProjectAccess // nil lets nobody through
 	bundles   *Bundles
+	grace     time.Duration
 
 	mu        sync.Mutex
 	listeners map[string]*httpListener // "address:port"
+	running   map[string]*running      // by route ID
+	draining  sync.WaitGroup
 }
 
-func newPlane(v domain.TokenValidator, b *Bundles) *plane {
-	return &plane{validator: v, bundles: b, listeners: map[string]*httpListener{}}
+func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles) *plane {
+	return &plane{
+		validator: v, projects: a, bundles: b, grace: shutdownGrace,
+		listeners: map[string]*httpListener{}, running: map[string]*running{},
+	}
 }
 
 // target is a route ready to serve: its addresses and upstream URL.
@@ -52,28 +88,48 @@ type target struct {
 	endpoint  *url.URL // nil for a static bundle
 }
 
+// sameServing reports whether both targets take and send traffic alike, so
+// that open connections can stay.
+func sameServing(a, b target) bool {
+	return proto.Equal(a.route.GetListener(), b.route.GetListener()) &&
+		proto.Equal(a.route.GetUpstream(), b.route.GetUpstream()) &&
+		proto.Equal(a.route.GetAccess(), b.route.GetAccess()) &&
+		slices.Equal(a.addresses, b.addresses) &&
+		(a.endpoint == nil) == (b.endpoint == nil) &&
+		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String())
+}
+
 // apply makes the running listeners serve exactly targets. It returns the
-// IDs of the routes it couldn't bind, with the reason.
+// IDs of the routes it couldn't bind, with the reason. Routes no longer in
+// targets, or serving differently now, take no more requests when it returns.
+// Their upgraded connections are closed at once and other requests after a
+// grace period, which apply doesn't wait for.
 func (p *plane) apply(targets []target) map[string]string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	tables := map[string][]served{}
 	owners := map[string][]string{}
+	next := make(map[string]*running, len(targets))
 	for _, t := range targets {
-		h := p.routeHandler(t)
+		run := p.running[t.route.GetId()]
+		if run == nil || !sameServing(run.target, t) {
+			l, h := newLive(), p.routeHandler(t)
+			run = &running{target: t, live: l, served: served{route: t.route, handler: http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) { l.serve(h, w, r) })}}
+		}
+		next[t.route.GetId()] = run
 		for _, a := range t.addresses {
 			key := net.JoinHostPort(a, strconv.Itoa(int(t.route.GetListener().GetPort())))
-			tables[key] = append(tables[key], served{route: t.route, handler: h})
+			tables[key] = append(tables[key], run.served)
 			owners[key] = append(owners[key], t.route.GetId())
 		}
 	}
 
 	for key, l := range p.listeners {
 		if _, ok := tables[key]; !ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			l.srv.Shutdown(ctx) //nolint:errcheck // best effort
-			cancel()
+			l.stop()
+			p.drain(l.drain)
 			delete(p.listeners, key)
 		}
 	}
@@ -90,15 +146,17 @@ func (p *plane) apply(targets []target) map[string]string {
 				log.Warn("route listener failed", "addr", key, "err", err)
 				continue
 			}
-			l = &httpListener{}
+			l = &httpListener{ln: ln}
 			l.srv = &http.Server{
 				Handler:           http.HandlerFunc(l.serve),
 				ReadHeaderTimeout: 10 * time.Second,
 				IdleTimeout:       60 * time.Second,
 			}
+			// Before serving starts: a request may arrive at once.
+			l.routes.Store(&table)
 			p.listeners[key] = l
 			go func() {
-				if err := l.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				if err := l.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !l.stopping.Load() {
 					log.Error("route listener stopped", "addr", key, "err", err)
 				}
 			}()
@@ -106,17 +164,30 @@ func (p *plane) apply(targets []target) map[string]string {
 		}
 		l.routes.Store(&table)
 	}
+	for id, run := range p.running {
+		if next[id] != run {
+			run.live.retire()
+			p.drain(run.live.drain)
+		}
+	}
+	p.running = next
 	return failed
 }
 
-// close stops every listener.
-func (p *plane) close(ctx context.Context) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for key, l := range p.listeners {
-		l.srv.Shutdown(ctx) //nolint:errcheck // best effort
-		delete(p.listeners, key)
-	}
+// drain runs f in the background with the grace period as its deadline.
+func (p *plane) drain(f func(context.Context)) {
+	p.draining.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), p.grace)
+		defer cancel()
+		f(ctx)
+	})
+}
+
+// close stops every listener and waits until all connections are closed,
+// at most for the grace period.
+func (p *plane) close() {
+	p.apply(nil)
+	p.draining.Wait()
 }
 
 // serve picks the route by host and longest path prefix. Requests no route
@@ -134,13 +205,14 @@ func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	host = strings.TrimSuffix(host, ".")
 	var best *served
-	for i, s := range *l.routes.Load() {
+	table := *l.routes.Load()
+	for i, s := range table {
 		m := s.route.GetListener().GetMatch()
 		if m.GetHost() != host || !pathUnder(r.URL.Path, m.GetPathPrefix()) {
 			continue
 		}
 		if best == nil || len(m.GetPathPrefix()) > len(best.route.GetListener().GetMatch().GetPathPrefix()) {
-			best = &(*l.routes.Load())[i]
+			best = &table[i]
 		}
 	}
 	if best == nil {
@@ -210,7 +282,7 @@ func (p *plane) routeHandler(t target) http.Handler {
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN:
 		return next
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED:
-		return p.requireSignIn(next)
+		return p.requireMember(t.route.GetProjectId(), next)
 	default:
 		// Never open by default.
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +291,9 @@ func (p *plane) routeHandler(t target) http.Handler {
 	}
 }
 
-func (p *plane) requireSignIn(next http.Handler) http.Handler {
+// requireMember admits only signed-in members of the team that owns the
+// project.
+func (p *plane) requireMember(projectID string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || strings.TrimSpace(raw) == "" || p.validator == nil {
@@ -227,9 +301,15 @@ func (p *plane) requireSignIn(next http.Handler) http.Handler {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		if _, err := p.validator.Validate(r.Context(), strings.TrimSpace(raw)); err != nil {
+		claims, err := p.validator.Validate(r.Context(), strings.TrimSpace(raw))
+		if err != nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "invalid token", http.StatusUnauthorized)
+			return
+		}
+		claims.AuthMethod = domain.AuthOIDC
+		if p.projects == nil || !p.projects.AllowsProject(claims, projectID) {
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -98,7 +98,7 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 			l.GetMatch().GetHost() == ol.GetMatch().GetHost() && r.GetProjectId() != o.GetProjectId() {
 			return &Error{
 				Code:    CodeListenerConflict,
-				Message: fmt.Sprintf("Route %s of another project already serves host %s.", o.GetId(), ol.GetMatch().GetHost()),
+				Message: fmt.Sprintf("Another project already serves host %s.", ol.GetMatch().GetHost()),
 				Field:   "route.listener.match.host",
 			}
 		}
@@ -109,10 +109,14 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 		if canShare(l, ol) {
 			continue
 		}
+		holder := "Route " + o.GetId()
+		if o.GetProjectId() != r.GetProjectId() {
+			holder = "A route of another project" // the caller may not see it
+		}
 		return &Error{
 			Code: CodeListenerConflict,
-			Message: fmt.Sprintf("Route %s already takes %s port %d on an overlapping address; a %s route can't share it.",
-				o.GetId(), Transport(ol.GetProtocol()), ol.GetPort(), protoName(l.GetProtocol())),
+			Message: fmt.Sprintf("%s already takes %s port %d on an overlapping address; a %s route can't share it.",
+				holder, Transport(ol.GetProtocol()), ol.GetPort(), protoName(l.GetProtocol())),
 			Field: "route.listener",
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
@@ -88,7 +91,7 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 	bundles := t.TempDir()
 	digest := writeBundle(t, bundles, "prj_site", "app_site", "<h1>static site</h1>")
 
-	d := startDaemon(t, harness.WithArgs("--bootstrap-admin", "root", "--bundle-dir", bundles))
+	d := startDaemon(t, harness.WithArgs(append(fakeHive(t, newCA(t)), "--bootstrap-admin", "root", "--bundle-dir", bundles)...))
 	defer d.StopFatal(t)
 	base, root := "http://"+d.Addr(), d.SignJWT("1", "root", "Root")
 	hc := http.DefaultClient
@@ -131,6 +134,16 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 		if n := hits.Load(); n != 0 {
 			t.Fatalf("backend got %d denied requests", n)
 		}
+		// Signed in, but not in the project's team, whatever the username or role.
+		for _, tok := range []string{d.SignJWT("3", "alice", "Not Alice"), root} {
+			if code, _ := get(t, listen, "svc.test", tok); code != http.StatusForbidden {
+				t.Errorf("not a member: %d, want 403", code)
+			}
+		}
+		if n := hits.Load(); n != 0 {
+			t.Fatalf("backend got %d denied requests", n)
+		}
+		waitMember(t, d, d.SignJWT("2", "alice", "Alice"))
 		code, body := get(t, listen, "svc.test", d.SignJWT("2", "alice", "Alice"))
 		if code != http.StatusOK || body != "hello from the service" {
 			t.Errorf("signed in: %d %q", code, body)
@@ -188,8 +201,14 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 		}
 	})
 
-	t.Run("not an operator", func(t *testing.T) {
-		call(t, hc, d.SignJWT("2", "alice", "Alice"), "POST", base+"/v1/routes", svc, http.StatusForbidden)
+	t.Run("not a member", func(t *testing.T) {
+		bob := d.SignJWT("3", "bob", "Bob")
+		call(t, hc, bob, "POST", base+"/v1/routes", svc, http.StatusForbidden)
+		call(t, hc, bob, "GET", base+"/v1/routes/"+created.Route.ID, "", http.StatusNotFound)
+		call(t, hc, bob, "DELETE", base+"/v1/routes/"+created.Route.ID, "", http.StatusNotFound)
+		if out := call(t, hc, bob, "GET", base+"/v1/routes", "", http.StatusOK); strings.Contains(string(out), "rte_") {
+			t.Errorf("sees routes: %s", out)
+		}
 	})
 
 	t.Run("deleted route stops serving", func(t *testing.T) {
@@ -206,4 +225,136 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 			t.Errorf("site after delete: %d", code)
 		}
 	})
+}
+
+// fakeHive serves a team directory over mTLS, in which alice (subject 2) and
+// the agent ci own prj_svc. It returns the daemon flags that use it.
+func fakeHive(t *testing.T, ca testCA) []string {
+	t.Helper()
+	const teams = `{"etag":"v1","team_count":1,"teams":[{"id":"tm_1","slug":"svc","display_name":"Svc",` +
+		`"members":[{"kind":"user","principal":"2","username":"alice"},{"kind":"agent","principal":"ci","username":"ci"}],` +
+		`"projects":[{"id":"prj_svc","name":"svc"}]}]}`
+	certPEM, keyPEM := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/directory/teams" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, teams)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	clientCert, clientKey := ca.issue(t, x509.ExtKeyUsageClientAuth, "pylon.agents.example.com")
+	return []string{"--hive-url", srv.URL, "--hive-ca-cert", write("ca.crt", ca.pem),
+		"--hive-cert", write("hive.crt", clientCert), "--hive-key", write("hive.key", clientKey)}
+}
+
+// waitMember waits for the daemon's first Hive sync: until then the member
+// token sees no endpoints.
+func waitMember(t *testing.T, d *harness.Daemon, token string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out := call(t, http.DefaultClient, token, "GET", "http://"+d.Addr()+"/api/admin/endpoints", "", http.StatusOK)
+		if strings.Contains(string(out), "ep_") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the member sees no endpoints; no Hive sync?")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Members, people and agents alike, manage their project's routes and nothing
+// else.
+func TestRoutes_ProjectMembersManageTheirRoutes(t *testing.T) {
+	ca, dir := newCA(t), t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	serverCert, serverKey := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
+	mtlsAddr := freeAddr(t)
+	d := startDaemon(t, harness.WithArgs(append(fakeHive(t, ca), "--bootstrap-admin", "root",
+		"--mtls-addr", mtlsAddr, "--mtls-cert", write("server.crt", serverCert), "--mtls-key", write("server.key", serverKey),
+		"--mtls-ca-cert", write("ca.crt", ca.pem), "--mtls-san-suffix", ".agents.example.com")...))
+	defer d.StopFatal(t)
+	root, alice := d.SignJWT("1", "root", "Root"), d.SignJWT("2", "alice", "Alice")
+	public := "http://" + d.Addr()
+	for _, e := range []string{`{"id":"ep_svc","project_id":"prj_svc","url":"http://127.0.0.1:1"}`, `{"id":"ep_other","project_id":"prj_other","url":"http://127.0.0.1:1"}`} {
+		call(t, http.DefaultClient, root, "POST", public+"/api/admin/endpoints", e, http.StatusCreated)
+	}
+	waitMember(t, d, alice)
+
+	_, port, _ := net.SplitHostPort(freeAddr(t))
+	_, newPort, _ := net.SplitHostPort(freeAddr(t))
+	routeOn := func(port, project, endpoint, host, access string) string {
+		return `{"route":{"project_id":"` + project + `","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":` + port +
+			`,"match":{"host":"` + host + `"}},"upstream":{"service_endpoint":{"endpoint_id":"` + endpoint + `"}},"access":` + access + `}}`
+	}
+	// On the listener that the operator's route opens.
+	route := func(project, endpoint, host, access string) string {
+		return routeOn(port, project, endpoint, host, access)
+	}
+	tcp := `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_TCP","port":` + newPort +
+		`},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol"}}}`
+	const signedIn = `{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}`
+	call(t, http.DefaultClient, root, "POST", public+"/v1/routes", route("prj_other", "ep_other", "other.test", signedIn), http.StatusCreated)
+
+	for name, c := range map[string]struct {
+		hc          *http.Client
+		token, base string
+	}{
+		"person": {http.DefaultClient, alice, public},
+		"agent":  {ca.client(t, "ci.agents.example.com"), "", "https://" + mtlsAddr},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call(t, c.hc, c.token, "POST", c.base+"/api/admin/endpoints", `{"id":"ep_mine","project_id":"prj_svc","url":"http://127.0.0.1:1"}`, http.StatusForbidden)
+			call(t, c.hc, c.token, "DELETE", c.base+"/api/admin/endpoints/ep_svc", "", http.StatusForbidden)
+			if out := string(call(t, c.hc, c.token, "GET", c.base+"/api/admin/endpoints", "", http.StatusOK)); !strings.Contains(out, "ep_svc") || strings.Contains(out, "ep_other") {
+				t.Errorf("endpoints: %s", out)
+			}
+			host := name + ".test"
+			for _, tc := range []struct{ body, code string }{
+				{route("prj_other", "ep_other", host, signedIn), "forbidden"},
+				{route("prj_svc", "ep_other", host, signedIn), "upstream_not_allowed"},
+				{route("prj_svc", "ep_svc", host, `{"mode":"ROUTE_ACCESS_MODE_OPEN","policy_ref":"pol"}`), "open_access_denied"},
+				{routeOn(newPort, "prj_svc", "ep_svc", host, signedIn), "forbidden"},
+				{tcp, "forbidden"},
+			} {
+				if got := routeCode(t, call(t, c.hc, c.token, "POST", c.base+"/v1/routes", tc.body, http.StatusForbidden)); got != tc.code {
+					t.Errorf("code %q, want %q", got, tc.code)
+				}
+			}
+			var made struct{ Route struct{ ID string } }
+			out := call(t, c.hc, c.token, "POST", c.base+"/v1/routes", route("prj_svc", "ep_svc", host, signedIn), http.StatusCreated)
+			if err := json.Unmarshal(out, &made); err != nil {
+				t.Fatal(err)
+			}
+			if out := string(call(t, c.hc, c.token, "GET", c.base+"/v1/routes", "", http.StatusOK)); !strings.Contains(out, made.Route.ID) || strings.Contains(out, "prj_other") {
+				t.Errorf("routes: %s", out)
+			}
+			call(t, c.hc, c.token, "DELETE", c.base+"/v1/routes/"+made.Route.ID, "", http.StatusOK)
+		})
+	}
 }
