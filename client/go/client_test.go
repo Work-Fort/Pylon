@@ -253,3 +253,39 @@ func TestService_NotificationSoundsJSONRoundTrip(t *testing.T) {
 		t.Fatalf("HealthManifest.NotificationSounds = %v", hm.NotificationSounds)
 	}
 }
+
+func TestCapabilitiesJSON(t *testing.T) {
+	const fields = `"capabilities":["workfort.policy.v1"],"capability_base_paths":{"workfort.policy.v1":"/api/v1/policy/shared"}`
+	wantCaps := []string{"workfort.policy.v1"}
+	wantPaths := map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"}
+
+	var svc client.Service
+	if err := json.Unmarshal([]byte(`{"name":"combine",`+fields+`}`), &svc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(svc.Capabilities, wantCaps) || !reflect.DeepEqual(svc.CapabilityBasePaths, wantPaths) {
+		t.Errorf("Service = %+v", svc)
+	}
+	var hm client.HealthManifest
+	if err := json.Unmarshal([]byte(`{"name":"combine",`+fields+`}`), &hm); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(hm.Capabilities, wantCaps) || !reflect.DeepEqual(hm.CapabilityBasePaths, wantPaths) {
+		t.Errorf("HealthManifest = %+v", hm)
+	}
+
+	for _, v := range []any{
+		client.Service{Name: "bare"},
+		client.Service{Name: "bare", Capabilities: []string{}, CapabilityBasePaths: map[string]string{}},
+		client.HealthManifest{Name: "bare"},
+		client.HealthManifest{Name: "bare", Capabilities: []string{}, CapabilityBasePaths: map[string]string{}},
+	} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "capabilit") {
+			t.Errorf("empty capability fields must be omitted: %s", raw)
+		}
+	}
+}

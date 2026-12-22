@@ -20,6 +20,10 @@ type Service struct {
 	UIHash             string            `json:"ui_hash,omitempty"`
 	CommandsPath       string            `json:"commands_path,omitempty"`
 	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
+	// Capabilities lists the shared contracts the service serves.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// CapabilityBasePaths maps a capability to its base path on the service.
+	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
 }
 
 // OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.
@@ -121,6 +125,10 @@ type HealthManifest struct {
 	UIHash             string            `json:"ui_hash,omitempty"`
 	CommandsPath       string            `json:"commands_path,omitempty"`
 	NotificationSounds map[string]string `json:"notification_sounds,omitempty"`
+	// Capabilities lists the shared contracts the service serves.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// CapabilityBasePaths maps a capability to its base path on the service.
+	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
 }
 
 // ServiceProbeSpec describes a prospective service to probe. At least one of
