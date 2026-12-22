@@ -122,6 +122,12 @@ func (p *plane) close(ctx context.Context) {
 // serve picks the route by host and longest path prefix. Requests no route
 // matches get 404 and reach no backend.
 func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
+	// Paths that could step out of a route's prefix after matching never
+	// reach a route: dot segments, encoded slashes and backslashes.
+	if !cleanPath(r) {
+		http.Error(w, "bad request path", http.StatusBadRequest)
+		return
+	}
 	host := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -144,6 +150,30 @@ func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 	best.handler.ServeHTTP(w, r)
 }
 
+// cleanPath reports whether the request path has no dot segments, encoded
+// slashes or backslashes, in its raw or decoded form.
+func cleanPath(r *http.Request) bool {
+	raw := r.URL.EscapedPath()
+	if r.URL.RawPath != "" {
+		raw = r.URL.RawPath
+	}
+	lr := strings.ToLower(raw)
+	if strings.Contains(lr, "%2f") || strings.Contains(lr, "%5c") || strings.Contains(lr, "%2e") {
+		return false
+	}
+	for _, p := range []string{raw, r.URL.Path} {
+		if !strings.HasPrefix(p, "/") || strings.Contains(p, "\\") {
+			return false
+		}
+		for _, seg := range strings.Split(p, "/") {
+			if seg == "." || seg == ".." {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func pathUnder(p, prefix string) bool {
 	if prefix == "/" || p == strings.TrimSuffix(prefix, "/") {
 		return true
@@ -161,6 +191,9 @@ func (p *plane) routeHandler(t target) http.Handler {
 		next = &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(u)
+				// Only Pylon sets the client address headers.
+				pr.Out.Header.Del("X-Real-IP")
+				pr.Out.Header.Del("Forwarded")
 				pr.SetXForwarded()
 				// The caller's Pylon credentials are never passed on.
 				pr.Out.Header.Del("Authorization")

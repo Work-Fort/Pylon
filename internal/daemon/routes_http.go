@@ -160,7 +160,7 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *routeAPI) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
-	if err := h.reg.Endpoints().DeleteEndpoint(r.Context(), r.PathValue("id")); err != nil {
+	if err := h.reg.DeleteEndpoint(r.Context(), r.PathValue("id")); err != nil {
 		if errors.Is(err, domain.ErrConflict) {
 			writeError(w, http.StatusConflict, "a route still uses this endpoint")
 			return

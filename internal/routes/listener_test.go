@@ -63,6 +63,7 @@ func TestConflict(t *testing.T) {
 		{"http same host and path", http("a.test", "/"), http("a.test", ""), true},
 		{"http different host", http("a.test", "/"), http("b.test", "/"), false},
 		{"http different path", http("a.test", "/x/"), http("a.test", "/y/"), false},
+		{"http trailing slash is the same path", http("a.test", "/app"), http("a.test", "/app/"), true},
 		{"http vs https", http("a.test", "/"), mkRoute("a", pHTTPS, 8080, "b.test", "/"), true},
 		{"tcp vs http", raw(pTCP), http("a.test", "/"), true},
 		{"tcp vs https", raw(pTCP), mkRoute("a", pHTTPS, 8080, "a.test", "/"), true},

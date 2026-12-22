@@ -4,6 +4,7 @@ package routes
 import (
 	"fmt"
 	"net"
+	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 )
@@ -90,6 +91,17 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 			continue
 		}
 		ol := o.GetListener()
+		// Paths on one host aren't separate origins, and cookies ignore
+		// ports: only one project may hold a host, on any port or bind
+		// (#pylon#339).
+		if isHTTP(l.GetProtocol()) && isHTTP(ol.GetProtocol()) &&
+			l.GetMatch().GetHost() == ol.GetMatch().GetHost() && r.GetProjectId() != o.GetProjectId() {
+			return &Error{
+				Code:    CodeListenerConflict,
+				Message: fmt.Sprintf("Route %s of another project already serves host %s.", o.GetId(), ol.GetMatch().GetHost()),
+				Field:   "route.listener.match.host",
+			}
+		}
 		if Transport(l.GetProtocol()) != Transport(ol.GetProtocol()) || l.GetPort() != ol.GetPort() ||
 			!bindsOverlap(l.GetBind(), ol.GetBind()) {
 			continue
@@ -114,10 +126,32 @@ func canShare(a, b *pylonv1.Listener) bool {
 	switch a.GetProtocol() {
 	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP, pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS:
 		return a.GetMatch().GetHost() != b.GetMatch().GetHost() ||
-			a.GetMatch().GetPathPrefix() != b.GetMatch().GetPathPrefix()
+			matchPath(a.GetMatch().GetPathPrefix()) != matchPath(b.GetMatch().GetPathPrefix())
 	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS:
 		return a.GetMatch().GetHost() != b.GetMatch().GetHost()
 	default: // raw tcp and udp take the whole address and port
 		return false
 	}
+}
+
+// matchPath is a path prefix as the router matches it: "/app" and "/app/"
+// are the same match.
+func matchPath(p string) string {
+	if t := strings.TrimRight(p, "/"); t != "" {
+		return t
+	}
+	return "/"
+}
+
+// ReservedConflict returns a listener_conflict error when r's listener takes
+// one of Pylon's own ports.
+func ReservedConflict(r *pylonv1.Route, reserved map[uint32]bool) *Error {
+	if p := r.GetListener().GetPort(); reserved[p] {
+		return &Error{
+			Code:    CodeListenerConflict,
+			Message: fmt.Sprintf("Port %d is one of Pylon's own ports; routes can't use it.", p),
+			Field:   "route.listener.port",
+		}
+	}
+	return nil
 }

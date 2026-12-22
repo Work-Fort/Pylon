@@ -32,6 +32,8 @@ type Registry struct {
 	binds Binds
 	plane *plane
 	now   func() time.Time
+	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
+	reserved map[uint32]bool
 
 	mu     sync.Mutex
 	status map[string]*pylonv1.RouteStatus // from the last apply
@@ -43,16 +45,25 @@ type Config struct {
 	Binds     Binds
 	Bundles   *Bundles
 	Validator domain.TokenValidator
+	// Reserved lists Pylon's own listen ports; routes can't take them.
+	Reserved []uint32
 }
 
 // New returns a Registry. Call Load to start serving the stored routes.
 func New(cfg Config) *Registry {
+	reserved := map[uint32]bool{}
+	for _, p := range cfg.Reserved {
+		if p != 0 {
+			reserved[p] = true
+		}
+	}
 	return &Registry{
-		store:  cfg.Store,
-		binds:  cfg.Binds,
-		plane:  newPlane(cfg.Validator, cfg.Bundles),
-		now:    func() time.Time { return time.Now().UTC() },
-		status: map[string]*pylonv1.RouteStatus{},
+		reserved: reserved,
+		store:    cfg.Store,
+		binds:    cfg.Binds,
+		plane:    newPlane(cfg.Validator, cfg.Bundles),
+		now:      func() time.Time { return time.Now().UTC() },
+		status:   map[string]*pylonv1.RouteStatus{},
 	}
 }
 
@@ -87,7 +98,8 @@ func (g *Registry) Create(ctx context.Context, in *pylonv1.Route, canOpen bool) 
 	if err := g.store.CreateRoute(ctx, rec); err != nil {
 		return nil, err
 	}
-	if err := g.reload(ctx); err != nil {
+	// The write committed: finish applying it even if the caller left.
+	if err := g.reload(context.WithoutCancel(ctx)); err != nil {
 		return nil, err
 	}
 	return g.output(r), nil
@@ -180,7 +192,7 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	if err := g.store.UpdateRoute(ctx, rec); err != nil {
 		return nil, err
 	}
-	if err := g.reload(ctx); err != nil {
+	if err := g.reload(context.WithoutCancel(ctx)); err != nil {
 		return nil, err
 	}
 	return g.output(r), nil
@@ -197,7 +209,25 @@ func (g *Registry) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return g.reload(ctx)
+	return g.reload(context.WithoutCancel(ctx))
+}
+
+// DeleteEndpoint removes an endpoint. It refuses with domain.ErrConflict
+// while a route names it, and holds the registry lock so no route can start
+// naming it meanwhile.
+func (g *Registry) DeleteEndpoint(ctx context.Context, id string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all, err := g.all(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range all {
+		if r.GetUpstream().GetServiceEndpoint().GetEndpointId() == id {
+			return domain.ErrConflict
+		}
+	}
+	return g.store.DeleteEndpoint(ctx, id)
 }
 
 // check validates r and checks its bind, upstream and conflicts.
@@ -207,6 +237,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, canOpen bool) er
 		return err
 	}
 	if _, err := g.binds.Addresses(r.GetListener().GetBind()); err != nil {
+		return err
+	}
+	if err := ReservedConflict(r, g.reserved); err != nil {
 		return err
 	}
 	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !canOpen {
@@ -267,6 +300,10 @@ func (g *Registry) reload(ctx context.Context) error {
 				State:   pylonv1.RouteState_ROUTE_STATE_PENDING,
 				Message: "This Pylon doesn't serve " + protoName(r.GetListener().GetProtocol()) + " routes yet.",
 			}
+			continue
+		}
+		if rerr := ReservedConflict(r, g.reserved); rerr != nil {
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
 			continue
 		}
 		addrs, berr := g.binds.Addresses(r.GetListener().GetBind())

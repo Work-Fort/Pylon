@@ -400,7 +400,20 @@ func run(opts runOptions) error {
 	if err != nil {
 		return fmt.Errorf("--route-private-addrs: %w", err)
 	}
+	mtlsAddr := opts.mtlsAddr
+	if mtlsAddr == "" && opts.mtlsPort > 0 {
+		mtlsAddr = net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
+	}
+	reserved := []uint32{uint32(opts.port)}
+	for _, a := range []string{mtlsAddr, opts.metricsAddr} {
+		if _, p, err := net.SplitHostPort(a); err == nil {
+			if n, err := strconv.ParseUint(p, 10, 16); err == nil {
+				reserved = append(reserved, uint32(n))
+			}
+		}
+	}
 	routeRegistry := routes.New(routes.Config{
+		Reserved:  reserved,
 		Store:     store,
 		Binds:     binds,
 		Bundles:   routes.NewBundles(opts.bundleDir),
@@ -431,10 +444,6 @@ func run(opts runOptions) error {
 	servers := []*http.Server{srv}
 	serve := []func(*http.Server) error{pylonDaemon.ListenAndServe}
 
-	mtlsAddr := opts.mtlsAddr
-	if mtlsAddr == "" && opts.mtlsPort > 0 {
-		mtlsAddr = net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
-	}
 	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert != "" {
 		log.Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
 	}
