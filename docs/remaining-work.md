@@ -14,13 +14,20 @@ signatures (enforced by `.golangci.yml` forbidigo rule).
 | File | Reason |
 |------|--------|
 | `tests/e2e/harness/daemon_leak_test.go:14` | `PYLON_BINARY` env var not set; test requires the compiled binary. Run via `mise run e2e`. |
+| `tests/e2e/harness/ready_test.go:42` | Same as above. |
+| `internal/localinit/init_test.go:309` | Running as root, which may give files away, so the failed `chown` under test can't happen. |
+| `internal/localinit/secret_test.go:135` | Running as root, which bypasses the file permissions some cases rely on. Only those cases skip. |
 
 ### Known coverage gaps
 
-- `internal/daemon/server.go` — server wiring and graceful-shutdown logic are
-  not covered by unit tests (covered at the E2E level only).
-- `internal/config/config.go` — config loading/validation has no unit tests.
-- `cmd/` and `main.go` — CLI flag parsing and wiring have no unit tests
-  (covered at the E2E level via the binary harness).
-- `internal/daemon` overall coverage: 48.1 % (measured 2026-04-18).
-- `internal/infra/httpprober` overall coverage: 91.2 % (measured 2026-12-17).
+Unit test coverage measured 2026-12-22 with `go test -cover ./...`. Code that
+only the E2E suite (`mise run e2e`) runs counts as uncovered here.
+
+- `cmd/daemon` (45.9 %) — flag checks are covered; store seeding, sign-in setup
+  and most of `run`, including signal handling and graceful shutdown, are not,
+  because they need a running daemon (E2E only).
+- `cmd` (72.0 %) — `Execute` is not covered because it exits the process on
+  error; `main.go` (0.0 %) only calls it.
+- `internal/daemon` (88.7 %) — `ListenAndServe`, `ListenAndServeTLS` and
+  `ServeMetrics` are not covered because they serve on real listeners (E2E
+  only); some error branches in the admin and theme handlers are also uncovered.
