@@ -196,7 +196,7 @@ keeper's private state volume, as a file with mode `0600` that the keeper's user
 
 ### Login keeper (optional)
 
-The local login keeper (Claude, Antigravity and Copilot sign-in) also calls Hive with a key of its own. With
+The local login keeper (Claude and Antigravity sign-in) also calls Hive with a key of its own. With
 `--login-keeper`, `local-init` generates one `hvk_` key, different from the auth keeper's, and writes it to two seeds
 and nowhere else. Hive's `identities` get, after the `auth-keeper` identity if there is one:
 
