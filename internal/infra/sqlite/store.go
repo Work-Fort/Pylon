@@ -90,6 +90,22 @@ CREATE TABLE IF NOT EXISTS local_refresh_tokens (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS local_refresh_tokens_family ON local_refresh_tokens (family);
+CREATE TABLE IF NOT EXISTS game_hosts (
+	label      TEXT PRIMARY KEY, -- DNS label of the address
+	player     TEXT NOT NULL,
+	project_id TEXT NOT NULL,
+	game_id    TEXT NOT NULL,
+	digest     TEXT NOT NULL,
+	slot_id    TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	UNIQUE (player, project_id, game_id, digest, slot_id)
+);
+CREATE TABLE IF NOT EXISTS game_tickets (
+	ticket_hash TEXT PRIMARY KEY,
+	label       TEXT NOT NULL,
+	expires_at  INTEGER NOT NULL -- Unix milliseconds
+);
+CREATE INDEX IF NOT EXISTS game_tickets_expires_at ON game_tickets (expires_at);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 

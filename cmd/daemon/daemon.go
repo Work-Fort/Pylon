@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	"github.com/Work-Fort/Pylon/internal/arcade"
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -55,6 +57,7 @@ type runOptions struct {
 	mtlsKey        string
 	mtlsCACert     string
 	mtlsSANSuffix  string
+	gamesDomain    string
 }
 
 func NewCmd() *cobra.Command {
@@ -120,6 +123,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsKey, "mtls-key")
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
+			fromViper(&opts.gamesDomain, "games-domain")
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
@@ -168,6 +172,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.mtlsKey, "mtls-key", "", "PEM server key for the mTLS listener")
 	cmd.Flags().StringVar(&opts.mtlsCACert, "mtls-ca-cert", "", "PEM CA bundle that client certificates must chain to (alias --mtls-client-ca)")
 	cmd.Flags().StringVar(&opts.mtlsSANSuffix, "mtls-san-suffix", "", "Required DNS SAN suffix of client certificates, e.g. .agents.example.com (default: identify by common name)")
+	cmd.Flags().StringVar(&opts.gamesDomain, "games-domain", "", "Domain of its own for the addresses of Arcade games, unrelated to every other host of the fort, e.g. games.example (empty disables)")
 
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
 		switch name {
@@ -268,6 +273,38 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 	}, nil
 }
 
+// newLauncher returns nil when gamesDomain is empty. Otherwise it checks the
+// domain against every URL the fort is configured with, including startup
+// services that a seeded database ignores.
+func newLauncher(ctx context.Context, store domain.Store, gamesDomain, issuerURL string) (*arcade.Launcher, error) {
+	if gamesDomain == "" {
+		return nil, nil
+	}
+	urls := []string{issuerURL}
+	for _, svc := range config.Services() {
+		urls = append(urls, svc.URL, svc.ProbeURL)
+	}
+	records, err := store.ListServices(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list services: %w", err)
+	}
+	for _, svc := range records {
+		urls = append(urls, svc.URL, svc.ProbeURL)
+	}
+	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
+	if err := arcade.CheckDomain(gamesDomain, urls); err != nil {
+		return nil, fmt.Errorf("--games-domain %q %w", gamesDomain, err)
+	}
+	// The access check arrives with serving game files. Until then New refuses,
+	// so games can't be switched on without one.
+	var access domain.GameAccess
+	launcher, err := arcade.New(gamesDomain, store, access, nil)
+	if err != nil {
+		return nil, fmt.Errorf("--games-domain: %w", err)
+	}
+	return launcher, nil
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -322,6 +359,10 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
+	games, err := newLauncher(daemonCtx, store, opts.gamesDomain, auth.discovery.IssuerURL)
+	if err != nil {
+		return err
+	}
 	if err := seedStore(daemonCtx, store, opts); err != nil {
 		return err
 	}
@@ -354,6 +395,7 @@ func run(opts runOptions) error {
 		Admin:     admin,
 		Version:   opts.version,
 		DB:        store,
+		Games:     games,
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {

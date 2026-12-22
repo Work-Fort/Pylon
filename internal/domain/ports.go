@@ -97,6 +97,7 @@ type Store interface {
 	PolicyStore
 	LocalStore
 	LocalAuthStore
+	GameStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)

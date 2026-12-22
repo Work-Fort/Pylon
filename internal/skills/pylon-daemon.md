@@ -40,6 +40,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
+| `--games-domain` | | Domain for the addresses of Arcade games; empty disables. Must be unrelated to every other host of the fort. Startup is refused in this version: the access check it needs is not included yet. |
 
 `--local-auth` cannot be combined with `--oidc-issuer` or `--oidc-client-id`. Durations must be positive Go durations.
 

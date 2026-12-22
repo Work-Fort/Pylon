@@ -226,7 +226,21 @@ func extractClaims(tok jwt.Token) domain.Claims {
 		Issuer:   tok.Issuer(),
 		Username: username,
 		Groups:   stringSliceClaim(tok, "groups"),
+		Machine:  isMachine(tok),
 	}
+}
+
+// isMachine reports whether the subject is an OIDC client. With the client
+// credentials grant there is no user, so the subject names the client itself
+// (RFC 9068, section 2.2), with the prefix "client-" at some providers.
+func isMachine(tok jwt.Token) bool {
+	clients := append([]string{stringClaim(tok, "azp"), stringClaim(tok, "client_id")}, tok.Audience()...)
+	for _, client := range clients {
+		if client != "" && (tok.Subject() == client || tok.Subject() == "client-"+client) {
+			return true
+		}
+	}
+	return false
 }
 
 func stringClaim(tok jwt.Token, name string) string {
