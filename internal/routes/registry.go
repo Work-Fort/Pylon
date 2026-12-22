@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -54,7 +55,8 @@ type Config struct {
 // Caller is what the caller of a Registry method may do. The zero value may
 // do nothing.
 type Caller struct {
-	// Operator may manage the routes and endpoints of every project.
+	// Operator may manage the routes and endpoints of every project. Only
+	// operators manage tcp, udp and tls routes and open new listeners.
 	Operator bool
 	// Project reports whether the caller may manage a project's routes and
 	// list its endpoints. Nil means none.
@@ -110,7 +112,7 @@ func (g *Registry) Create(ctx context.Context, in *pylonv1.Route, c Caller) (*py
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.check(ctx, r, c.Open); err != nil {
+	if err := g.check(ctx, r, c); err != nil {
 		return nil, err
 	}
 	rec, err := record(r)
@@ -191,6 +193,9 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	if err != nil {
 		return nil, err
 	}
+	if err := protocolAllowed(cur, c); err != nil {
+		return nil, err
+	}
 	if baseRevision != cur.GetRevision() {
 		return nil, &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("The route is at revision %d.", cur.GetRevision()), Field: "base_revision"}
 	}
@@ -198,14 +203,14 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	r.Id, r.ProjectId = cur.GetId(), cur.GetProjectId()
 	r.Revision = cur.GetRevision() + 1
 	r.CreatedAt, r.UpdatedAt = cur.GetCreatedAt(), timestamppb.New(g.now())
-	isDisabled := cur.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED
+	isDisabled := disabledRoute(cur)
 	if disabled != nil {
 		isDisabled = *disabled
 	}
 	if isDisabled {
 		r.Status = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
 	}
-	if err := g.check(ctx, r, c.Open); err != nil {
+	if err := g.check(ctx, r, c); err != nil {
 		return nil, err
 	}
 	rec, err := record(r)
@@ -226,10 +231,14 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 func (g *Registry) Delete(ctx context.Context, id string, c Caller) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if _, err := g.get(ctx, id, c); err != nil {
+	cur, err := g.get(ctx, id, c)
+	if err != nil {
 		return err
 	}
-	err := g.store.DeleteRoute(ctx, id)
+	if err := protocolAllowed(cur, c); err != nil {
+		return err
+	}
+	err = g.store.DeleteRoute(ctx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return notFound()
 	}
@@ -291,10 +300,58 @@ func (g *Registry) DeleteEndpoint(ctx context.Context, id string, c Caller) erro
 	return g.store.DeleteEndpoint(ctx, id)
 }
 
-// check validates r and checks its bind, upstream and conflicts.
-func (g *Registry) check(ctx context.Context, r *pylonv1.Route, canOpen bool) error {
+// protocolAllowed refuses tcp, udp and tls routes to anyone but operators.
+func protocolAllowed(r *pylonv1.Route, c Caller) error {
+	if p := r.GetListener().GetProtocol(); !c.Operator && !isHTTP(p) {
+		return &Error{Code: CodeForbidden, Message: "Only operators can manage " + protoName(p) + " routes.", Field: "route.listener.protocol"}
+	}
+	return nil
+}
+
+func disabledRoute(r *pylonv1.Route) bool {
+	return r.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED
+}
+
+// listenerOpen reports whether an enabled route in all already opened r's
+// listener. all may hold the stored version of r: an enabled route keeps the
+// listener it has, and a disabled one may stay on its own while disabled.
+func (g *Registry) listenerOpen(r *pylonv1.Route, all []*pylonv1.Route) bool {
+	l := r.GetListener()
+	for _, o := range all {
+		ol := o.GetListener()
+		if disabledRoute(o) && (o.GetId() != r.GetId() || !disabledRoute(r)) {
+			continue
+		}
+		if ol.GetProtocol() != l.GetProtocol() || ol.GetPort() != l.GetPort() || ol.GetBind().GetScope() != l.GetBind().GetScope() {
+			continue
+		}
+		if l.GetBind().GetAddress() == "" {
+			// All addresses of the scope: one address isn't enough.
+			if ol.GetBind().GetAddress() == "" {
+				return true
+			}
+			continue
+		}
+		want, err := g.binds.Addresses(l.GetBind())
+		if err != nil {
+			return false
+		}
+		have, err := g.binds.Addresses(ol.GetBind())
+		if err == nil && slices.Contains(have, want[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// check validates r and checks its bind, upstream and conflicts, and that
+// the caller may use its protocol, listener and access mode.
+func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error {
 	Normalize(r)
 	if err := Validate(r); err != nil {
+		return err
+	}
+	if err := protocolAllowed(r, c); err != nil {
 		return err
 	}
 	if _, err := g.binds.Addresses(r.GetListener().GetBind()); err != nil {
@@ -303,7 +360,7 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, canOpen bool) er
 	if err := ReservedConflict(r, g.reserved); err != nil {
 		return err
 	}
-	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !canOpen {
+	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
 	}
 	if _, err := g.upstream(ctx, r); err != nil {
@@ -312,6 +369,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, canOpen bool) er
 	all, err := g.all(ctx)
 	if err != nil {
 		return err
+	}
+	if !c.Operator && !g.listenerOpen(r, all) {
+		return &Error{Code: CodeForbidden, Message: "Only operators can open a new listener. Use the address and port of one that is already open.", Field: "route.listener"}
 	}
 	if err := Conflict(r, all); err != nil {
 		return err
@@ -352,7 +412,7 @@ func (g *Registry) reload(ctx context.Context) error {
 	status := map[string]*pylonv1.RouteStatus{}
 	var targets []target
 	for _, r := range all {
-		if r.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED {
+		if disabledRoute(r) {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
 			continue
 		}

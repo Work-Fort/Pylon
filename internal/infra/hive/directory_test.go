@@ -2,6 +2,7 @@
 package hive
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,8 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -28,20 +32,19 @@ func agent(name string) domain.Claims {
 	return domain.Claims{AuthMethod: domain.AuthMTLS, Subject: "mtls:" + name, Username: name}
 }
 
-func TestDirectory(t *testing.T) {
-	status, body, sawETag := http.StatusOK, teams, ""
+// syncedFrom returns a Directory that syncs from a mutual TLS server running h.
+func syncedFrom(t *testing.T, h http.HandlerFunc) *Directory {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/directory/teams" || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "refused", http.StatusUnauthorized)
 			return
 		}
-		sawETag = r.Header.Get("If-None-Match")
-		w.WriteHeader(status)
-		w.Write([]byte(body)) //nolint:errcheck // test
+		h(w, r)
 	}))
 	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
 	srv.StartTLS()
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	// The test server's own pair doubles as the client's.
 	dir := t.TempDir()
@@ -62,6 +65,16 @@ func TestDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return d
+}
+
+func TestDirectory(t *testing.T) {
+	status, body, sawETag := http.StatusOK, teams, ""
+	d := syncedFrom(t, func(w http.ResponseWriter, r *http.Request) {
+		sawETag = r.Header.Get("If-None-Match")
+		w.WriteHeader(status)
+		w.Write([]byte(body)) //nolint:errcheck // test
+	})
 	now := time.Now()
 	d.now = func() time.Time { return now }
 	ctx := context.Background()
@@ -132,6 +145,36 @@ func TestDirectory(t *testing.T) {
 	}
 	if allowed() {
 		t.Error("a removed team still allows")
+	}
+}
+
+// A member kind Pylon doesn't know is skipped and logged once, without the
+// member; everybody else keeps access.
+func TestUnknownMemberKind(t *testing.T) {
+	body := func(etag string) string {
+		return `{"etag":"` + etag + `","teams":[{"id":"tm_1","members":[{"kind":"robot","principal":"secret-sub"},{"kind":"robot","principal":"secret-sub-2"},` +
+			`{"kind":"user","principal":"sub-ann"}],"projects":[{"id":"prj_1"}]}]}`
+	}
+	etag := "v1"
+	d := syncedFrom(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(body(etag))) //nolint:errcheck // test
+	})
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	for _, etag = range []string{"v1", "v2"} {
+		if err := d.Sync(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !d.AllowsProject(user("sub-ann", "ann"), "prj_1") {
+		t.Error("a known member lost access")
+	}
+	if d.AllowsProject(user("secret-sub", "x"), "prj_1") || d.AllowsProject(agent("secret-sub"), "prj_1") {
+		t.Error("a member of an unknown kind has access")
+	}
+	if out := logs.String(); strings.Count(out, "robot") != 1 || strings.Contains(out, "secret-sub") {
+		t.Errorf("want the kind logged once and no subject, got %q", out)
 	}
 }
 

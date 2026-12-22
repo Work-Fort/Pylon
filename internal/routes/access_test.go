@@ -130,6 +130,14 @@ func TestCallersManageOnlyTheirProjects(t *testing.T) {
 			t.Errorf("create by %s: %v", name, err)
 		}
 	}
+	// An operator's route opens the listener.
+	opener := endpointRoute(in.GetListener().GetPort(), "opener.test")
+	opener.ProjectId = "ops"
+	opener.GetUpstream().GetServiceEndpoint().EndpointId = "ep_ops"
+	addEndpoint(t, store, "ep_ops", "ops", "http://127.0.0.1:1")
+	if _, err := g.Create(ctx, opener, operator); err != nil {
+		t.Fatal(err)
+	}
 	r, err := g.Create(ctx, in, mine)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +172,7 @@ func TestCallersManageOnlyTheirProjects(t *testing.T) {
 		{"other", other, "", 0, 1},
 		{"other asking for the project", other, "prj", 0, 1},
 		{"nobody", Caller{}, "", 0, 0},
-		{"operator", operator, "", 1, 2},
+		{"operator", operator, "", 2, 3},
 	} {
 		list, _, err := g.List(ctx, tc.filter, 0, "", tc.c)
 		if err != nil || len(list) != tc.routes {
@@ -192,6 +200,106 @@ func TestCallersManageOnlyTheirProjects(t *testing.T) {
 	}
 	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
 		t.Fatalf("operator's endpoint delete: %v", err)
+	}
+}
+
+// Members share the listeners operators opened, and never take a new one.
+func TestOnlyOperatorsOpenListeners(t *testing.T) {
+	ctx := context.Background()
+	yes, no := true, false
+	store := openStore(t)
+	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
+	g := New(Config{Store: store})
+	defer g.Close()
+	mine := project("prj")
+	port, closed := freePort(t), freePort(t)
+	create := func(r *pylonv1.Route, c Caller) *pylonv1.Route {
+		t.Helper()
+		out, err := g.Create(ctx, r, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	raw := func(p pylonv1.RouteProtocol, port uint32) *pylonv1.Route {
+		r := endpointRoute(port, "")
+		r.Listener.Protocol, r.Listener.Match = p, nil
+		r.Access = &pylonv1.Access{Mode: pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_NETWORK_POLICY, PolicyRef: "pol"}
+		if p == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS {
+			r.Listener.Match = &pylonv1.ListenerMatch{Host: "tls.test"}
+			r.Listener.TlsMode = pylonv1.TlsMode_TLS_MODE_PASSTHROUGH
+			r.GetUpstream().GetServiceEndpoint().Protocol = p
+		}
+		return r
+	}
+	at := func(port uint32, host, address string) *pylonv1.Route {
+		r := endpointRoute(port, host)
+		r.Listener.Bind = &pylonv1.ListenerBind{Address: address}
+		return r
+	}
+	https := endpointRoute(port, "s.test")
+	https.Listener.Protocol = pHTTPS
+
+	create(endpointRoute(port, "op.test"), operator)
+	off := create(endpointRoute(closed, "off.test"), operator)
+	if _, err := g.Update(ctx, off.GetId(), off, off.GetRevision(), &yes, operator); err != nil {
+		t.Fatal(err)
+	}
+	opTCP := create(raw(pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP, freePort(t)), operator)
+
+	for name, r := range map[string]*pylonv1.Route{
+		"tcp":                          raw(pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP, freePort(t)),
+		"udp":                          raw(pylonv1.RouteProtocol_ROUTE_PROTOCOL_UDP, freePort(t)),
+		"tls":                          raw(pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS, freePort(t)),
+		"http on a new port":           endpointRoute(freePort(t), "a.test"),
+		"http on the default port":     endpointRoute(0, "a.test"),
+		"http on a new address":        at(port, "a.test", "127.0.0.2"),
+		"https on an http listener":    https,
+		"listener of a disabled route": endpointRoute(closed, "a.test"),
+	} {
+		if _, err := g.Create(ctx, r, mine); !hasCode(err, CodeForbidden) {
+			t.Errorf("member created %s: %v", name, err)
+		}
+	}
+	create(at(port, "b.test", "127.0.0.1"), mine)
+	r := create(endpointRoute(port, "a.test"), mine)
+	if s := r.GetStatus().GetState(); s != pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+		t.Errorf("member's route: state %v", s)
+	}
+
+	update := func(r *pylonv1.Route, disabled *bool) (*pylonv1.Route, error) {
+		return g.Update(ctx, r.GetId(), r, r.GetRevision(), disabled, mine)
+	}
+	moved := endpointRoute(freePort(t), "a.test")
+	moved.Id, moved.Revision = r.GetId(), r.GetRevision()
+	for _, d := range []*bool{nil, &yes} {
+		if _, err := update(moved, d); !hasCode(err, CodeForbidden) {
+			t.Errorf("member moved a route to a new port: %v", err)
+		}
+	}
+	if _, err := update(opTCP, &yes); !hasCode(err, CodeForbidden) {
+		t.Errorf("member changed a tcp route: %v", err)
+	}
+	if err := g.Delete(ctx, opTCP.GetId(), mine); !hasCode(err, CodeForbidden) {
+		t.Errorf("member deleted a tcp route: %v", err)
+	}
+
+	// Disabling and enabling work while the listener is open.
+	var err error
+	for _, d := range []*bool{&yes, nil, &no} {
+		if r, err = update(r, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A member may edit their disabled route, but not reopen its listener.
+	if off, err = g.Get(ctx, off.GetId(), mine); err != nil {
+		t.Fatal(err)
+	}
+	if off, err = update(off, nil); err != nil {
+		t.Fatalf("edit of a disabled route: %v", err)
+	}
+	if _, err = update(off, &no); !hasCode(err, CodeForbidden) {
+		t.Errorf("member reopened a listener: %v", err)
 	}
 }
 

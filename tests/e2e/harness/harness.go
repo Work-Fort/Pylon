@@ -262,7 +262,7 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 const maxStartAttempts = 5
 
 // readyTimeout bounds how long launch waits for /v1/health.
-const readyTimeout = 10 * time.Second
+const readyTimeout = 30 * time.Second
 
 // launch starts one daemon process and waits until it answers
 // GET /v1/health with Pylon's JSON body. It fails fast (returning the

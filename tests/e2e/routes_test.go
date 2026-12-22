@@ -306,11 +306,18 @@ func TestRoutes_ProjectMembersManageTheirRoutes(t *testing.T) {
 	}
 	waitMember(t, d, alice)
 
-	route := func(project, endpoint, host, access string) string {
-		_, port, _ := net.SplitHostPort(freeAddr(t))
+	_, port, _ := net.SplitHostPort(freeAddr(t))
+	_, newPort, _ := net.SplitHostPort(freeAddr(t))
+	routeOn := func(port, project, endpoint, host, access string) string {
 		return `{"route":{"project_id":"` + project + `","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":` + port +
 			`,"match":{"host":"` + host + `"}},"upstream":{"service_endpoint":{"endpoint_id":"` + endpoint + `"}},"access":` + access + `}}`
 	}
+	// On the listener that the operator's route opens.
+	route := func(project, endpoint, host, access string) string {
+		return routeOn(port, project, endpoint, host, access)
+	}
+	tcp := `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_TCP","port":` + newPort +
+		`},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol"}}}`
 	const signedIn = `{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}`
 	call(t, http.DefaultClient, root, "POST", public+"/v1/routes", route("prj_other", "ep_other", "other.test", signedIn), http.StatusCreated)
 
@@ -332,6 +339,8 @@ func TestRoutes_ProjectMembersManageTheirRoutes(t *testing.T) {
 				{route("prj_other", "ep_other", host, signedIn), "forbidden"},
 				{route("prj_svc", "ep_other", host, signedIn), "upstream_not_allowed"},
 				{route("prj_svc", "ep_svc", host, `{"mode":"ROUTE_ACCESS_MODE_OPEN","policy_ref":"pol"}`), "open_access_denied"},
+				{routeOn(newPort, "prj_svc", "ep_svc", host, signedIn), "forbidden"},
+				{tcp, "forbidden"},
 			} {
 				if got := routeCode(t, call(t, c.hc, c.token, "POST", c.base+"/v1/routes", tc.body, http.StatusForbidden)); got != tc.code {
 					t.Errorf("code %q, want %q", got, tc.code)

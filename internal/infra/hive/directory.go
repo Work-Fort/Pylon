@@ -56,6 +56,8 @@ type snapshot struct {
 	etag string
 	// projects maps a project ID to the effective members of its owning team.
 	projects map[string]map[member]bool
+	// unknownKinds holds the member kinds this version doesn't know.
+	unknownKinds map[string]bool
 }
 
 // Directory is the synced copy of Hive's teams. It allows nobody until the
@@ -68,6 +70,8 @@ type Directory struct {
 	mu        sync.RWMutex
 	snap      *snapshot
 	checkedAt time.Time
+	// loggedKinds are the unknown member kinds already logged.
+	loggedKinds map[string]bool
 }
 
 var _ domain.ProjectAccess = (*Directory)(nil)
@@ -82,7 +86,7 @@ func New(cfg Config) (*Directory, error) {
 	if cfg.CertFile == "" || cfg.KeyFile == "" {
 		return nil, errors.New("hive client certificate and key are required")
 	}
-	return &Directory{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath, now: time.Now}, nil
+	return &Directory{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath, now: time.Now, loggedKinds: map[string]bool{}}, nil
 }
 
 // AllowsProject implements domain.ProjectAccess.
@@ -145,6 +149,12 @@ func (d *Directory) Sync(ctx context.Context) error {
 	defer d.mu.Unlock()
 	if snap != nil {
 		d.snap = snap
+		for kind := range snap.unknownKinds {
+			if !d.loggedKinds[kind] {
+				d.loggedKinds[kind] = true
+				log.Warn("skipping Hive team members of an unknown kind", "kind", kind)
+			}
+		}
 	}
 	d.checkedAt = at
 	return nil
@@ -224,7 +234,8 @@ func (d *Directory) tlsConfig() (*tls.Config, error) {
 }
 
 // parse validates a whole response, so a broken one never replaces a good
-// copy. A team without members or projects is valid.
+// copy. A team without members or projects is valid. Members of an unknown
+// kind are skipped, so that a new kind in Hive doesn't lock everybody out.
 func parse(body []byte) (*snapshot, error) {
 	var doc hivev1.TeamDirectory
 	if err := wire.Unmarshal(body, &doc); err != nil {
@@ -239,12 +250,16 @@ func parse(body []byte) (*snapshot, error) {
 	if doc.TeamCount == nil && len(doc.GetTeams()) == 0 && !hasTeams(body) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
-	s := &snapshot{etag: doc.GetEtag(), projects: map[string]map[member]bool{}}
+	s := &snapshot{etag: doc.GetEtag(), projects: map[string]map[member]bool{}, unknownKinds: map[string]bool{}}
 	for i, t := range doc.GetTeams() {
 		members := make(map[member]bool, len(t.GetMembers()))
 		for j, m := range t.GetMembers() {
-			if (m.GetKind() != domain.MemberUser && m.GetKind() != domain.MemberAgent) || m.GetPrincipal() == "" {
-				return nil, fmt.Errorf("malformed hive response: teams[%d].members[%d]: invalid kind or principal", i, j)
+			if m.GetKind() != domain.MemberUser && m.GetKind() != domain.MemberAgent {
+				s.unknownKinds[m.GetKind()] = true
+				continue
+			}
+			if m.GetPrincipal() == "" {
+				return nil, fmt.Errorf("malformed hive response: teams[%d].members[%d]: missing principal", i, j)
 			}
 			members[member{m.GetKind(), m.GetPrincipal()}] = true
 		}
