@@ -227,7 +227,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
-	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Network access policies tcp, tls and udp routes may name, as ref=cidr|cidr,ref2=cidr (empty serves no raw socket route)")
+	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates for tls terminate routes, as <host>.crt and <host>.key (empty leaves them pending)")
 	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes, except ticket routes, which use --combine-url)")
 	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
@@ -554,6 +554,24 @@ func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain
 	})
 }
 
+// importNetworkPolicies copies the policies of --route-network-policies into
+// a store that never held any. After that, the flag is ignored.
+func importNetworkPolicies(ctx context.Context, store domain.RouteStore, flag string) error {
+	if flag == "" {
+		return nil
+	}
+	imported, err := routes.ImportNetworkPolicies(ctx, store, flag)
+	if err != nil {
+		return fmt.Errorf("--route-network-policies: %w", err)
+	}
+	if imported {
+		log.Warn("--route-network-policies is deprecated: imported its network policies into the database; later starts ignore it, so change them with /v1/network-policies")
+	} else {
+		log.Warn("--route-network-policies is deprecated and ignored: network policies are kept in the database; change them with /v1/network-policies")
+	}
+	return nil
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -667,9 +685,8 @@ func run(opts runOptions) error {
 	if err != nil {
 		return fmt.Errorf("--route-private-addrs: %w", err)
 	}
-	policies, err := routes.ParseNetworkPolicies(opts.routePolicies)
-	if err != nil {
-		return fmt.Errorf("--route-network-policies: %w", err)
+	if err := importNetworkPolicies(daemonCtx, store, opts.routePolicies); err != nil {
+		return err
 	}
 	projects, err := projectAccess(daemonCtx, opts, auth.admins)
 	if err != nil {
@@ -683,7 +700,6 @@ func run(opts runOptions) error {
 		Validator: auth.validator,
 		Projects:  projects,
 		Tickets:   tickets,
-		Policies:  policies,
 
 		Certificates: routes.CertDir(opts.routeCertDir),
 	})

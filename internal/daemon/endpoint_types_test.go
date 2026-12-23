@@ -34,6 +34,12 @@ var typedEndpoints = map[string]bodies{
 	"PATCH /v1/routes/{id}":  {&pylonv1.UpdateRouteRequest{}, &pylonv1.UpdateRouteResponse{}},
 	"DELETE /v1/routes/{id}": {nil, &pylonv1.DeleteRouteResponse{}},
 
+	"POST /v1/network-policies":          {&pylonv1.CreateNetworkPolicyRequest{}, &pylonv1.CreateNetworkPolicyResponse{}},
+	"GET /v1/network-policies":           {nil, &pylonv1.ListNetworkPoliciesResponse{}},
+	"GET /v1/network-policies/{name}":    {nil, &pylonv1.GetNetworkPolicyResponse{}},
+	"PATCH /v1/network-policies/{name}":  {&pylonv1.UpdateNetworkPolicyRequest{}, &pylonv1.UpdateNetworkPolicyResponse{}},
+	"DELETE /v1/network-policies/{name}": {nil, &pylonv1.DeleteNetworkPolicyResponse{}},
+
 	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
 	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
 

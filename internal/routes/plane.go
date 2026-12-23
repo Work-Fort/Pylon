@@ -150,7 +150,8 @@ type target struct {
 
 // sameServing reports whether both targets take and send traffic alike, so
 // that open connections can stay. Certificates don't count: a running route
-// picks up a renewed one by itself.
+// picks up a renewed one by itself. Networks don't either: apply updates them
+// on the running route.
 func sameServing(a, b target) bool {
 	return proto.Equal(a.route.GetListener(), b.route.GetListener()) &&
 		proto.Equal(a.route.GetUpstream(), b.route.GetUpstream()) &&
@@ -159,8 +160,7 @@ func sameServing(a, b target) bool {
 		(!isTicket(a.route) || a.route.GetDisplayName() == b.route.GetDisplayName()) &&
 		slices.Equal(a.addresses, b.addresses) &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
-		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String()) &&
-		slices.Equal(a.networks, b.networks)
+		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String())
 }
 
 // apply makes the running listeners serve exactly targets. It returns the
@@ -179,6 +179,8 @@ func (p *plane) apply(targets []target) map[string]string {
 		run := p.running[t.route.GetId()]
 		if run == nil || !sameServing(run.target, t) {
 			run = p.newRunning(t)
+		} else if run.conns != nil {
+			run.conns.setNetworks(t.networks)
 		}
 		next[t.route.GetId()] = run
 		kind := listenerKind(t.route.GetListener().GetProtocol())
@@ -253,7 +255,7 @@ func (p *plane) apply(targets []target) map[string]string {
 func (p *plane) newRunning(t target) *running {
 	run := &running{target: t}
 	if listenerKind(t.route.GetListener().GetProtocol()) != "http" {
-		run.conns = newConnSet()
+		run.conns = newConnSet(t.networks)
 		return run
 	}
 	l, h := newLive(), p.routeHandler(t)

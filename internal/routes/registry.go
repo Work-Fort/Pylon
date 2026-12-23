@@ -30,12 +30,11 @@ const (
 // Registry stores routes and endpoints and keeps the listeners serving the
 // active routes.
 type Registry struct {
-	store    domain.RouteStore
-	binds    Binds
-	policies NetworkPolicies
-	certs    func(host string) (*tls.Certificate, error)
-	plane    *plane
-	now      func() time.Time
+	store domain.RouteStore
+	binds Binds
+	certs func(host string) (*tls.Certificate, error)
+	plane *plane
+	now   func() time.Time
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 
@@ -56,9 +55,6 @@ type Config struct {
 	Tickets *Tickets
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
-	// Policies are the network access policies tcp, tls and udp routes may
-	// name. A route naming an unknown policy isn't served.
-	Policies NetworkPolicies
 	// Certificates returns the certificate a tls terminate route serves for
 	// its SNI host. It is called at every handshake, so it should answer from
 	// memory. A route it has no certificate for stays pending. Nil leaves all
@@ -98,7 +94,6 @@ func New(cfg Config) *Registry {
 		reserved: reserved,
 		store:    cfg.Store,
 		binds:    cfg.Binds,
-		policies: cfg.Policies,
 		certs:    cfg.Certificates,
 		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets),
 		now:      func() time.Time { return time.Now().UTC() },
@@ -162,19 +157,10 @@ func (g *Registry) Get(ctx context.Context, id string, c Caller) (*pylonv1.Route
 
 // List returns one page of the routes the caller may manage, newest first.
 func (g *Registry) List(ctx context.Context, projectID string, limit uint32, pageToken string, c Caller) ([]*pylonv1.Route, string, error) {
-	offset := 0
-	if pageToken != "" {
-		n, err := strconv.Atoi(pageToken)
-		if err != nil || n < 0 {
-			return nil, "", invalid("page_token", "page_token is not valid.")
-		}
-		offset = n
+	offset, ok := pageOffset(pageToken)
+	if !ok {
+		return nil, "", invalid("page_token", "page_token is not valid.")
 	}
-	size := int(limit)
-	if size == 0 {
-		size = defaultPageSize
-	}
-	size = min(size, maxPageSize)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -188,19 +174,36 @@ func (g *Registry) List(ctx context.Context, projectID string, limit uint32, pag
 			match = append(match, r)
 		}
 	}
-	if offset > len(match) {
-		offset = len(match)
-	}
-	end := min(offset+size, len(match))
-	out := make([]*pylonv1.Route, 0, end-offset)
-	for _, r := range match[offset:end] {
+	match, next := page(match, offset, limit)
+	out := make([]*pylonv1.Route, 0, len(match))
+	for _, r := range match {
 		out = append(out, g.output(r))
 	}
-	next := ""
-	if end < len(match) {
-		next = strconv.Itoa(end)
-	}
 	return out, next, nil
+}
+
+// pageOffset reads a page token. It reports false for one page never made.
+func pageOffset(token string) (int, bool) {
+	if token == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(token)
+	return n, err == nil && n >= 0
+}
+
+// page returns at most limit items from offset on, and the token of the next
+// page if there are more.
+func page[T any](all []T, offset int, limit uint32) ([]T, string) {
+	size := defaultPageSize
+	if limit > 0 {
+		size = int(min(limit, maxPageSize))
+	}
+	offset = min(offset, len(all))
+	end := min(offset+size, len(all))
+	if end < len(all) {
+		return all[offset:end], strconv.Itoa(end)
+	}
+	return all[offset:end], ""
 }
 
 // Update replaces a route's listener, upstream, access, display name or
@@ -436,6 +439,10 @@ func (g *Registry) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	policies, err := g.networkPolicies(ctx)
+	if err != nil {
+		return err
+	}
 	status := map[string]*pylonv1.RouteStatus{}
 	var targets []target
 	for _, r := range all {
@@ -453,7 +460,7 @@ func (g *Registry) reload(ctx context.Context) error {
 		}
 		t := target{route: r}
 		if !isHTTP(l.GetProtocol()) {
-			networks, ok := g.policies[r.GetAccess().GetPolicyRef()]
+			networks, ok := policies[r.GetAccess().GetPolicyRef()]
 			if !ok {
 				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED,
 					Message: "Network policy " + r.GetAccess().GetPolicyRef() + " isn't configured on this Pylon."}
