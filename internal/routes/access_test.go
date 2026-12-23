@@ -209,6 +209,7 @@ func TestOnlyOperatorsOpenListeners(t *testing.T) {
 	yes, no := true, false
 	store := openStore(t)
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
+	addEndpoint(t, store, "ep_raw", "prj", "tcp://127.0.0.1:1")
 	g := New(Config{Store: store})
 	defer g.Close()
 	mine := project("prj")
@@ -225,6 +226,7 @@ func TestOnlyOperatorsOpenListeners(t *testing.T) {
 		r := endpointRoute(port, "")
 		r.Listener.Protocol, r.Listener.Match = p, nil
 		r.Access = &pylonv1.Access{Mode: pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_NETWORK_POLICY, PolicyRef: "pol"}
+		r.GetUpstream().GetServiceEndpoint().EndpointId = "ep_raw"
 		if p == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS {
 			r.Listener.Match = &pylonv1.ListenerMatch{Host: "tls.test"}
 			r.Listener.TlsMode = pylonv1.TlsMode_TLS_MODE_PASSTHROUGH

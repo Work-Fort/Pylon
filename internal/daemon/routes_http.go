@@ -157,9 +157,9 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c rout
 		return
 	}
 	u, err := url.Parse(e.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+	if err != nil || !validScheme(u.Scheme) || u.Host == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		writeError(w, http.StatusBadRequest, "url must be an http or https origin, e.g. http://10.0.0.5:8080")
+		writeError(w, http.StatusBadRequest, "url must be an http, https, tcp, tls or udp origin, e.g. http://10.0.0.5:8080 or tcp://10.0.0.5:5432")
 		return
 	}
 	e.CreatedAt = time.Now().UTC()
@@ -224,4 +224,12 @@ func writeRouteErr(w http.ResponseWriter, err error) {
 	}
 	log.Error("route request failed", "err", err)
 	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+func validScheme(s string) bool {
+	switch s {
+	case "http", "https", "tcp", "tls", "udp":
+		return true
+	}
+	return false
 }

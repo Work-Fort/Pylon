@@ -2,11 +2,14 @@
 package routes
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -31,8 +34,41 @@ type served struct {
 // running is a route being served, with its open connections.
 type running struct {
 	target target
-	live   *live
-	served served
+	live   *live    // http routes
+	served served   // http routes
+	conns  *connSet // tcp, tls and udp routes
+}
+
+// retire stops the route: raw socket connections close at once, HTTP
+// requests after the grace period.
+func (r *running) retire(p *plane) {
+	if r.live != nil {
+		r.live.retire()
+		p.drain(r.live.drain)
+	}
+	if r.conns != nil {
+		r.conns.retire()
+	}
+}
+
+// routeListener is one bound address and port of one kind.
+type routeListener interface {
+	update(runs []*running)
+	stop()
+	drain(ctx context.Context)
+}
+
+// listenerKind is the listener a protocol needs: http routes share an HTTP
+// server, tcp and tls routes a stream listener, udp routes a UDP socket.
+func listenerKind(p pylonv1.RouteProtocol) string {
+	switch p {
+	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP, pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS:
+		return "http"
+	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_UDP:
+		return "udp"
+	default:
+		return "stream"
+	}
 }
 
 // httpListener is one bound address and port shared by HTTP routes.
@@ -41,6 +77,14 @@ type httpListener struct {
 	ln       net.Listener
 	stopping atomic.Bool
 	routes   atomic.Pointer[[]served]
+}
+
+func (l *httpListener) update(runs []*running) {
+	table := make([]served, 0, len(runs))
+	for _, r := range runs {
+		table = append(table, r.served)
+	}
+	l.routes.Store(&table)
 }
 
 // stop frees the port at once and serves nothing more. drain ends the rest.
@@ -67,17 +111,18 @@ type plane struct {
 	projects  domain.ProjectAccess // nil lets nobody through
 	bundles   *Bundles
 	grace     time.Duration
+	udpIdle   time.Duration
 
 	mu        sync.Mutex
-	listeners map[string]*httpListener // "address:port"
+	listeners map[string]routeListener // "kind/address:port"
 	running   map[string]*running      // by route ID
 	draining  sync.WaitGroup
 }
 
 func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles) *plane {
 	return &plane{
-		validator: v, projects: a, bundles: b, grace: shutdownGrace,
-		listeners: map[string]*httpListener{}, running: map[string]*running{},
+		validator: v, projects: a, bundles: b, grace: shutdownGrace, udpIdle: udpIdle,
+		listeners: map[string]routeListener{}, running: map[string]*running{},
 	}
 }
 
@@ -86,6 +131,10 @@ type target struct {
 	route     *pylonv1.Route
 	addresses []string
 	endpoint  *url.URL // nil for a static bundle
+	// networks may connect to a tcp, tls or udp route (its network policy).
+	networks []netip.Prefix
+	// cert ends tls on a tls terminate route.
+	cert *tls.Certificate
 }
 
 // sameServing reports whether both targets take and send traffic alike, so
@@ -96,7 +145,17 @@ func sameServing(a, b target) bool {
 		proto.Equal(a.route.GetAccess(), b.route.GetAccess()) &&
 		slices.Equal(a.addresses, b.addresses) &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
-		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String())
+		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String()) &&
+		slices.Equal(a.networks, b.networks) && sameCert(a.cert, b.cert)
+}
+
+// sameCert compares certificates by their leaf, since every reload loads
+// them anew.
+func sameCert(a, b *tls.Certificate) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return len(a.Certificate) > 0 && len(b.Certificate) > 0 && bytes.Equal(a.Certificate[0], b.Certificate[0])
 }
 
 // apply makes the running listeners serve exactly targets. It returns the
@@ -108,24 +167,25 @@ func (p *plane) apply(targets []target) map[string]string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	tables := map[string][]served{}
+	tables := map[string][]*running{}
 	owners := map[string][]string{}
 	next := make(map[string]*running, len(targets))
 	for _, t := range targets {
 		run := p.running[t.route.GetId()]
 		if run == nil || !sameServing(run.target, t) {
-			l, h := newLive(), p.routeHandler(t)
-			run = &running{target: t, live: l, served: served{route: t.route, handler: http.HandlerFunc(
-				func(w http.ResponseWriter, r *http.Request) { l.serve(h, w, r) })}}
+			run = p.newRunning(t)
 		}
 		next[t.route.GetId()] = run
+		kind := listenerKind(t.route.GetListener().GetProtocol())
 		for _, a := range t.addresses {
-			key := net.JoinHostPort(a, strconv.Itoa(int(t.route.GetListener().GetPort())))
-			tables[key] = append(tables[key], run.served)
+			key := kind + "/" + net.JoinHostPort(a, strconv.Itoa(int(t.route.GetListener().GetPort())))
+			tables[key] = append(tables[key], run)
 			owners[key] = append(owners[key], t.route.GetId())
 		}
 	}
 
+	// Stop unused listeners first, so a listener of another kind can take
+	// the port.
 	for key, l := range p.listeners {
 		if _, ok := tables[key]; !ok {
 			l.stop()
@@ -138,40 +198,87 @@ func (p *plane) apply(targets []target) map[string]string {
 	for key, table := range tables {
 		l, ok := p.listeners[key]
 		if !ok {
-			ln, err := net.Listen("tcp", key)
+			kind, addr, _ := strings.Cut(key, "/")
+			var err error
+			l, err = p.listen(kind, addr, table)
 			if err != nil {
 				for _, id := range owners[key] {
-					failed[id] = "Pylon couldn't listen on " + key + "."
+					failed[id] = "Pylon couldn't listen on " + addr + "."
 				}
-				log.Warn("route listener failed", "addr", key, "err", err)
+				log.Warn("route listener failed", "kind", kind, "addr", addr, "err", err)
 				continue
 			}
-			l = &httpListener{ln: ln}
-			l.srv = &http.Server{
-				Handler:           http.HandlerFunc(l.serve),
-				ReadHeaderTimeout: 10 * time.Second,
-				IdleTimeout:       60 * time.Second,
-			}
-			// Before serving starts: a request may arrive at once.
-			l.routes.Store(&table)
 			p.listeners[key] = l
-			go func() {
-				if err := l.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !l.stopping.Load() {
-					log.Error("route listener stopped", "addr", key, "err", err)
-				}
-			}()
-			log.Info("route listener started", "addr", ln.Addr())
+			log.Info("route listener started", "kind", kind, "addr", addr)
 		}
-		l.routes.Store(&table)
+		l.update(table)
 	}
 	for id, run := range p.running {
 		if next[id] != run {
-			run.live.retire()
-			p.drain(run.live.drain)
+			run.retire(p)
 		}
 	}
 	p.running = next
 	return failed
+}
+
+func (p *plane) newRunning(t target) *running {
+	run := &running{target: t}
+	if listenerKind(t.route.GetListener().GetProtocol()) != "http" {
+		run.conns = newConnSet()
+		return run
+	}
+	l, h := newLive(), p.routeHandler(t)
+	run.live = l
+	run.served = served{route: t.route, handler: http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) { l.serve(h, w, r) })}
+	return run
+}
+
+// listen binds a new listener and starts serving table on it.
+func (p *plane) listen(kind, addr string, table []*running) (routeListener, error) {
+	switch kind {
+	case "udp":
+		ua, err := net.ResolveUDPAddr("udp", addr)
+		if err != nil {
+			return nil, err
+		}
+		pc, err := net.ListenUDP("udp", ua)
+		if err != nil {
+			return nil, err
+		}
+		l := newUDPListener(pc, p.udpIdle)
+		l.update(table)
+		go l.serve()
+		return l, nil
+	case "stream":
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		l := &streamListener{ln: ln}
+		l.update(table)
+		go l.serve()
+		return l, nil
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	l := &httpListener{ln: ln}
+	l.srv = &http.Server{
+		Handler:           http.HandlerFunc(l.serve),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	// Before serving starts: a request may arrive at once.
+	l.update(table)
+	go func() {
+		if err := l.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !l.stopping.Load() {
+			log.Error("route listener stopped", "addr", addr, "err", err)
+		}
+	}()
+	return l, nil
 }
 
 // drain runs f in the background with the grace period as its deadline.
