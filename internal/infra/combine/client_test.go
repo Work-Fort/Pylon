@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+package combine
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+func TestNew(t *testing.T) {
+	auth := ClientCert{CertFile: "c", KeyFile: "k"}
+	for name, tc := range map[string]struct {
+		cfg Config
+		ok  bool
+	}{
+		"complete":    {Config{URL: "https://combine.example/", Auth: auth}, true},
+		"plain http":  {Config{URL: "http://combine.example", Auth: auth}, false},
+		"credentials": {Config{URL: "https://a:b@combine.example", Auth: auth}, false},
+		"query":       {Config{URL: "https://combine.example?a=b", Auth: auth}, false},
+		"no URL":      {Config{Auth: auth}, false},
+		"no sign-in":  {Config{URL: "https://combine.example"}, false},
+		"no key":      {Config{URL: "https://combine.example", Auth: ClientCert{CertFile: "c"}}, false},
+		"no CA file":  {Config{URL: "https://combine.example", Auth: auth, CACertFile: "/nonexistent"}, false},
+	} {
+		if _, err := New(tc.cfg); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// keyAuth stands for another way to sign in.
+type keyAuth struct{ ClientCert }
+
+func (keyAuth) Authorize(r *http.Request) error {
+	r.Header.Set("Authorization", "Bearer key")
+	return nil
+}
+
+func TestCheckApp(t *testing.T) {
+	good := domain.AppBuild{ProjectID: "prj", AppID: "app", Digest: strings.Repeat("a", 64)}
+	body, calls := "", 0
+	c := &Client{base: "https://combine.example" + bundlePath, auth: keyAuth{}, rt: roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get("Authorization") != "Bearer key" || r.URL.Path != bundlePath+"/manifests/prj/app/"+good.Digest {
+			t.Errorf("wrong request to %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	ctx := context.Background()
+
+	body = `{"launch":{"entry_point":"a.html","title":"T","controls":[{"input":"I","action":"A"}]},"new_field":1}`
+	info, err := c.CheckApp(ctx, "ann", good)
+	if err != nil || info.EntryPoint != "a.html" || info.Title != "T" || len(info.Controls) != 1 || info.Controls[0] != (domain.AppControl{Input: "I", Action: "A"}) {
+		t.Errorf("info = %+v, %v", info, err)
+	}
+	for _, body = range []string{"", "{}", "<html>", `{"launch":{"title":"T"}}`, strings.Repeat(" ", maxManifest+1)} {
+		if _, err := c.CheckApp(ctx, "ann", good); err == nil || errors.Is(err, domain.ErrNoAppAccess) {
+			t.Errorf("malformed manifest: %v", err)
+		}
+	}
+
+	calls = 0
+	for name, tc := range map[string]struct {
+		user string
+		edit func(*domain.AppBuild)
+	}{
+		"no user":          {"", func(*domain.AppBuild) {}},
+		"padded user":      {" ann", func(*domain.AppBuild) {}},
+		"project is dots":  {"ann", func(b *domain.AppBuild) { b.ProjectID = ".." }},
+		"slash in project": {"ann", func(b *domain.AppBuild) { b.ProjectID = "a/b" }},
+		"dots in app":      {"ann", func(b *domain.AppBuild) { b.AppID = ".." }},
+		"no digest":        {"ann", func(b *domain.AppBuild) { b.Digest = "" }},
+	} {
+		b := good
+		tc.edit(&b)
+		if _, err := c.CheckApp(ctx, tc.user, b); !errors.Is(err, domain.ErrNoAppAccess) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, p := range []string{"", "/a", "a/", "a//b", "..", "a/../b", "./a", `a\b`, "a\nb", "\xff", strings.Repeat("a", maxPath+1)} {
+		if _, err := c.OpenAppFile(ctx, domain.AppFileRequest{User: "ann", Build: good, Path: p}); !errors.Is(err, domain.ErrNoAppAccess) {
+			t.Errorf("path %.20q: %v", p, err)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("%d bad requests reached Combine", calls)
+	}
+}

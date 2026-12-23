@@ -60,7 +60,7 @@ func (l Launch) URL(path string) string { return l.Origin + path + "#" + l.Ticke
 // time.Now when nil.
 func New(originDomain string, store domain.AppLaunchStore, access domain.AppAccess, now func() time.Time) (*Launcher, error) {
 	if access == nil {
-		return nil, errors.New("starting apps needs an access check, and this version of Pylon has none yet")
+		return nil, errors.New("starting apps needs an access check")
 	}
 	if now == nil {
 		now = time.Now

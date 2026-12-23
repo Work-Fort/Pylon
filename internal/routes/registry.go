@@ -399,7 +399,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 // bundle), refusing upstreams not registered for the route's project.
 func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, error) {
 	if sb := r.GetUpstream().GetStaticBundle(); sb != nil {
-		if !g.plane.bundles.Exists(r.GetProjectId(), sb) {
+		// Files of a ticket route come from TicketConfig.Files, which answers only
+		// for a user, so a missing build shows when somebody opens the app.
+		if !isTicket(r) && !g.plane.bundles.Exists(r.GetProjectId(), sb) {
 			return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The app's bundle isn't available to this project.", Field: "route.upstream.static_bundle"}
 		}
 		return nil, nil

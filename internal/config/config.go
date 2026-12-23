@@ -130,6 +130,10 @@ var defaults = map[string]any{
 	"hive-cert":         "",
 	"hive-key":          "",
 	"hive-ca-cert":      "",
+	"combine-url":       "",
+	"combine-cert":      "",
+	"combine-key":       "",
+	"combine-ca-cert":   "",
 	"local-auth":        false,
 }
 
