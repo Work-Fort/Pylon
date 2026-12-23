@@ -36,7 +36,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |
 | `--local-app-public-port` | `--local-app-port` | Port at which browsers reach `--local-app-port`, if something forwards it. |
 | `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. |
-| `--bootstrap-admin` | | CSV of permanent super admins: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. |
+| `--bootstrap-admin` | | One-time bootstrap: CSV of super admins that the first start imports as grants: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. Ignored with a warning afterwards; see `pylon skills show pylon-admin`. |
 | `--mtls-port` | `0` | mTLS listener port on `--bind` (0 disables). |
 | `--mtls-addr` | | mTLS listen address, overriding `--bind`/`--mtls-port`. |
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |

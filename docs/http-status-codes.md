@@ -391,7 +391,7 @@ certificate common name. A certificate with no usable identity gets `401`
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
 | `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme` | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*` | `--bootstrap-admin` and `super_admin` grants |
+| `super_admin` | plus `/api/admin/policy/*` | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -400,12 +400,23 @@ certificate callers have only the latter, so a `super_admin` must add an agent
 to `agent-operations` before it can onboard services.
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
-`user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. These cannot be
-removed through the API. Without one, deleting a `super_admin` grant, or a member
-of a group that has one, is refused with `409` unless an effective super admin
-remains: a `user` or `mtls` grant, or a grant to a group with at least one member
-stored in Pylon. Pylon cannot see who holds a group through the OIDC `groups`
-claim, so such a group does not count.
+`user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. It is a one-time
+bootstrap: the first start imports every entry as a `super_admin` grant, and from
+then on super admins are managed only through `/api/admin/policy/*`. Later starts
+ignore the option, also when it changed, and log a deprecation warning, so remove
+it after the first start. A database from a version where these entries were
+permanent gets them as grants on its first start after the upgrade: keep the
+option for that start. A database without any `super_admin` grant that never had
+an import can still be bootstrapped later.
+
+Except on a `--local-auth` install, whose user is always super admin, deleting a
+`super_admin` grant, or a member of a group that has one, is refused with `409`
+unless an effective super admin remains: a `user` or `mtls` grant, or a grant to
+a group with at least one member stored in Pylon. Pylon cannot see who holds a
+group through the OIDC `groups` claim, so such a group does not count.
+
+`bootstrap_admins` in the grant listing holds only super admins without a grant:
+the user of a `--local-auth` install. It is empty otherwise.
 
 ## Management API
 

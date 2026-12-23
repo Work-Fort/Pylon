@@ -243,7 +243,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().IntVar(&opts.localAppPort, "local-app-port", 0, "With --local-auth: port that serves apps on ticket routes at http://<label>.localhost, using the Combine key of local-init --app-gateway; listens on --bind, and also on ::1 if that is 127.0.0.1 (0 disables)")
 	cmd.Flags().IntVar(&opts.localAppPublicPort, "local-app-public-port", 0, "Port at which browsers reach --local-app-port, if something forwards it (default: the same port)")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
-	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "Comma-separated permanent super admins: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
+	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "One-time bootstrap: comma-separated super admins to import into the database on the first start, ignored afterwards: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
 	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
 	cmd.Flags().StringVar(&opts.mtlsAddr, "mtls-addr", "", "mTLS listen address, overriding --bind and --mtls-port")
 	cmd.Flags().StringVar(&opts.mtlsCert, "mtls-cert", "", "PEM server certificate for the mTLS listener")
@@ -307,6 +307,32 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 		log.Info("seeded new database from startup configuration", "path", opts.dbPath, "services", len(records))
 	} else {
 		log.Info("using existing database; startup services and settings are ignored", "path", opts.dbPath)
+	}
+	return nil
+}
+
+// importBootstrapAdmins turns the --bootstrap-admin entries into super_admin
+// grants on the first start, after which they have no effect. hasAdmin says that
+// there is a super admin without a grant.
+func importBootstrapAdmins(ctx context.Context, store domain.PolicyStore, admins []domain.PrincipalRef, hasAdmin bool) error {
+	imported, err := store.ImportBootstrapAdmins(ctx, admins)
+	if err != nil {
+		return fmt.Errorf("import bootstrap admins: %w", err)
+	}
+	if imported {
+		log.Info("imported --bootstrap-admin as super_admin grants; the option can be removed now", "entries", len(admins))
+	} else if len(admins) > 0 {
+		log.Warn("--bootstrap-admin is deprecated on an existing database and ignored; manage super admins through /api/admin/policy")
+	}
+	if hasAdmin {
+		return nil
+	}
+	grants, err := store.ListGrants(ctx)
+	if err != nil {
+		return fmt.Errorf("list grants: %w", err)
+	}
+	if !slices.ContainsFunc(grants, func(g domain.Grant) bool { return g.Role == domain.RoleNameSuperAdmin }) {
+		log.Warn("no super admin: nobody can manage policy; set --bootstrap-admin to import one")
 	}
 	return nil
 }
@@ -548,8 +574,8 @@ func run(opts runOptions) error {
 	var bootstrap []domain.PrincipalRef
 	for _, id := range config.ParseCSV(opts.bootstrapAdmin) {
 		ref := domain.ParsePrincipalRef(id)
-		// An entry that can match nobody would still disable the guard
-		// against removing the last super admin.
+		// An entry that can match nobody would use up the one-time import
+		// and count as a super admin that remains.
 		if ref.Principal == "" || ref.Principal == "sub:" {
 			return fmt.Errorf("invalid bootstrap-admin entry %q", id)
 		}
@@ -616,15 +642,14 @@ func run(opts runOptions) error {
 		return err
 	}
 
-	bootstrap = append(bootstrap, auth.admins...)
-	if len(bootstrap) == 0 {
-		log.Warn("no --bootstrap-admin configured; policy can only be managed by existing super_admin grants")
+	if err := importBootstrapAdmins(daemonCtx, store, bootstrap, len(auth.admins) > 0); err != nil {
+		return err
 	}
 
 	registry := pylonDaemon.NewRegistry(prober, nil)
 	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
 	registry.SetProbeObserver(metrics)
-	admin := pylonDaemon.NewAdmin(store, registry, bootstrap)
+	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
 	if opts.localAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.
 		admin.CheckServiceURLs = checkLocalURLs

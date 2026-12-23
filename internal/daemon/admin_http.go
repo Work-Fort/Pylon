@@ -435,11 +435,11 @@ func (a *Admin) listGrants(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	bootstrap := a.bootstrap
-	if bootstrap == nil {
-		bootstrap = []domain.PrincipalRef{}
+	permanent := a.permanent
+	if permanent == nil {
+		permanent = []domain.PrincipalRef{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"grants": grants, "bootstrap_admins": bootstrap})
+	writeJSON(w, http.StatusOK, map[string]any{"grants": grants, "bootstrap_admins": permanent})
 }
 
 func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
@@ -468,7 +468,7 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) deleteGrant(w http.ResponseWriter, r *http.Request) {
-	if err := a.store.DeleteGrant(r.Context(), r.PathValue("id"), len(a.bootstrap) == 0); err != nil {
+	if err := a.store.DeleteGrant(r.Context(), r.PathValue("id"), len(a.permanent) == 0); err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -513,7 +513,7 @@ func (a *Admin) removeGroupMember(w http.ResponseWriter, r *http.Request) {
 	group := strings.TrimSpace(r.PathValue("group"))
 	principalType := r.URL.Query().Get("principal_type")
 	principal := normalizePrincipal(principalType, r.PathValue("principal"))
-	err := a.store.RemoveGroupMember(r.Context(), group, principalType, principal, len(a.bootstrap) == 0)
+	err := a.store.RemoveGroupMember(r.Context(), group, principalType, principal, len(a.permanent) == 0)
 	if err != nil {
 		writeStoreError(w, err)
 		return

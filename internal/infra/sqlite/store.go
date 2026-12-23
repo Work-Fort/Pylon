@@ -310,9 +310,7 @@ func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
 		return false, fmt.Errorf("seed settings: %w", err)
 	}
 	for _, g := range seed.Grants {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO policy_grants (id, principal_type, principal, role, created_at) VALUES (?, ?, ?, ?, ?)`,
-			newID("grt_"), g.PrincipalType, g.Principal, g.Role, formatTime(now())); err != nil {
+		if err := ensureGrant(ctx, tx, g.PrincipalType, g.Principal, g.Role); err != nil {
 			return false, fmt.Errorf("seed grant %q: %w", g.Principal, err)
 		}
 	}

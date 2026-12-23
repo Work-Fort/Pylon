@@ -16,10 +16,13 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | `operator` | Manage services, settings and the theme. |
 | `super_admin` | Everything, plus policy (grants and groups). |
 
-A caller's role is the highest of: `--bootstrap-admin` entries (always super admin), grants on its user
-(`preferred_username` or `sub:<id>`), its mTLS name, or its groups (token `groups` claim plus Pylon group
-memberships). With `--local-auth` the local user is always super admin. A new database grants `operator` to group
-`agent-operations`.
+A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
+groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
+A new database grants `operator` to group `agent-operations`.
+
+`--bootstrap-admin` is a one-time bootstrap: the first start imports its entries as `super_admin` grants (also the
+first start after upgrading from a version where they were permanent, so keep the option for that start). Later starts
+ignore it and log a deprecation warning. After the import, manage super admins only through section 5.
 
 Errors: `{"error": "..."}` with `400` (validation), `401`, `403 forbidden`, `404`, `409` (conflict, or removing the
 last super admin), `500`.
@@ -85,6 +88,8 @@ An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interpret
 - `principal_type`: `user`, `mtls` or (grants only) `group`. A redundant `group:`/`mtls:` prefix is stripped.
 - User principals are a username or `sub:<id>`.
 - `role`: `operator` or `super_admin`.
-- Without any `--bootstrap-admin`, removing the last super admin grant or membership is refused with `409`.
+- Removing the last super admin grant or membership is refused with `409`, except with `--local-auth`. A group counts
+  only if it has a member stored in Pylon.
+- `bootstrap_admins` lists only super admins without a grant: the local user with `--local-auth`, otherwise nobody.
 
 A Go client for these routes is in `github.com/Work-Fort/Pylon/client/go`.

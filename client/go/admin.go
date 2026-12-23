@@ -139,7 +139,7 @@ func (c *Client) DeleteTheme(ctx context.Context) error {
 	return c.do(ctx, http.MethodDelete, "/api/admin/theme", nil, nil)
 }
 
-// PolicyGrants lists role grants and the configured bootstrap admins.
+// PolicyGrants lists role grants and the permanent super admins.
 func (c *Client) PolicyGrants(ctx context.Context) (*PolicyGrants, error) {
 	out := new(PolicyGrants)
 	if err := c.do(ctx, http.MethodGet, "/api/admin/policy/grants", nil, out); err != nil {
