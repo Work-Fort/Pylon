@@ -317,7 +317,9 @@ listener). It uses the same contract as Flow and Hive:
   "version": "v1.2.3",
   "checks": [
     {"name": "database", "severity": "ok"},
-    {"name": "prober", "severity": "ok", "message": "last poll 4s ago"}
+    {"name": "prober", "severity": "ok", "message": "last poll 4s ago"},
+    {"name": "hive_directory", "severity": "ok", "message": "last sync 12s ago"},
+    {"name": "combine", "severity": "ok", "message": "not called yet"}
   ],
   "services": {"total": 5, "connected": 4}
 }
@@ -327,6 +329,21 @@ listener). It uses the same contract as Flow and Hive:
 |-------|------|--------|
 | `database` | The registry database answers a query within 2s | `error` (`"ping failed"`; the detail is logged) |
 | `prober` | The last full poll of all services completed within 2 × poll interval + probe timeout (3 × poll interval when the probe timeout is 0), or the first poll is still within that window | `warning`: the poll loop is stalled |
+| `hive_directory` (only with `--hive-url`) | The last sync of Hive's team directory succeeded, and is less than 24 hours old | `warning`: the sync is failing, but the last copy still counts. `error`: no sync has succeeded yet, or the copy is stale (24 hours), so nobody has project access through Hive |
+| `combine` (only with `--combine-url`) | The most recent call to Combine succeeded, or there was none yet (`"not called yet"`) | `warning`: the most recent call failed. Not an `error`: Combine only serves launched apps, and the result stays until the next call |
+
+Pylon syncs with Hive every 30 seconds. `/v1/health` is `503` from the start
+until the first sync succeeds, which usually takes less than a second.
+
+The `combine` check never calls Combine itself. It reports the last call that
+Pylon made to open an app, serve a file or pass on app state, so a `warning`
+stays until the next call succeeds. Combine refusing a user or a request of an
+app is not a failure, but Combine refusing Pylon itself is. Calls that the
+browser gave up don't count.
+
+The messages of both checks give the age of the result and the kind of the
+failure, such as `timeout`, `unreachable` or `status 403`, but no addresses. The
+detail is in the log.
 
 `version` is the running Pylon release (`dev` for builds without a release
 version) and is omitted when no version is configured. `services` only counts
@@ -350,6 +367,8 @@ bound.
 | `pylon_probe_errors_total{service}` | counter | Probes that failed: unreachable, unexpected status or invalid manifest |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | Unix time the last full poll completed; 0 before the first |
 | `pylon_database_up` | gauge | 1 when the registry database answered a ping at scrape time, else 0 |
+| `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | Unix time Hive last confirmed the team directory; 0 before the first successful sync. Only with `--hive-url` |
+| `pylon_hive_directory_sync_errors_total` | counter | Syncs of the Hive team directory that failed. Only with `--hive-url` |
 | `pylon_build_info{version}` | gauge | Always 1, labelled with the running release |
 
 `service` is the advertised service name, or the service record ID when the

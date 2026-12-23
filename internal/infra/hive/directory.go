@@ -24,6 +24,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/failure"
 )
 
 const (
@@ -70,6 +71,10 @@ type Directory struct {
 	mu        sync.RWMutex
 	snap      *snapshot
 	checkedAt time.Time
+	// failure is the class of the last sync's error, or "" if it succeeded.
+	failure string
+	// failures counts the failed syncs.
+	failures uint64
 	// loggedKinds are the unknown member kinds already logged.
 	loggedKinds map[string]bool
 }
@@ -97,13 +102,23 @@ func (d *Directory) AllowsProject(c domain.Claims, projectID string) bool {
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	return d.fresh() && d.snap.projects[projectID][member{kind, id}]
+}
+
+// fresh reports whether there is a copy that still counts. The caller holds mu.
+func (d *Directory) fresh() bool {
 	if d.snap == nil {
 		return false
 	}
-	if age := d.now().Sub(d.checkedAt); age >= staleAfter || age < -maxClockSkew {
-		return false
-	}
-	return d.snap.projects[projectID][member{kind, id}]
+	age := d.now().Sub(d.checkedAt)
+	return age < staleAfter && age >= -maxClockSkew
+}
+
+// SyncStatus reports how the sync is doing, without contacting Hive.
+func (d *Directory) SyncStatus() domain.SyncStatus {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return domain.SyncStatus{LastSync: d.checkedAt, Fresh: d.fresh(), Failure: d.failure, Failures: d.failures}
 }
 
 // Run syncs until ctx is done.
@@ -142,11 +157,17 @@ func (d *Directory) Sync(ctx context.Context) error {
 	// The answer is at least as recent as the request.
 	at := d.now()
 	snap, err := d.fetch(ctx, etag)
-	if err != nil {
-		return err
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err != nil {
+		// Pylon shutting down says nothing about Hive.
+		if ctx.Err() == nil {
+			d.failure = failure.Class(err)
+			d.failures++
+		}
+		return err
+	}
+	d.failure = ""
 	if snap != nil {
 		d.snap = snap
 		for kind := range snap.unknownKinds {
@@ -164,7 +185,7 @@ func (d *Directory) Sync(ctx context.Context) error {
 func (d *Directory) fetch(ctx context.Context, etag string) (*snapshot, error) {
 	tlsCfg, err := d.tlsConfig()
 	if err != nil {
-		return nil, err
+		return nil, failure.As(failure.Certificate, err)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
@@ -195,18 +216,22 @@ func (d *Directory) fetch(ctx context.Context, etag string) (*snapshot, error) {
 	case resp.StatusCode == http.StatusNotModified && etag != "":
 		return nil, nil
 	case resp.StatusCode == http.StatusForbidden:
-		return nil, errors.New("hive returned 403: grant Pylon team:read in Hive")
+		return nil, failure.As(failure.Status(resp.StatusCode), errors.New("hive returned 403: grant Pylon team:read in Hive"))
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("hive returned status %d", resp.StatusCode)
+		return nil, failure.As(failure.Status(resp.StatusCode), fmt.Errorf("hive returned status %d", resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("read hive teams: %w", err)
 	}
 	if len(body) > maxBody {
-		return nil, fmt.Errorf("hive response exceeds %d bytes", maxBody)
+		return nil, failure.As(failure.Malformed, fmt.Errorf("hive response exceeds %d bytes", maxBody))
 	}
-	return parse(body)
+	snap, err := parse(body)
+	if err != nil {
+		return nil, failure.As(failure.Malformed, err)
+	}
+	return snap, nil
 }
 
 func (d *Directory) tlsConfig() (*tls.Config, error) {
