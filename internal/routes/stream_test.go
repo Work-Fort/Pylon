@@ -25,9 +25,13 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// addPolicies stores the policies "local" (loopback) and "none" (nobody here).
+// addPolicies stores the policies "local" (loopback) and "none" (nobody here),
+// and grants the project "prj" the names under "test".
 func addPolicies(t *testing.T, store domain.Store) {
 	t.Helper()
+	if err := store.PutHostGrant(context.Background(), domain.HostGrant{ProjectID: "prj", Suffix: "test"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ImportNetworkPolicies(context.Background(), store, "local=127.0.0.0/8,none=10.255.0.0/16"); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +56,30 @@ func sni(host string, mode pylonv1.TlsMode) func(*pylonv1.Route) {
 		r.Listener.Match = &pylonv1.ListenerMatch{Host: host}
 		r.Listener.TlsMode = mode
 	}
+}
+
+// storeOld stores a route as Pylon did before Listener.certificate existed, and
+// applies it.
+func storeOld(t *testing.T, g *Registry, id string, r *pylonv1.Route) *pylonv1.Route {
+	t.Helper()
+	ctx := context.Background()
+	r.Id, r.Revision = id, 1
+	Normalize(r)
+	rec, err := record(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.store.CreateRoute(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.Get(ctx, id, operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func mustCreate(t *testing.T, g *Registry, r *pylonv1.Route) *pylonv1.Route {
@@ -445,7 +473,9 @@ func TestTLSTerminate(t *testing.T) {
 	t.Cleanup(g.Close)
 	addEndpoint(t, store, "ep_t", "prj", "tcp://"+tcpBackend(t, &accepted))
 	port := freePort(t)
-	mustCreate(t, g, rawRoute(pTLS, port, "ep_t", "local", sni("t.test", pylonv1.TlsMode_TLS_MODE_TERMINATE)))
+	if r := storeOld(t, g, "rte_t", rawRoute(pTLS, port, "ep_t", "local", sni("t.test", pylonv1.TlsMode_TLS_MODE_TERMINATE))); r.GetStatus().GetState() != pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+		t.Fatalf("status %v", r.GetStatus())
+	}
 
 	c, err := tls.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))),
 		&tls.Config{ServerName: "t.test", InsecureSkipVerify: true}) //nolint:gosec // test certificate
@@ -465,10 +495,7 @@ func TestTLSTerminate(t *testing.T) {
 	}
 
 	// Without a certificate the route waits.
-	r, err := g.Create(context.Background(), rawRoute(pTLS, port, "ep_t", "local", sni("u.test", pylonv1.TlsMode_TLS_MODE_TERMINATE)), operator)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := storeOld(t, g, "rte_u", rawRoute(pTLS, port, "ep_t", "local", sni("u.test", pylonv1.TlsMode_TLS_MODE_TERMINATE)))
 	if s := r.GetStatus().GetState(); s != pylonv1.RouteState_ROUTE_STATE_PENDING {
 		t.Fatalf("terminate route without a certificate: %v", s)
 	}

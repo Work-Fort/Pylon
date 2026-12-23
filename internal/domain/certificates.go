@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+package domain
+
+import (
+	"context"
+	"time"
+)
+
+// Certificate sources of pylon.v1 ListenerCertificate.source.
+const (
+	CertificatePublic   = "public"
+	CertificateInternal = "internal"
+)
+
+// CertificateSettings are the runtime settings of route certificates.
+type CertificateSettings struct {
+	// InternalDirectory is the ACME directory URL of the installation's own
+	// CA. Empty: no internal certificates.
+	InternalDirectory string
+	// InternalKeyID is the key ID of the External Account Binding at the
+	// internal CA. Empty: the CA needs none. Its HMAC key is in the secret file.
+	InternalKeyID string
+	// PublicEnabled is the switch for public certificates.
+	PublicEnabled bool
+	// PublicDirectory is the ACME directory URL of the public CA.
+	PublicDirectory string
+	// PublicNamesPerWeek is how many new public names each project may take in
+	// seven days.
+	PublicNamesPerWeek int
+}
+
+// HostGrant lets a project use a host name suffix: that name itself and every
+// name below it.
+type HostGrant struct {
+	ProjectID string
+	Suffix    string
+	// Public also allows public certificates for these names.
+	Public bool
+}
+
+// RouteCertificate is the stored certificate of one host name, and how its
+// last order went.
+type RouteCertificate struct {
+	Host string
+	// Source issued Chain. Empty while there is no certificate.
+	Source string
+	// Chain is the PEM chain, leaf first.
+	Chain string
+	// SealedKey is the encrypted private key.
+	SealedKey []byte
+	NotBefore time.Time
+	NotAfter  time.Time
+
+	// OrderSource is the source of the last order, which the fields below are
+	// about.
+	OrderSource string
+	// LastError says why the last order failed, for people. Empty when it
+	// didn't.
+	LastError string
+	// Denied reports that the CA refused the name, not that something broke.
+	Denied bool
+	// Failures counts the orders that failed since the last good one.
+	Failures int
+	// NextAttempt is when to order again after a failure.
+	NextAttempt time.Time
+}
+
+// CertificateName is a host name that needs a certificate.
+type CertificateName struct {
+	Host   string
+	Source string
+	// Routes are the enabled routes on the host.
+	Routes []RouteRef
+}
+
+// RouteRef names a route and its project.
+type RouteRef struct{ ID, ProjectID string }
+
+// CertificateExpiry is when the certificate of a route expires.
+type CertificateExpiry struct {
+	Route    RouteRef
+	NotAfter time.Time
+}
+
+// CertificateState is what a route shows about its certificate.
+type CertificateState struct {
+	// NotAfter is zero while there is no certificate.
+	NotAfter  time.Time
+	Source    string
+	LastError string
+	Denied    bool
+}
+
+// HostNameStore persists the settings of route certificates and the host names
+// each project may use.
+type HostNameStore interface {
+	GetCertificateSettings(ctx context.Context) (CertificateSettings, error)
+	PutCertificateSettings(ctx context.Context, s CertificateSettings) error
+
+	// ListInternalSuffixes returns the suffixes whose names never go to a
+	// public CA, sorted.
+	ListInternalSuffixes(ctx context.Context) ([]string, error)
+	AddInternalSuffix(ctx context.Context, suffix string) error
+	// DeleteInternalSuffix returns ErrNotFound for an unknown suffix.
+	DeleteInternalSuffix(ctx context.Context, suffix string) error
+
+	// ListHostGrants returns every grant by project and suffix.
+	ListHostGrants(ctx context.Context) ([]HostGrant, error)
+	// PutHostGrant adds a grant or changes its Public.
+	PutHostGrant(ctx context.Context, g HostGrant) error
+	// DeleteHostGrant returns ErrNotFound for an unknown grant.
+	DeleteHostGrant(ctx context.Context, projectID, suffix string) error
+
+	// TakePublicName counts host as a public name of the project, unless it is
+	// one already. It reports false, changing nothing, when the project took
+	// limit names or more after since; oldest is then the first of those.
+	TakePublicName(ctx context.Context, projectID, host string, limit int, since, now time.Time) (oldest time.Time, ok bool, err error)
+}
+
+// CertificateStore persists route certificates and ACME accounts.
+type CertificateStore interface {
+	HostNameStore
+
+	ListRouteCertificates(ctx context.Context) ([]RouteCertificate, error)
+	// LockRouteCertificate takes the order lock of a host for holder until the
+	// given time, and returns what is stored now. It reports false while another
+	// holder has the lock. Pylon instances sharing the store share the locks.
+	LockRouteCertificate(ctx context.Context, host, holder string, now, until time.Time) (RouteCertificate, bool, error)
+	// SetCertificateChallenge stores the digest that answers the CA's
+	// tls-alpn-01 challenge for a host, so that every instance can answer. It
+	// returns ErrConflict when holder no longer has the lock.
+	SetCertificateChallenge(ctx context.Context, host, holder string, digest []byte) error
+	// GetCertificateChallenge returns ErrNotFound when no order of the host waits
+	// for an answer.
+	GetCertificateChallenge(ctx context.Context, host string, now time.Time) ([]byte, error)
+	// FinishRouteCertificate stores how an order ended and frees its lock. It
+	// returns ErrConflict, changing nothing, when holder no longer has the lock.
+	FinishRouteCertificate(ctx context.Context, c RouteCertificate, holder string) error
+	// UnlockRouteCertificate frees the lock without a result.
+	UnlockRouteCertificate(ctx context.Context, host, holder string) error
+
+	// AddACMEAccount stores the encrypted key of the account at a directory,
+	// unless there is one, and returns the stored one.
+	AddACMEAccount(ctx context.Context, directory, keyID string, sealedKey []byte) ([]byte, error)
+	// GetACMEAccount returns ErrNotFound when there is no account yet.
+	GetACMEAccount(ctx context.Context, directory, keyID string) ([]byte, error)
+
+	// CertificateKeyCheck stores check, unless there is one, and returns the
+	// stored one. It tells whether the encryption key is still the same.
+	CertificateKeyCheck(ctx context.Context, check []byte) ([]byte, error)
+}

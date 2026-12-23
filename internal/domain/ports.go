@@ -109,6 +109,7 @@ type Store interface {
 	LocalAuthStore
 	RouteStore
 	RouteTicketStore
+	CertificateStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)
@@ -120,6 +121,8 @@ type Store interface {
 // RouteStore persists routes (pylon.v1 Route, stored as ProtoJSON) and the
 // service endpoints routes may name.
 type RouteStore interface {
+	HostNameStore
+
 	// ListRoutes returns every route, newest first.
 	ListRoutes(ctx context.Context) ([]RouteRecord, error)
 	// GetRoute returns ErrNotFound for an unknown ID.

@@ -179,3 +179,17 @@ func TestMetrics_TeamSync(t *testing.T) {
 		`pylon_hive_directory_sync_errors_total 0`,
 	)
 }
+
+type expiries []domain.CertificateExpiry
+
+func (e expiries) Expiries() []domain.CertificateExpiry { return e }
+
+func TestCertificateExpiryMetric(t *testing.T) {
+	m := NewMetrics("test", nil, nil)
+	m.ObserveCertificates(expiries{{Route: domain.RouteRef{ID: "rte_1", ProjectID: "prj"}, NotAfter: time.Now().Add(time.Hour + time.Second)}})
+	rr := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	if want := `pylon_route_certificate_expiry_seconds{project_id="prj",route_id="rte_1"} 360`; !strings.Contains(rr.Body.String(), want) {
+		t.Errorf("no %s in\n%s", want, rr.Body)
+	}
+}

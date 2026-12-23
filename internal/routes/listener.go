@@ -91,11 +91,10 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 			continue
 		}
 		ol := o.GetListener()
-		// Paths on one host aren't separate origins, and cookies ignore
-		// ports: only one project may hold a host, on any port or bind
-		// (#pylon#339).
-		if isHTTP(l.GetProtocol()) && isHTTP(ol.GetProtocol()) &&
-			l.GetMatch().GetHost() == ol.GetMatch().GetHost() && r.GetProjectId() != o.GetProjectId() {
+		// Paths on one host aren't separate origins, cookies ignore ports, and
+		// a host has one certificate: only one project may hold a host, on any
+		// port or bind (#pylon#339).
+		if h := l.GetMatch().GetHost(); h != "" && h == ol.GetMatch().GetHost() && r.GetProjectId() != o.GetProjectId() {
 			return &Error{
 				Code:    CodeListenerConflict,
 				Message: fmt.Sprintf("Another project already serves host %s.", ol.GetMatch().GetHost()),

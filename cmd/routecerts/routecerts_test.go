@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+package routecerts
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+func TestCommands(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "p.db")
+	run := func(args ...string) (string, error) {
+		cmd := NewCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append(args, "--db-path", db))
+		err := cmd.ExecuteContext(context.Background())
+		return out.String(), err
+	}
+	if _, err := run("grant", "list"); err == nil {
+		t.Error("made a database that didn't exist")
+	}
+	s, err := sqlite.Open(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	for _, tc := range []struct {
+		args string
+		want string // in the output; "!" for an error
+	}{
+		{"settings", "public-names-per-week: 5"},
+		{"settings --internal-directory https://ca.test/dir --internal-eab-key-id kid", "https://ca.test/dir"},
+		{"settings --public-names-per-week 3", "https://ca.test/dir"}, // the others stay
+		{"settings", "public-names-per-week: 3"},
+		{"settings", "public-enabled:        false"},
+		{"settings --public-directory http://ca.test/dir", "!"},
+		{"settings --public-names-per-week=-1", "!"},
+		{"internal add internal.test", ""},
+		{"internal add *.internal.test", "!"},
+		{"internal list", "internal.test\n"},
+		{"internal remove internal.test", ""},
+		{"internal remove internal.test", "!"},
+		{"grant add prj apps.test", ""},
+		{"grant list", "prj\tapps.test\tinternal\n"},
+		{"grant add prj apps.test --public", ""},
+		{"grant list", "prj\tapps.test\tinternal,public\n"},
+		{"grant add prj .apps.test", "!"},
+		{"grant remove prj apps.test", ""},
+		{"grant remove prj apps.test", "!"},
+	} {
+		out, err := run(strings.Fields(tc.args)...)
+		if (err != nil) != (tc.want == "!") || (err == nil && !strings.Contains(out, tc.want)) {
+			t.Errorf("%s: %q, %v; want %q", tc.args, out, err, tc.want)
+		}
+	}
+}

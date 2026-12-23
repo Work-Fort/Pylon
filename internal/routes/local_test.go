@@ -239,7 +239,10 @@ func TestLocalRoutesRefused(t *testing.T) {
 		code  string
 	}{
 		"other port": {ticket(func(r *pylonv1.Route) { r.Listener.Port++ }), CodeInvalidRoute},
-		"https":      {ticket(func(r *pylonv1.Route) { r.Listener.Protocol = pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS }), CodeInvalidRoute},
+		"https": {ticket(func(r *pylonv1.Route) {
+			r.Listener.Protocol = pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS
+			r.Listener.Certificate = &pylonv1.ListenerCertificate{Source: "internal"}
+		}), CodeInvalidRoute},
 		"private bind": {ticket(func(r *pylonv1.Route) {
 			r.Listener.Bind = &pylonv1.ListenerBind{Scope: pylonv1.BindScope_BIND_SCOPE_PRIVATE}
 		}), CodeBindNotAllowed},

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,6 +30,8 @@ type streamListener struct {
 	ln       net.Listener
 	stopping atomic.Bool
 	routes   atomic.Pointer[[]*running]
+	// challenge answers CAs, on tls routes.
+	challenge challengeSource
 }
 
 func (l *streamListener) start() { go l.serve() }
@@ -82,10 +83,21 @@ func (l *streamListener) handle(c net.Conn) {
 		}
 	} else {
 		c.SetReadDeadline(time.Now().Add(helloTimeout)) //nolint:errcheck // best effort
-		sni, hello, err := peekSNI(c)
+		sni, protos, hello, err := peekSNI(c)
 		if err != nil {
 			c.Close() //nolint:errcheck // not a tls client
 			return
+		}
+		// A CA checking a name Pylon ordered. Its network needs no policy: it
+		// reaches no route. Other challenges are for the upstream of a
+		// passthrough route.
+		if isChallenge(protos) {
+			if cfg, err := l.challenge.config(sni); err == nil {
+				c.SetDeadline(time.Now().Add(helloTimeout))                                                     //nolint:errcheck // best effort
+				tls.Server(&prefixConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), c)}, cfg).Handshake() //nolint:errcheck // the CA says how it went
+				c.Close()                                                                                       //nolint:errcheck // done
+				return
+			}
 		}
 		// SNI only selects the route; the policy decides who gets in.
 		for _, r := range table {
@@ -189,21 +201,22 @@ func (c *prefixConn) CloseWrite() error {
 var errPeeked = errors.New("peeked")
 
 // peekSNI reads the client's ClientHello and returns its lowercased SNI
-// name and the bytes read, which must be replayed.
-func peekSNI(c net.Conn) (string, []byte, error) {
+// name, its ALPN protocols and the bytes read, which must be replayed.
+func peekSNI(c net.Conn) (string, []string, []byte, error) {
 	var buf bytes.Buffer
 	var sni string
+	var protos []string
 	seen := false
 	err := tls.Server(readOnlyConn{Conn: c, r: io.TeeReader(c, &buf)}, &tls.Config{
 		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-			sni, seen = strings.TrimSuffix(strings.ToLower(h.ServerName), "."), true
+			sni, protos, seen = serverName(h), h.SupportedProtos, true
 			return nil, errPeeked
 		},
 	}).Handshake()
 	if !seen {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return sni, buf.Bytes(), nil
+	return sni, protos, buf.Bytes(), nil
 }
 
 // readOnlyConn lets crypto/tls read a ClientHello without writing back.

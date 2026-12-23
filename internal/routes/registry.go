@@ -33,8 +33,10 @@ type Registry struct {
 	store domain.RouteStore
 	binds Binds
 	certs func(host string) (*tls.Certificate, error)
-	plane *plane
-	now   func() time.Time
+	// issued is nil on a Pylon that gets no certificates.
+	issued IssuedCertificates
+	plane  *plane
+	now    func() time.Time
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 
@@ -55,11 +57,17 @@ type Config struct {
 	Tickets *Tickets
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
-	// Certificates returns the certificate a tls terminate route serves for
-	// its SNI host. It is called at every handshake, so it should answer from
-	// memory. A route it has no certificate for stays pending. Nil leaves all
-	// those routes pending.
+	// Certificates returns the certificate for the host of a route stored
+	// before Listener.certificate existed. It is called at every handshake, so
+	// it should answer from memory. A route it has no certificate for stays
+	// pending. Nil leaves all those routes pending.
 	Certificates func(host string) (*tls.Certificate, error)
+	// Issued has the certificates of all other https and tls terminate routes.
+	// Nil leaves them pending.
+	Issued IssuedCertificates
+	// ChallengeAddrs are the addresses, as ip:port, where Pylon always answers
+	// the tls-alpn-01 challenges of CAs, whether a route listens there or not.
+	ChallengeAddrs []string
 }
 
 // Caller is what the caller of a Registry method may do. The zero value may
@@ -90,12 +98,17 @@ func New(cfg Config) *Registry {
 	if cfg.Tickets != nil {
 		cfg.Tickets.projects = cfg.Projects
 	}
+	p := newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets)
+	if cfg.Issued != nil {
+		p.challenge, p.challengeAddrs = cfg.Issued.Challenge, cfg.ChallengeAddrs
+	}
 	return &Registry{
 		reserved: reserved,
+		issued:   cfg.Issued,
 		store:    cfg.Store,
 		binds:    cfg.Binds,
 		certs:    cfg.Certificates,
-		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets),
+		plane:    p,
 		now:      func() time.Time { return time.Now().UTC() },
 		status:   map[string]*pylonv1.RouteStatus{},
 	}
@@ -131,6 +144,9 @@ func (g *Registry) Create(ctx context.Context, in *pylonv1.Route, c Caller) (*py
 	}
 	rec, err := record(r)
 	if err != nil {
+		return nil, err
+	}
+	if err := g.takePublicName(ctx, r); err != nil {
 		return nil, err
 	}
 	if err := g.store.CreateRoute(ctx, rec); err != nil {
@@ -237,6 +253,9 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	}
 	rec, err := record(r)
 	if err != nil {
+		return nil, err
+	}
+	if err := g.takePublicName(ctx, r); err != nil {
 		return nil, err
 	}
 	if err := g.store.UpdateRoute(ctx, rec); err != nil {
@@ -382,6 +401,13 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	if _, err := g.addresses(r); err != nil {
 		return err
 	}
+	rules, err := g.nameRules(ctx)
+	if err != nil {
+		return err
+	}
+	if err := rules.check(r); err != nil {
+		return err
+	}
 	if err := ReservedConflict(r, g.reserved); err != nil {
 		return err
 	}
@@ -399,6 +425,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 		return &Error{Code: CodeForbidden, Message: "Only operators can open a new listener. Use the address and port of one that is already open.", Field: "route.listener"}
 	}
 	if err := Conflict(r, all); err != nil {
+		return err
+	}
+	if err := sameSource(r, all); err != nil {
 		return err
 	}
 	return nil
@@ -443,21 +472,19 @@ func (g *Registry) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	rules, err := g.nameRules(ctx)
+	if err != nil {
+		return err
+	}
 	status := map[string]*pylonv1.RouteStatus{}
 	var targets []target
+	var names certificateNames
 	for _, r := range all {
 		if disabledRoute(r) {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
 			continue
 		}
 		l := r.GetListener()
-		if l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS {
-			status[r.GetId()] = &pylonv1.RouteStatus{
-				State:   pylonv1.RouteState_ROUTE_STATE_PENDING,
-				Message: "This Pylon doesn't serve " + protoName(l.GetProtocol()) + " routes yet.",
-			}
-			continue
-		}
 		t := target{route: r}
 		if !isHTTP(l.GetProtocol()) {
 			networks, ok := policies[r.GetAccess().GetPolicyRef()]
@@ -468,11 +495,18 @@ func (g *Registry) reload(ctx context.Context) error {
 			}
 			t.networks = networks
 		}
-		if l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE {
-			cert, cerr := newRouteCert(l.GetMatch().GetHost(), g.certs)
-			if cerr != nil {
-				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_PENDING,
-					Message: "Waiting for a certificate for " + l.GetMatch().GetHost() + "."}
+		if terminates(l) {
+			if l.GetCertificate() != nil {
+				// The project may have lost the name since the route was stored.
+				if rerr := rules.check(r); rerr != nil {
+					status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
+					continue
+				}
+				names.add(r)
+			}
+			cert, wait := g.routeCertificate(l)
+			if wait != nil {
+				status[r.GetId()] = wait
 				continue
 			}
 			t.cert = cert
@@ -509,6 +543,10 @@ func (g *Registry) reload(ctx context.Context) error {
 		status[id] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
 	}
 	g.status = status
+	// After the listeners that answer the CA are up.
+	if g.issued != nil {
+		g.issued.Want(names)
+	}
 	return nil
 }
 
@@ -557,6 +595,7 @@ func (g *Registry) output(r *pylonv1.Route) *pylonv1.Route {
 		g.plane.bundles.Mismatched(r.GetProjectId(), sb) {
 		out.Status = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: "The app's bundle doesn't match its digest."}
 	}
+	out.Status.Certificate = g.certificateStatus(r)
 	return out
 }
 
