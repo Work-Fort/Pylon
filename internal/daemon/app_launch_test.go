@@ -31,6 +31,7 @@ import (
 
 const (
 	launchDigest = "0b84c0e90dccc32642f2638cfa41ba5107ccf4ba9a813545dda6809ca6bf1ef7"
+	testDigest   = "1111111111111111111111111111111111111111111111111111111111111111" // a build that isn't live
 	launchBody   = `{"project_id":"prj","app_id":"app","digest":"` + launchDigest + `"}`
 	launchHost   = "one.apps.example"
 	launchPage   = "/.well-known/workfort/app-launch/"
@@ -42,9 +43,12 @@ type fakeAppAccess struct {
 	calls int
 }
 
-func (f *fakeAppAccess) CheckApp(_ context.Context, user string, _ *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, error) {
+func (f *fakeAppAccess) CheckApp(_ context.Context, user string, r *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, error) {
 	f.user = user
 	f.calls++
+	if sb := r.GetUpstream().GetStaticBundle(); sb != nil && sb.GetDigest() != launchDigest && sb.GetDigest() != testDigest {
+		return nil, routes.ErrNoAppAccess
+	}
 	return &pylonv1.RedeemAppTicketResponse{EntryPoint: "index.html"}, f.err
 }
 
@@ -216,6 +220,7 @@ func TestLaunch(t *testing.T) {
 		{"another user", "bob", "sub-2", launchBody, launchHost},
 		{"a user in the body changes nothing", "alice", "sub-1", strings.Replace(launchBody, "{", `{"user":"sub-2",`, 1), launchHost},
 		{"by route", "alice", "sub-1", `{"route_id":"` + f.appRoute + `","digest":"` + launchDigest + `"}`, launchHost},
+		{"a test build", "alice", "sub-1", strings.Replace(launchBody, launchDigest, testDigest, 1), launchHost},
 		{"by route to a service", "alice", "sub-1", `{"route_id":"` + f.serviceRoute + `"}`, "two.apps.example"},
 	} {
 		rr := postLaunch(h, tc.token, tc.body)
@@ -297,7 +302,9 @@ func TestLaunchErrors(t *testing.T) {
 		{"unknown route", "alice", `{"route_id":"rte_1"}`, 404, "no_access"},
 		{"app without a ticket route", "alice", `{"project_id":"prj","app_id":"other"}`, 404, "no_access"},
 		{"app of another project", "alice", `{"project_id":"other","app_id":"app"}`, 404, "no_access"},
-		{"another build", "alice", strings.Replace(launchBody, launchDigest, otherDigest, 1), 409, "build_not_available"},
+		{"unknown build", "alice", strings.Replace(launchBody, launchDigest, otherDigest, 1), 409, "build_not_available"},
+		{"unknown build, not a member", "bob", strings.Replace(launchBody, launchDigest, otherDigest, 1), 404, "no_access"},
+		{"test build, not a member", "bob", strings.Replace(launchBody, launchDigest, testDigest, 1), 404, "no_access"},
 		{"build of a service", "alice", `{"route_id":"` + f.serviceRoute + `","digest":"` + otherDigest + `"}`, 400, "invalid_request"},
 		{"visible route without tickets", "alice", `{"route_id":"` + f.private + `"}`, 400, "invalid_request"},
 		{"hidden route without tickets", "bob", `{"route_id":"` + f.private + `"}`, 404, "no_access"},

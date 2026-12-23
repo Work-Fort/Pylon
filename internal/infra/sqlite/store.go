@@ -116,7 +116,8 @@ CREATE TABLE IF NOT EXISTS route_tickets (
 	subject     TEXT NOT NULL,
 	expires_at  INTEGER NOT NULL, -- Unix milliseconds
 	state_digest  TEXT NOT NULL DEFAULT '', -- see upgrade
-	state_slot_id TEXT NOT NULL DEFAULT ''  -- see upgrade
+	state_slot_id TEXT NOT NULL DEFAULT '', -- see upgrade
+	pinned_digest TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_tickets_expires_at ON route_tickets (expires_at);
 CREATE TABLE IF NOT EXISTS route_sessions (
@@ -126,7 +127,8 @@ CREATE TABLE IF NOT EXISTS route_sessions (
 	subject      TEXT NOT NULL,
 	expires_at   INTEGER NOT NULL, -- Unix milliseconds
 	state_digest  TEXT NOT NULL DEFAULT '', -- see upgrade
-	state_slot_id TEXT NOT NULL DEFAULT ''  -- see upgrade
+	state_slot_id TEXT NOT NULL DEFAULT '', -- see upgrade
+	pinned_digest TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
 -- Per-user app addresses of older versions, from v0.23 on. They never served an app, and their
@@ -209,6 +211,8 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		{"route_tickets", "state_slot_id", `ALTER TABLE route_tickets ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_digest", `ALTER TABLE route_sessions ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_slot_id", `ALTER TABLE route_sessions ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
+		{"route_tickets", "pinned_digest", `ALTER TABLE route_tickets ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
+		{"route_sessions", "pinned_digest", `ALTER TABLE route_sessions ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
 		if err := tx.QueryRowContext(ctx,

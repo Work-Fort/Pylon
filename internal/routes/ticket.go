@@ -2,6 +2,7 @@
 package routes
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -117,6 +118,8 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+	// projects says who may open test builds; New sets it. Nil lets nobody.
+	projects domain.ProjectAccess
 	// checks is nil unless apps are at local origins.
 	checks *browserChecks
 
@@ -194,7 +197,8 @@ func WithAppState(slotID string) LaunchOption {
 func (g *Registry) LaunchEnabled() bool { return g.plane.tickets != nil }
 
 // Launch issues a ticket that opens the ticket route with this ID for user, a
-// verified OIDC subject. digest is empty or the build the caller expects. It
+// verified OIDC subject. digest is empty for the route's build, or names the
+// build to open: any but the route's is a test build, pinned to the session. It
 // returns ErrNoAppAccess for a route that doesn't exist or isn't served,
 // ErrNotLaunchable for one the user may see that isn't a ticket route,
 // ErrLaunchRateLimited, ErrUnexpectedDigest, and the errors of AppAccess.
@@ -243,8 +247,13 @@ func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID, digest
 // sees reports whether user may know that the route r exists because they
 // belong to its project.
 func (g *Registry) sees(user string, r *pylonv1.Route) bool {
-	return g.plane.projects != nil &&
-		g.plane.projects.AllowsProject(domain.Claims{Subject: user, AuthMethod: domain.AuthOIDC}, r.GetProjectId())
+	return isMember(g.plane.projects, user, r)
+}
+
+// isMember reports whether user belongs to the team that owns r's project.
+func isMember(projects domain.ProjectAccess, user string, r *pylonv1.Route) bool {
+	return projects != nil &&
+		projects.AllowsProject(domain.Claims{Subject: user, AuthMethod: domain.AuthOIDC}, r.GetProjectId())
 }
 
 func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, digest string, opts []LaunchOption) (Launch, error) {
@@ -255,25 +264,23 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	if !isTicket(r) || !active {
 		return Launch{}, ErrNoAppAccess
 	}
-	if _, err := t.cfg.Access.CheckApp(ctx, user, r); err != nil {
+	bundle, pin := r.GetUpstream().GetStaticBundle(), ""
+	if bundle != nil && digest != bundle.GetDigest() {
+		pin = digest
+	}
+	if _, err := t.check(ctx, user, r, pin); err != nil {
 		return Launch{}, fmt.Errorf("check access: %w", err)
 	}
 	// After the access check, so that a digest can't be used to probe routes.
-	if digest != "" {
-		bundle := r.GetUpstream().GetStaticBundle()
-		if bundle == nil {
-			return Launch{}, ErrUnexpectedDigest
-		}
-		if bundle.GetDigest() != digest {
-			return Launch{}, ErrBuildGone
-		}
+	if bundle == nil && digest != "" {
+		return Launch{}, ErrUnexpectedDigest
 	}
 	host := r.GetListener().GetMatch().GetHost()
 	ticket, now := newToken(), t.cfg.Now()
 	expires := now.Add(routeTicketTTL)
 	issued := domain.RouteTicket{
-		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, ExpiresAt: expires,
-		State: domain.AppStateRef{Digest: r.GetUpstream().GetStaticBundle().GetDigest()},
+		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, Pin: pin, ExpiresAt: expires,
+		State: domain.AppStateRef{Digest: cmp.Or(pin, bundle.GetDigest())},
 	}
 	for _, opt := range opts {
 		opt(&issued)
@@ -367,8 +374,13 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		if r.GetUpstream().GetStaticBundle() != nil {
-			t.serveFile(w, req, r, s.User)
+		build, err := t.pinned(s.User, r, s.Pin)
+		if err != nil {
+			writeNoAppAccess(w)
+			return
+		}
+		if build.GetUpstream().GetStaticBundle() != nil {
+			t.serveFile(w, req, build, s.User)
 			return
 		}
 		next.ServeHTTP(w, withoutSessionCookie(req))
@@ -423,7 +435,7 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		if !ok {
 			return
 		}
-		if app, ok := t.checkApp(w, req, s.User, r); ok {
+		if app, ok := t.checkApp(w, req, s.User, r, s.Pin); ok {
 			writeAppProto(w, http.StatusOK, app)
 		}
 		return
@@ -446,7 +458,7 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	}
 	// Before the ticket is used up, so that the page can try again when the
 	// deciding service can't be reached.
-	app, ok := t.checkApp(w, req, ticket.User, r)
+	app, ok := t.checkApp(w, req, ticket.User, r, ticket.Pin)
 	if !ok {
 		return
 	}
@@ -455,7 +467,7 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		replaces = hashToken(old)
 	}
 	if err := t.cfg.Store.RedeemRouteTicket(req.Context(), hash, domain.RouteSession{
-		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, State: ticket.State,
+		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, Pin: ticket.Pin, State: ticket.State,
 		ExpiresAt: now.Add(t.cfg.SessionTTL),
 	}, replaces, now); err != nil {
 		writeRedeemError(w, err)
@@ -468,10 +480,43 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	writeAppProto(w, http.StatusOK, app)
 }
 
-// checkApp asks whether user may open the app now, and answers the request
-// when they may not.
-func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string, r *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, bool) {
-	app, err := t.cfg.Access.CheckApp(req.Context(), user, r)
+// pinned returns the route to serve user with: r itself, or for a pin a copy of
+// r that names the pinned build. Only members of the project's team may open a
+// build other than the route's; everyone else gets ErrNoAppAccess, without
+// Combine being asked. It must be called for every request, because people leave
+// teams. A pin never falls back to the route's build.
+func (t *Tickets) pinned(user string, r *pylonv1.Route, pin string) (*pylonv1.Route, error) {
+	bundle := r.GetUpstream().GetStaticBundle()
+	if pin == "" || pin == bundle.GetDigest() {
+		return r, nil
+	}
+	if bundle == nil || !isMember(t.projects, user, r) {
+		return nil, ErrNoAppAccess
+	}
+	out := proto.Clone(r).(*pylonv1.Route)
+	out.GetUpstream().GetStaticBundle().Digest = pin
+	return out, nil
+}
+
+// check asks whether user may open the build that pin names, or the route's
+// build without a pin.
+func (t *Tickets) check(ctx context.Context, user string, r *pylonv1.Route, pin string) (*pylonv1.RedeemAppTicketResponse, error) {
+	build, err := t.pinned(user, r, pin)
+	if err != nil {
+		return nil, err
+	}
+	app, err := t.cfg.Access.CheckApp(ctx, user, build)
+	if build != r && errors.Is(err, ErrNoAppAccess) {
+		// A member may open every build, so this one is removed or unknown.
+		return nil, ErrBuildGone
+	}
+	return app, err
+}
+
+// checkApp is check for a request, which it answers when user may not open the
+// app now.
+func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string, r *pylonv1.Route, pin string) (*pylonv1.RedeemAppTicketResponse, bool) {
+	app, err := t.check(req.Context(), user, r, pin)
 	switch {
 	case err == nil:
 		if r.GetUpstream().GetServiceEndpoint() != nil {
@@ -480,7 +525,7 @@ func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string
 		}
 		return app, true
 	case errors.Is(err, ErrNoAppAccess):
-		writeAppError(w, http.StatusNotFound, "no_access", "This app doesn't exist, or you don't have access to it.")
+		writeNoAppAccess(w)
 	case errors.Is(err, ErrBuildGone):
 		writeAppError(w, http.StatusConflict, "build_not_available", "This build of the app isn't available any more.")
 	case errors.Is(err, domain.ErrUnreachable):
@@ -528,6 +573,10 @@ func writeRedeemError(w http.ResponseWriter, err error) {
 func writeDuplicateCookie(w http.ResponseWriter) {
 	writeAppError(w, http.StatusBadRequest, "invalid_request",
 		"The browser sent more than one session for this app. Clear the cookies of this site, then open the app again from WorkFort.")
+}
+
+func writeNoAppAccess(w http.ResponseWriter) {
+	writeAppError(w, http.StatusNotFound, "no_access", "This app doesn't exist, or you don't have access to it.")
 }
 
 func writeAppError(w http.ResponseWriter, status int, code, message string) {

@@ -49,7 +49,8 @@ type Config struct {
 	Binds     Binds
 	Bundles   *Bundles
 	Validator domain.TokenValidator
-	// Projects says who may use authenticated routes. Nil lets nobody.
+	// Projects says who may use authenticated routes, and open test builds on
+	// ticket routes. Nil lets nobody.
 	Projects domain.ProjectAccess
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
@@ -89,6 +90,9 @@ func New(cfg Config) *Registry {
 		if p != 0 {
 			reserved[p] = true
 		}
+	}
+	if cfg.Tickets != nil {
+		cfg.Tickets.projects = cfg.Projects
 	}
 	return &Registry{
 		reserved: reserved,
