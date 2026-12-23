@@ -11,7 +11,7 @@ import (
 
 	"github.com/charmbracelet/log"
 
-	"github.com/Work-Fort/Pylon/internal/arcade"
+	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
@@ -32,8 +32,8 @@ type ServerConfig struct {
 	Version string
 	// DB is pinged by the GET /v1/health database check. Optional.
 	DB Pinger
-	// Games enables starting games from Arcade. Optional.
-	Games *arcade.Launcher
+	// Apps enables launching apps on origins of their own. Optional.
+	Apps *applaunch.Launcher
 	// Routes enables the route API (pylon.v1 route.proto). Needs Admin.
 	// Optional.
 	Routes *routes.Registry
@@ -79,8 +79,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 
 	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
-	if cfg.Games != nil {
-		mux.HandleFunc("POST /api/arcade/launch", handleGameLaunch(cfg.Games))
+	if cfg.Apps != nil {
+		mux.HandleFunc("POST /api/apps/launch", handleAppLaunch(cfg.Apps))
+		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Apps))
 	}
 
 	return mux

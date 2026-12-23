@@ -90,22 +90,22 @@ CREATE TABLE IF NOT EXISTS local_refresh_tokens (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS local_refresh_tokens_family ON local_refresh_tokens (family);
-CREATE TABLE IF NOT EXISTS game_hosts (
-	label      TEXT PRIMARY KEY, -- DNS label of the address
-	player     TEXT NOT NULL,
-	project_id TEXT NOT NULL,
-	game_id    TEXT NOT NULL,
-	digest     TEXT NOT NULL,
-	slot_id    TEXT NOT NULL,
-	created_at TEXT NOT NULL,
-	UNIQUE (player, project_id, game_id, digest, slot_id)
+CREATE TABLE IF NOT EXISTS app_launch_origins (
+	label       TEXT PRIMARY KEY, -- DNS label of the address
+	user        TEXT NOT NULL,
+	project_id  TEXT NOT NULL,
+	app_id      TEXT NOT NULL,
+	digest      TEXT NOT NULL,
+	instance_id TEXT NOT NULL,
+	created_at  TEXT NOT NULL,
+	UNIQUE (user, project_id, app_id, digest, instance_id)
 );
-CREATE TABLE IF NOT EXISTS game_tickets (
+CREATE TABLE IF NOT EXISTS app_launch_tickets (
 	ticket_hash TEXT PRIMARY KEY,
 	label       TEXT NOT NULL,
 	expires_at  INTEGER NOT NULL -- Unix milliseconds
 );
-CREATE INDEX IF NOT EXISTS game_tickets_expires_at ON game_tickets (expires_at);
+CREATE INDEX IF NOT EXISTS app_launch_tickets_expires_at ON app_launch_tickets (expires_at);
 CREATE TABLE IF NOT EXISTS routes (
 	id         TEXT PRIMARY KEY,
 	project_id TEXT NOT NULL,

@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
-	"github.com/Work-Fort/Pylon/internal/arcade"
+	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -50,24 +50,50 @@ type runOptions struct {
 	probeTimeout  string
 	metricsAddr   string
 
-	localAuth      bool
-	dbPath         string
-	bootstrapAdmin string
-	mtlsPort       int
-	mtlsAddr       string
-	mtlsCert       string
-	mtlsKey        string
-	mtlsCACert     string
-	mtlsSANSuffix  string
-	gamesDomain    string
-	routeAddrs     string
-	bundleDir      string
-	routePolicies  string
-	routeCertDir   string
-	hiveURL        string
-	hiveCert       string
-	hiveKey        string
-	hiveCACert     string
+	localAuth       bool
+	dbPath          string
+	bootstrapAdmin  string
+	mtlsPort        int
+	mtlsAddr        string
+	mtlsCert        string
+	mtlsKey         string
+	mtlsCACert      string
+	mtlsSANSuffix   string
+	appOriginDomain string
+	routeAddrs      string
+	bundleDir       string
+	routePolicies   string
+	routeCertDir    string
+	hiveURL         string
+	hiveCert        string
+	hiveKey         string
+	hiveCACert      string
+}
+
+const (
+	originFlag           = "app-origin-domain"
+	deprecatedOriginFlag = "games-domain"
+)
+
+// resolveAppOriginDomain returns the app origin domain from, in this order, the
+// flags and then the environment or config file, each under the current name
+// before the deprecated one. It warns when the deprecated name is set.
+func resolveAppOriginDomain(flags *pflag.FlagSet) string {
+	if flags.Changed(deprecatedOriginFlag) || viper.GetString(deprecatedOriginFlag) != "" {
+		log.Warn("--games-domain (PYLON_GAMES_DOMAIN, games-domain) is deprecated; use --app-origin-domain (PYLON_APP_ORIGIN_DOMAIN, app-origin-domain)")
+	}
+	names := []string{originFlag, deprecatedOriginFlag}
+	for _, name := range names {
+		if flags.Changed(name) {
+			return flags.Lookup(name).Value.String()
+		}
+	}
+	for _, name := range names {
+		if v := viper.GetString(name); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func NewCmd() *cobra.Command {
@@ -133,7 +159,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsKey, "mtls-key")
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
-			fromViper(&opts.gamesDomain, "games-domain")
+			opts.appOriginDomain = resolveAppOriginDomain(cmd.Flags())
 			fromViper(&opts.routeAddrs, "route-private-addrs")
 			fromViper(&opts.bundleDir, "bundle-dir")
 			fromViper(&opts.routePolicies, "route-network-policies")
@@ -198,7 +224,11 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.mtlsKey, "mtls-key", "", "PEM server key for the mTLS listener")
 	cmd.Flags().StringVar(&opts.mtlsCACert, "mtls-ca-cert", "", "PEM CA bundle that client certificates must chain to (alias --mtls-client-ca)")
 	cmd.Flags().StringVar(&opts.mtlsSANSuffix, "mtls-san-suffix", "", "Required DNS SAN suffix of client certificates, e.g. .agents.example.com (default: identify by common name)")
-	cmd.Flags().StringVar(&opts.gamesDomain, "games-domain", "", "Domain of its own for the addresses of Arcade games, unrelated to every other host of the fort, e.g. games.example (empty disables)")
+	cmd.Flags().StringVar(&opts.appOriginDomain, originFlag, "", "Domain of its own for the origins of launched apps, unrelated to every other host of the fort, e.g. apps.example (empty disables)")
+	cmd.Flags().String(deprecatedOriginFlag, "", "Deprecated alias of --app-origin-domain")
+	if err := cmd.Flags().MarkHidden(deprecatedOriginFlag); err != nil {
+		panic(err) // the flag is defined above
+	}
 
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
 		switch name {
@@ -321,11 +351,11 @@ func projectAccess(ctx context.Context, opts runOptions, admins []domain.Princip
 	return nil, nil
 }
 
-// newLauncher returns nil when gamesDomain is empty. Otherwise it checks the
+// newLauncher returns nil when originDomain is empty. Otherwise it checks the
 // domain against every URL the fort is configured with, including the startup
 // services, which a seeded database ignores.
-func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, gamesDomain, issuerURL string) (*arcade.Launcher, error) {
-	if gamesDomain == "" {
+func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, originDomain, issuerURL string) (*applaunch.Launcher, error) {
+	if originDomain == "" {
 		return nil, nil
 	}
 	urls := []string{issuerURL}
@@ -340,15 +370,15 @@ func newLauncher(ctx context.Context, store domain.Store, services []config.Serv
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
 	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
-	if err := arcade.CheckDomain(gamesDomain, urls); err != nil {
-		return nil, fmt.Errorf("--games-domain %q %w", gamesDomain, err)
+	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
+		return nil, fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
 	}
-	// The access check arrives with serving game files. Until then New refuses,
-	// so games can't be switched on without one.
-	var access domain.GameAccess
-	launcher, err := arcade.New(gamesDomain, store, access, nil)
+	// The access check arrives with serving app files. Until then New refuses,
+	// so apps can't be switched on without one.
+	var access domain.AppAccess
+	launcher, err := applaunch.New(originDomain, store, access, nil)
 	if err != nil {
-		return nil, fmt.Errorf("--games-domain: %w", err)
+		return nil, fmt.Errorf("--app-origin-domain: %w", err)
 	}
 	return launcher, nil
 }
@@ -412,7 +442,7 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
-	games, err := newLauncher(daemonCtx, store, services, opts.gamesDomain, auth.discovery.IssuerURL)
+	apps, err := newLauncher(daemonCtx, store, services, opts.appOriginDomain, auth.discovery.IssuerURL)
 	if err != nil {
 		return err
 	}
@@ -488,7 +518,7 @@ func run(opts runOptions) error {
 		Admin:     admin,
 		Version:   opts.version,
 		DB:        store,
-		Games:     games,
+		Apps:      apps,
 		Routes:    routeRegistry,
 		Projects:  projects,
 	}

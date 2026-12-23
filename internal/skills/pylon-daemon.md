@@ -40,7 +40,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
-| `--games-domain` | | Domain for the addresses of Arcade games; empty disables. Must be unrelated to every other host of the fort. Startup is refused in this version: the access check it needs is not included yet. |
+| `--app-origin-domain` | | Domain for the origins of launched apps; empty disables. `--games-domain` is a deprecated alias. Must be unrelated to every other host of the fort. Startup is refused in this version: the access check it needs is not included yet. |
 | `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--route-network-policies` | | Network access policies TCP, TLS and UDP routes name in `access.policy_ref`, as `ref=cidr\|cidr,ref2=cidr` (a bare IP is one address). A route naming a policy not listed here is `failed`. |
 | `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files for TLS `terminate` routes. Without a certificate those routes stay `pending`. |

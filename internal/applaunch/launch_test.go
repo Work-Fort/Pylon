@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package arcade_test
+package applaunch_test
 
 import (
 	"context"
@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Work-Fort/Pylon/internal/arcade"
+	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 )
 
-const gamesDomain = "games.example"
+const originDomain = "apps.example"
 
 // fakeAccess answers every check with err.
 type fakeAccess struct{ err error }
 
-func (f *fakeAccess) CheckGame(context.Context, string, domain.GameBuild) (domain.GameInfo, error) {
-	return domain.GameInfo{}, f.err
+func (f *fakeAccess) CheckApp(context.Context, string, domain.AppBuild) (domain.AppInfo, error) {
+	return domain.AppInfo{}, f.err
 }
 
 type clock struct{ t time.Time }
@@ -40,48 +40,48 @@ func openStore(t *testing.T, path string) domain.Store {
 	return store
 }
 
-func newLauncher(t *testing.T, store domain.GameStore, access domain.GameAccess, c *clock) *arcade.Launcher {
+func newLauncher(t *testing.T, store domain.AppLaunchStore, access domain.AppAccess, c *clock) *applaunch.Launcher {
 	t.Helper()
-	l, err := arcade.New(gamesDomain, store, access, c.now)
+	l, err := applaunch.New(originDomain, store, access, c.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return l
 }
 
-func fixture(t *testing.T) (*arcade.Launcher, *fakeAccess, *clock) {
+func fixture(t *testing.T) (*applaunch.Launcher, *fakeAccess, *clock) {
 	t.Helper()
 	access, c := &fakeAccess{}, &clock{time.Unix(1_800_000_000, 0)}
 	return newLauncher(t, openStore(t, filepath.Join(t.TempDir(), "p.db")), access, c), access, c
 }
 
-func session(player string) domain.GameSession {
-	return domain.GameSession{
-		Player: player,
-		Build:  domain.GameBuild{ProjectID: "prj", GameID: "game", Digest: strings.Repeat("a", 64)},
-		SlotID: "slot",
+func session(user string) domain.AppSession {
+	return domain.AppSession{
+		User:       user,
+		Build:      domain.AppBuild{ProjectID: "prj", AppID: "app", Digest: strings.Repeat("a", 64)},
+		InstanceID: "instance",
 	}
 }
 
 // launch returns the host and the ticket of a new launch.
-func launch(t *testing.T, l *arcade.Launcher, s domain.GameSession) (host, ticket string) {
+func launch(t *testing.T, l *applaunch.Launcher, s domain.AppSession) (host, ticket string) {
 	t.Helper()
 	got, err := l.Launch(context.Background(), s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := url.Parse(got.URL)
+	u, err := url.Parse(got.URL("/page/"))
 	if err != nil {
 		t.Fatal("launch URL is not a URL")
 	}
-	if u.Scheme != "https" || u.Path != "/" || u.RawQuery != "" || u.User != nil || u.Fragment == "" {
-		t.Fatal("launch URL must be https://<host>/#<ticket>")
+	if u.Scheme != "https" || u.Path != "/page/" || u.RawQuery != "" || u.User != nil || u.Fragment == "" {
+		t.Fatal("launch URL must be https://<host>/page/#<ticket>")
 	}
 	return u.Host, u.Fragment
 }
 
 func TestNewNeedsAccessCheck(t *testing.T) {
-	if _, err := arcade.New(gamesDomain, nil, nil, nil); err == nil {
+	if _, err := applaunch.New(originDomain, nil, nil, nil); err == nil {
 		t.Fatal("a launcher without an access check was created")
 	}
 }
@@ -91,7 +91,7 @@ func TestRedeemOnce(t *testing.T) {
 	ctx := context.Background()
 	host, ticket := launch(t, l, session("alice"))
 
-	if !regexp.MustCompile(`^[a-z2-7]{32}\.games\.example$`).MatchString(host) {
+	if !regexp.MustCompile(`^[a-z2-7]{32}\.apps\.example$`).MatchString(host) {
 		t.Fatalf("host = %q", host)
 	}
 	got, err := l.Redeem(ctx, host, ticket)
@@ -108,9 +108,9 @@ func TestRedeemOnlyOnItsHost(t *testing.T) {
 	ctx := context.Background()
 	host, ticket := launch(t, l, session("alice"))
 	other, _ := launch(t, l, session("bob"))
-	label := strings.TrimSuffix(host, "."+gamesDomain)
+	label := strings.TrimSuffix(host, "."+originDomain)
 
-	for _, h := range []string{other, label, label + ".evilgames.example", gamesDomain, ""} {
+	for _, h := range []string{other, label, label + ".evilapps.example", originDomain, ""} {
 		if _, err := l.Redeem(ctx, h, ticket); !errors.Is(err, domain.ErrTicketInvalid) {
 			t.Errorf("redeem on %q = %v, want ErrTicketInvalid", h, err)
 		}
@@ -144,7 +144,7 @@ func TestTicketExpires(t *testing.T) {
 func TestSimultaneousRedeem(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "p.db")
 	c := &clock{time.Unix(1_800_000_000, 0)}
-	launchers := []*arcade.Launcher{
+	launchers := []*applaunch.Launcher{
 		newLauncher(t, openStore(t, path), &fakeAccess{}, c),
 		newLauncher(t, openStore(t, path), &fakeAccess{}, c),
 	}
@@ -188,12 +188,12 @@ func TestAddresses(t *testing.T) {
 		t.Errorf("reopening gave %q, then %q", first, again)
 	}
 	seen := map[string]string{first: "alice"}
-	for name, change := range map[string]func(*domain.GameSession){
-		"player":  func(s *domain.GameSession) { s.Player = "bob" },
-		"project": func(s *domain.GameSession) { s.Build.ProjectID = "other" },
-		"game":    func(s *domain.GameSession) { s.Build.GameID = "other" },
-		"digest":  func(s *domain.GameSession) { s.Build.Digest = strings.Repeat("b", 64) },
-		"slot":    func(s *domain.GameSession) { s.SlotID = "other" },
+	for name, change := range map[string]func(*domain.AppSession){
+		"user":     func(s *domain.AppSession) { s.User = "bob" },
+		"project":  func(s *domain.AppSession) { s.Build.ProjectID = "other" },
+		"app":      func(s *domain.AppSession) { s.Build.AppID = "other" },
+		"digest":   func(s *domain.AppSession) { s.Build.Digest = strings.Repeat("b", 64) },
+		"instance": func(s *domain.AppSession) { s.InstanceID = "other" },
 	} {
 		s := base
 		change(&s)
@@ -210,21 +210,21 @@ func TestAddresses(t *testing.T) {
 
 func TestNoTicketWithoutAccess(t *testing.T) {
 	l, access, _ := fixture(t)
-	for _, want := range []error{domain.ErrNoGameAccess, domain.ErrBuildNotAvailable, domain.ErrUnreachable, errors.New("other")} {
+	for _, want := range []error{domain.ErrNoAppAccess, domain.ErrBuildNotAvailable, domain.ErrUnreachable, errors.New("other")} {
 		access.err = want
-		if got, err := l.Launch(context.Background(), session("alice")); !errors.Is(err, want) || got != (arcade.Launch{}) {
+		if got, err := l.Launch(context.Background(), session("alice")); !errors.Is(err, want) || got != (applaunch.Launch{}) {
 			t.Errorf("launch = %v, want %v and no launch", err, want)
 		}
 	}
 }
 
-func TestRateLimitPerPlayer(t *testing.T) {
+func TestRateLimitPerUser(t *testing.T) {
 	l, _, c := fixture(t)
 	ctx := context.Background()
 	for range 10 {
 		launch(t, l, session("alice"))
 	}
-	if _, err := l.Launch(ctx, session("alice")); !errors.Is(err, arcade.ErrRateLimited) {
+	if _, err := l.Launch(ctx, session("alice")); !errors.Is(err, applaunch.ErrRateLimited) {
 		t.Fatalf("launch 11 = %v, want ErrRateLimited", err)
 	}
 	launch(t, l, session("bob"))
