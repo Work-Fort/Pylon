@@ -62,6 +62,8 @@ type runOptions struct {
 	gamesDomain    string
 	routeAddrs     string
 	bundleDir      string
+	routePolicies  string
+	routeCertDir   string
 	hiveURL        string
 	hiveCert       string
 	hiveKey        string
@@ -134,6 +136,8 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.gamesDomain, "games-domain")
 			fromViper(&opts.routeAddrs, "route-private-addrs")
 			fromViper(&opts.bundleDir, "bundle-dir")
+			fromViper(&opts.routePolicies, "route-network-policies")
+			fromViper(&opts.routeCertDir, "route-cert-dir")
 			fromViper(&opts.hiveURL, "hive-url")
 			fromViper(&opts.hiveCert, "hive-cert")
 			fromViper(&opts.hiveKey, "hive-key")
@@ -177,6 +181,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
+	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Network access policies tcp, tls and udp routes may name, as ref=cidr|cidr,ref2=cidr (empty serves no raw socket route)")
+	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates for tls terminate routes, as <host>.crt and <host>.key (empty leaves them pending)")
 	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes)")
 	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
@@ -436,6 +442,10 @@ func run(opts runOptions) error {
 	if err != nil {
 		return fmt.Errorf("--route-private-addrs: %w", err)
 	}
+	policies, err := routes.ParseNetworkPolicies(opts.routePolicies)
+	if err != nil {
+		return fmt.Errorf("--route-network-policies: %w", err)
+	}
 	mtlsAddr := opts.mtlsAddr
 	if mtlsAddr == "" && opts.mtlsPort > 0 {
 		mtlsAddr = net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
@@ -459,6 +469,9 @@ func run(opts runOptions) error {
 		Bundles:   routes.NewBundles(opts.bundleDir),
 		Validator: auth.validator,
 		Projects:  projects,
+		Policies:  policies,
+
+		Certificates: routes.CertDir(opts.routeCertDir),
 	})
 	if err := routeRegistry.Load(daemonCtx); err != nil {
 		return fmt.Errorf("load routes: %w", err)

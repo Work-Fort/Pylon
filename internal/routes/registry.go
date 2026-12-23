@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,10 +30,12 @@ const (
 // Registry stores routes and endpoints and keeps the listeners serving the
 // active routes.
 type Registry struct {
-	store domain.RouteStore
-	binds Binds
-	plane *plane
-	now   func() time.Time
+	store    domain.RouteStore
+	binds    Binds
+	policies NetworkPolicies
+	certs    func(host string) (*tls.Certificate, error)
+	plane    *plane
+	now      func() time.Time
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 
@@ -50,6 +53,12 @@ type Config struct {
 	Projects domain.ProjectAccess
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
+	// Policies are the network access policies tcp, tls and udp routes may
+	// name. A route naming an unknown policy isn't served.
+	Policies NetworkPolicies
+	// Certificates returns the certificate a tls terminate route serves for
+	// its SNI host. Nil leaves those routes pending.
+	Certificates func(host string) (*tls.Certificate, error)
 }
 
 // Caller is what the caller of a Registry method may do. The zero value may
@@ -81,6 +90,8 @@ func New(cfg Config) *Registry {
 		reserved: reserved,
 		store:    cfg.Store,
 		binds:    cfg.Binds,
+		policies: cfg.Policies,
+		certs:    cfg.Certificates,
 		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles),
 		now:      func() time.Time { return time.Now().UTC() },
 		status:   map[string]*pylonv1.RouteStatus{},
@@ -400,6 +411,9 @@ func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, er
 	if err != nil {
 		return nil, fmt.Errorf("endpoint %s: %w", id, err)
 	}
+	if !slices.Contains(EndpointSchemes(r.GetListener().GetProtocol()), u.Scheme) {
+		return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint's protocol doesn't fit a " + protoName(r.GetListener().GetProtocol()) + " listener.", Field: "route.upstream.service_endpoint.endpoint_id"}
+	}
 	return u, nil
 }
 
@@ -416,12 +430,36 @@ func (g *Registry) reload(ctx context.Context) error {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
 			continue
 		}
-		if r.GetListener().GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP {
+		l := r.GetListener()
+		if l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS {
 			status[r.GetId()] = &pylonv1.RouteStatus{
 				State:   pylonv1.RouteState_ROUTE_STATE_PENDING,
-				Message: "This Pylon doesn't serve " + protoName(r.GetListener().GetProtocol()) + " routes yet.",
+				Message: "This Pylon doesn't serve " + protoName(l.GetProtocol()) + " routes yet.",
 			}
 			continue
+		}
+		t := target{route: r}
+		if !isHTTP(l.GetProtocol()) {
+			networks, ok := g.policies[r.GetAccess().GetPolicyRef()]
+			if !ok {
+				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED,
+					Message: "Network policy " + r.GetAccess().GetPolicyRef() + " isn't configured on this Pylon."}
+				continue
+			}
+			t.networks = networks
+		}
+		if l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE {
+			var cert *tls.Certificate
+			var cerr error = errors.New("no certificate source")
+			if g.certs != nil {
+				cert, cerr = g.certs(l.GetMatch().GetHost())
+			}
+			if cerr != nil || cert == nil {
+				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_PENDING,
+					Message: "Waiting for a certificate for " + l.GetMatch().GetHost() + "."}
+				continue
+			}
+			t.cert = cert
 		}
 		if rerr := ReservedConflict(r, g.reserved); rerr != nil {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
@@ -442,7 +480,8 @@ func (g *Registry) reload(ctx context.Context) error {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
 			continue
 		}
-		targets = append(targets, target{route: r, addresses: addrs, endpoint: u})
+		t.addresses, t.endpoint = addrs, u
+		targets = append(targets, t)
 		status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_ACTIVE}
 	}
 	for id, msg := range g.plane.apply(targets) {
@@ -542,4 +581,18 @@ func randomHex(n int) string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
+}
+
+// EndpointSchemes are the endpoint URL schemes a listener protocol can send
+// to: http and https endpoints for http listeners, tcp and tls for tcp and
+// tls listeners, udp for udp.
+func EndpointSchemes(p pylonv1.RouteProtocol) []string {
+	switch {
+	case isHTTP(p):
+		return []string{"http", "https"}
+	case p == pylonv1.RouteProtocol_ROUTE_PROTOCOL_UDP:
+		return []string{"udp"}
+	default:
+		return []string{"tcp", "tls"}
+	}
 }

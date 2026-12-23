@@ -101,6 +101,8 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 
 	call(t, hc, root, "POST", base+"/api/admin/endpoints",
 		`{"id":"ep_svc","project_id":"prj_svc","url":"`+backend.URL+`"}`, http.StatusCreated)
+	call(t, hc, root, "POST", base+"/api/admin/endpoints",
+		`{"id":"ep_raw","project_id":"prj_svc","url":"tcp://127.0.0.1:1"}`, http.StatusCreated)
 
 	svc := `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":` + port +
 		`,"match":{"host":"svc.test"}},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},` +
@@ -178,10 +180,10 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 		}{
 			"same host and path": {svc, http.StatusConflict, "listener_conflict"},
 			"raw tcp on the port": {`{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_TCP","port":` + port +
-				`},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol_x"}}}`,
+				`},"upstream":{"service_endpoint":{"endpoint_id":"ep_raw"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol_x"}}}`,
 				http.StatusConflict, "listener_conflict"},
 			"specific address under a wildcard": {`{"route":{"project_id":"prj_svc","listener":{"bind":{"address":"127.0.0.1"},"protocol":"ROUTE_PROTOCOL_TCP","port":` + port +
-				`},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol_x"}}}`,
+				`},"upstream":{"service_endpoint":{"endpoint_id":"ep_raw"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"pol_x"}}}`,
 				http.StatusConflict, "listener_conflict"},
 			"public bind": {`{"route":{"project_id":"prj_svc","listener":{"bind":{"address":"8.8.8.8"},"protocol":"ROUTE_PROTOCOL_HTTP","port":` + port +
 				`,"match":{"host":"x.test"}},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`,
