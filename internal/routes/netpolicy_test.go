@@ -75,7 +75,7 @@ func TestManageNetworkPolicies(t *testing.T) {
 
 	// Members of a project aren't enough.
 	member := Caller{Project: func(string) bool { return true }}
-	_, err = g.ListNetworkPolicies(ctx, member)
+	_, _, err = g.ListNetworkPolicies(ctx, 0, "", member)
 	wantCode(t, err, CodeForbidden)
 	_, err = g.GetNetworkPolicy(ctx, "lab", member)
 	wantCode(t, err, CodeForbidden)
@@ -89,7 +89,7 @@ func TestManageNetworkPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, g.DeleteNetworkPolicy(ctx, "lab", operator), CodeNotFound)
-	if list, err := g.ListNetworkPolicies(ctx, operator); err != nil || len(list) != 0 {
+	if list, _, err := g.ListNetworkPolicies(ctx, 0, "", operator); err != nil || len(list) != 0 {
 		t.Fatalf("list after delete: %v %v", list, err)
 	}
 }

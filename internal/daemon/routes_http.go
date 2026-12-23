@@ -23,10 +23,11 @@ const maxRouteBody = 64 << 10
 
 var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// registerRoutes adds the pylon.v1 route API and the endpoint registry.
+// registerRoutes adds the pylon.v1 route and network policy APIs and the
+// endpoint registry.
 // Callers manage the routes of the projects their Hive teams own, and list
 // those projects' endpoints. Operators manage all routes, and only they change
-// endpoints. Setting open access needs super_admin, the explicit grant the
+// endpoints and see or change network policies. Setting open access needs super_admin, the explicit grant the
 // contract asks for.
 func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, projects domain.ProjectAccess) {
 	h := &routeAPI{admin: a, reg: reg, projects: projects}
@@ -36,6 +37,12 @@ func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, project
 	mux.HandleFunc("GET /v1/routes/{id}", h.as(h.get))
 	mux.HandleFunc("PATCH /v1/routes/{id}", h.as(h.update))
 	mux.HandleFunc("DELETE /v1/routes/{id}", h.as(h.delete))
+
+	mux.HandleFunc("POST /v1/network-policies", h.as(h.createPolicy))
+	mux.HandleFunc("GET /v1/network-policies", h.as(h.listPolicies))
+	mux.HandleFunc("GET /v1/network-policies/{name}", h.as(h.getPolicy))
+	mux.HandleFunc("PATCH /v1/network-policies/{name}", h.as(h.updatePolicy))
+	mux.HandleFunc("DELETE /v1/network-policies/{name}", h.as(h.deletePolicy))
 
 	mux.HandleFunc("GET /api/admin/endpoints", h.as(h.listEndpoints))
 	mux.HandleFunc("POST /api/admin/endpoints", h.as(h.createEndpoint))
@@ -91,15 +98,12 @@ func (h *routeAPI) get(w http.ResponseWriter, r *http.Request, c routes.Caller) 
 
 func (h *routeAPI) list(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	q := r.URL.Query()
-	var limit uint64
-	if s := q.Get("limit"); s != "" {
-		var err error
-		if limit, err = strconv.ParseUint(s, 10, 32); err != nil {
-			writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "limit must be a number.", Field: "limit"})
-			return
-		}
+	limit, ok := pageLimit(q)
+	if !ok {
+		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "limit must be a number.", Field: "limit"})
+		return
 	}
-	list, next, err := h.reg.List(r.Context(), q.Get("project_id"), uint32(limit), q.Get("page_token"), c)
+	list, next, err := h.reg.List(r.Context(), q.Get("project_id"), limit, q.Get("page_token"), c)
 	if err != nil {
 		writeRouteErr(w, err)
 		return
@@ -192,16 +196,35 @@ func writeEndpointErr(w http.ResponseWriter, err error) {
 }
 
 func readProto(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRouteBody))
-	if err != nil {
-		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "The request could not be read."})
-		return false
-	}
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, m); err != nil {
-		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "The request is not valid JSON for this call."})
+	if msg := decodeProto(w, r, m); msg != "" {
+		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: msg})
 		return false
 	}
 	return true
+}
+
+// decodeProto reads the request body into m. If it can't, it returns what to
+// tell the caller.
+func decodeProto(w http.ResponseWriter, r *http.Request, m proto.Message) string {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRouteBody))
+	if err != nil {
+		return "The request could not be read."
+	}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, m); err != nil {
+		return "The request is not valid JSON for this call."
+	}
+	return ""
+}
+
+// pageLimit reads the limit of a list call; none means zero. It reports false
+// when it isn't a number.
+func pageLimit(q url.Values) (uint32, bool) {
+	s := q.Get("limit")
+	if s == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseUint(s, 10, 32)
+	return uint32(n), err == nil
 }
 
 var routeStatus = map[string]int{

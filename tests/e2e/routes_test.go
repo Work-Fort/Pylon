@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -358,5 +359,57 @@ func TestRoutes_ProjectMembersManageTheirRoutes(t *testing.T) {
 			}
 			call(t, c.hc, c.token, "DELETE", c.base+"/v1/routes/"+made.Route.ID, "", http.StatusOK)
 		})
+	}
+}
+
+// The flag's policies are imported, and a change through the API closes the
+// open connections it no longer allows.
+func TestRoutes_NetworkPolicyUpdateClosesConnection(t *testing.T) {
+	backend, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	go func() {
+		for {
+			c, err := backend.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				io.Copy(c, c)
+			}()
+		}
+	}()
+
+	d := startDaemon(t, harness.WithArgs("--bootstrap-admin", "root", "--route-network-policies", "lab=127.0.0.0/8"))
+	defer d.StopFatal(t)
+	base, root := "http://"+d.Addr(), d.SignJWT("1", "root", "Root")
+	listen := freeAddr(t)
+	_, port, _ := net.SplitHostPort(listen)
+	call(t, http.DefaultClient, root, "POST", base+"/api/admin/endpoints",
+		`{"id":"ep_tcp","project_id":"prj","url":"tcp://`+backend.Addr().String()+`"}`, http.StatusCreated)
+	call(t, http.DefaultClient, root, "POST", base+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_TCP","port":`+port+
+		`},"upstream":{"service_endpoint":{"endpoint_id":"ep_tcp"}},"access":{"mode":"ROUTE_ACCESS_MODE_NETWORK_POLICY","policy_ref":"lab"}}}`, http.StatusCreated)
+
+	c, err := net.DialTimeout("tcp", listen, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(c, make([]byte, 1)); err != nil {
+		t.Fatalf("connection the policy allows: %v", err)
+	}
+
+	call(t, http.DefaultClient, root, "PATCH", base+"/v1/network-policies/lab", `{"source_cidrs":["10.0.0.0/8"],"base_revision":1}`, http.StatusOK)
+	_, err = c.Read(make([]byte, 1))
+	var ne net.Error
+	if err == nil || errors.As(err, &ne) && ne.Timeout() {
+		t.Fatalf("the connection stayed open after the policy stopped allowing it: %v", err)
 	}
 }

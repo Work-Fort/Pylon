@@ -134,7 +134,7 @@ type RouteStore interface {
 	// while a route names it.
 	DeleteEndpoint(ctx context.Context, id string) error
 
-	// ListNetworkPolicies returns every network policy by name.
+	// ListNetworkPolicies returns every network policy, newest first.
 	ListNetworkPolicies(ctx context.Context) ([]NetworkPolicy, error)
 	// GetNetworkPolicy returns ErrNotFound for an unknown name.
 	GetNetworkPolicy(ctx context.Context, name string) (NetworkPolicy, error)

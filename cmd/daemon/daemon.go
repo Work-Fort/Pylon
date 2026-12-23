@@ -440,9 +440,9 @@ func importNetworkPolicies(ctx context.Context, store domain.RouteStore, flag st
 		return fmt.Errorf("--route-network-policies: %w", err)
 	}
 	if imported {
-		log.Warn("--route-network-policies is deprecated: imported its network policies into the database; later starts ignore it")
+		log.Warn("--route-network-policies is deprecated: imported its network policies into the database; later starts ignore it, so change them with /v1/network-policies")
 	} else {
-		log.Warn("--route-network-policies is deprecated and ignored: network policies are kept in the database")
+		log.Warn("--route-network-policies is deprecated and ignored: network policies are kept in the database; change them with /v1/network-policies")
 	}
 	return nil
 }

@@ -86,16 +86,16 @@ func parseNetwork(s string) (netip.Prefix, bool) {
 	return netip.PrefixFrom(a, a.BitLen()), true
 }
 
-// policyNetworks reads the source CIDRs of an API request.
-func policyNetworks(cidrs []string) ([]netip.Prefix, error) {
+// policyNetworks reads the source CIDRs of an API request. Errors name field.
+func policyNetworks(field string, cidrs []string) ([]netip.Prefix, error) {
 	if len(cidrs) == 0 {
-		return nil, invalidPolicy("source_cidrs", "A policy needs at least one source network.")
+		return nil, invalidPolicy(field, "A policy needs at least one source network.")
 	}
 	out := make([]netip.Prefix, 0, len(cidrs))
 	for i, s := range cidrs {
 		p, ok := parseNetwork(s)
 		if !ok {
-			return nil, invalidPolicy(fmt.Sprintf("source_cidrs[%d]", i), "This is not a CIDR or IP address.")
+			return nil, invalidPolicy(fmt.Sprintf("%s[%d]", field, i), "This is not a CIDR or IP address.")
 		}
 		out = append(out, p)
 	}
@@ -114,12 +114,22 @@ func policyNotFound() *Error {
 	return &Error{Code: CodeNotFound, Message: "No such network policy."}
 }
 
-// ListNetworkPolicies returns every policy by name. Only operators may.
-func (g *Registry) ListNetworkPolicies(ctx context.Context, c Caller) ([]domain.NetworkPolicy, error) {
+// ListNetworkPolicies returns one page of the policies, newest first, and the
+// token of the next page. Only operators may.
+func (g *Registry) ListNetworkPolicies(ctx context.Context, limit uint32, pageToken string, c Caller) ([]domain.NetworkPolicy, string, error) {
 	if !c.Operator {
-		return nil, errPolicyOperator()
+		return nil, "", errPolicyOperator()
 	}
-	return g.store.ListNetworkPolicies(ctx)
+	offset, ok := pageOffset(pageToken)
+	if !ok {
+		return nil, "", invalidPolicy("page_token", "page_token is not valid.")
+	}
+	all, err := g.store.ListNetworkPolicies(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	list, next := page(all, offset, limit)
+	return list, next, nil
 }
 
 // GetNetworkPolicy returns a policy or a not_found Error. Only operators may.
@@ -141,9 +151,9 @@ func (g *Registry) CreateNetworkPolicy(ctx context.Context, name string, cidrs [
 		return domain.NetworkPolicy{}, errPolicyOperator()
 	}
 	if !policyName.MatchString(name) {
-		return domain.NetworkPolicy{}, invalidPolicy("name", "name must be 1 to 128 letters, digits, '.', '_' or '-', and start with a letter or digit.")
+		return domain.NetworkPolicy{}, invalidPolicy("policy.name", "name must be 1 to 128 letters, digits, '.', '_' or '-', and start with a letter or digit.")
 	}
-	networks, err := policyNetworks(cidrs)
+	networks, err := policyNetworks("policy.source_cidrs", cidrs)
 	if err != nil {
 		return domain.NetworkPolicy{}, err
 	}
@@ -153,7 +163,7 @@ func (g *Registry) CreateNetworkPolicy(ctx context.Context, name string, cidrs [
 	p := domain.NetworkPolicy{Name: name, Networks: networks, Revision: 1, CreatedAt: ts, UpdatedAt: ts}
 	err = g.store.CreateNetworkPolicy(ctx, p)
 	if errors.Is(err, domain.ErrConflict) {
-		return domain.NetworkPolicy{}, &Error{Code: CodePolicyExists, Message: "A network policy with this name exists.", Field: "name"}
+		return domain.NetworkPolicy{}, &Error{Code: CodePolicyExists, Message: "A network policy with this name exists.", Field: "policy.name"}
 	}
 	if err != nil {
 		return domain.NetworkPolicy{}, err
@@ -169,7 +179,7 @@ func (g *Registry) UpdateNetworkPolicy(ctx context.Context, name string, cidrs [
 	if !c.Operator {
 		return domain.NetworkPolicy{}, errPolicyOperator()
 	}
-	networks, err := policyNetworks(cidrs)
+	networks, err := policyNetworks("source_cidrs", cidrs)
 	if err != nil {
 		return domain.NetworkPolicy{}, err
 	}

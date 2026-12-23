@@ -153,19 +153,10 @@ func (g *Registry) Get(ctx context.Context, id string, c Caller) (*pylonv1.Route
 
 // List returns one page of the routes the caller may manage, newest first.
 func (g *Registry) List(ctx context.Context, projectID string, limit uint32, pageToken string, c Caller) ([]*pylonv1.Route, string, error) {
-	offset := 0
-	if pageToken != "" {
-		n, err := strconv.Atoi(pageToken)
-		if err != nil || n < 0 {
-			return nil, "", invalid("page_token", "page_token is not valid.")
-		}
-		offset = n
+	offset, ok := pageOffset(pageToken)
+	if !ok {
+		return nil, "", invalid("page_token", "page_token is not valid.")
 	}
-	size := int(limit)
-	if size == 0 {
-		size = defaultPageSize
-	}
-	size = min(size, maxPageSize)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -179,19 +170,36 @@ func (g *Registry) List(ctx context.Context, projectID string, limit uint32, pag
 			match = append(match, r)
 		}
 	}
-	if offset > len(match) {
-		offset = len(match)
-	}
-	end := min(offset+size, len(match))
-	out := make([]*pylonv1.Route, 0, end-offset)
-	for _, r := range match[offset:end] {
+	match, next := page(match, offset, limit)
+	out := make([]*pylonv1.Route, 0, len(match))
+	for _, r := range match {
 		out = append(out, g.output(r))
 	}
-	next := ""
-	if end < len(match) {
-		next = strconv.Itoa(end)
-	}
 	return out, next, nil
+}
+
+// pageOffset reads a page token. It reports false for one page never made.
+func pageOffset(token string) (int, bool) {
+	if token == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(token)
+	return n, err == nil && n >= 0
+}
+
+// page returns at most limit items from offset on, and the token of the next
+// page if there are more.
+func page[T any](all []T, offset int, limit uint32) ([]T, string) {
+	size := defaultPageSize
+	if limit > 0 {
+		size = int(min(limit, maxPageSize))
+	}
+	offset = min(offset, len(all))
+	end := min(offset+size, len(all))
+	if end < len(all) {
+		return all[offset:end], strconv.Itoa(end)
+	}
+	return all[offset:end], ""
 }
 
 // Update replaces a route's listener, upstream, access, display name or

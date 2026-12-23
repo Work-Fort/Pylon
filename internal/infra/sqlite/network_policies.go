@@ -26,9 +26,9 @@ func scanNetworkPolicy(row interface{ Scan(...any) error }) (domain.NetworkPolic
 	return p, nil
 }
 
-// ListNetworkPolicies returns every network policy by name.
+// ListNetworkPolicies returns every network policy, newest first.
 func (s *Store) ListNetworkPolicies(ctx context.Context) ([]domain.NetworkPolicy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+networkPolicyColumns+` FROM route_network_policies ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+networkPolicyColumns+` FROM route_network_policies ORDER BY rowid DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list network policies: %w", err)
 	}
