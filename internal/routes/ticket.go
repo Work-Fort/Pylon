@@ -22,7 +22,6 @@ import (
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -405,7 +404,7 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	}
 	// The parse error may quote the body, and so the ticket: never log it.
 	var in pylonv1.RedeemAppTicketRequest
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, &in); err != nil {
+	if err := wire.Unmarshal(body, &in); err != nil {
 		writeAppError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON.")
 		return
 	}

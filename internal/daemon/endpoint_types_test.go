@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// bodies are the Proto types of an endpoint's JSON bodies. A nil request means
+// that the endpoint reads no JSON body.
+type bodies struct{ request, response proto.Message }
+
+// typedEndpoints lists the endpoints whose bodies have a Proto type. Keys are
+// the registered pattern, or "Receiver.function > handler" for the paths on app
+// hosts that Pylon dispatches by hand.
+var typedEndpoints = map[string]bodies{
+	"GET /api/discovery": {nil, &pylonv1.DiscoveryResponse{}},
+	"GET /api/services":  {nil, &pylonv1.ServiceList{}},
+
+	"POST /v1/routes":        {&pylonv1.CreateRouteRequest{}, &pylonv1.CreateRouteResponse{}},
+	"GET /v1/routes":         {nil, &pylonv1.ListRoutesResponse{}},
+	"GET /v1/routes/{id}":    {nil, &pylonv1.GetRouteResponse{}},
+	"PATCH /v1/routes/{id}":  {&pylonv1.UpdateRouteRequest{}, &pylonv1.UpdateRouteResponse{}},
+	"DELETE /v1/routes/{id}": {nil, &pylonv1.DeleteRouteResponse{}},
+
+	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
+	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
+
+	// Below /.well-known/workfort/app-launch/ and app-state/ on app hosts.
+	"Tickets.serveLaunch > redeem": {&pylonv1.RedeemAppTicketRequest{}, &pylonv1.RedeemAppTicketResponse{}},
+	"stateCall.serve > load":       {&combinev1.LoadAppStateRequest{}, &combinev1.LoadAppStateResponse{}},
+	"stateCall.serve > begin":      {&combinev1.BeginAppStateWriteRequest{}, &combinev1.BeginAppStateWriteResponse{}},
+	"stateCall.serve > complete":   {&combinev1.CompleteAppStateWriteRequest{}, &combinev1.CompleteAppStateWriteResponse{}},
+	"stateCall.serve > upload":     {nil, &combinev1.UploadAppStateFileResponse{}}, // the request is the file
+}
+
+const (
+	noAdminType  = "admin API: Proto has no type yet"
+	noThemeType  = "theme: stored and served as opaque JSON, which common.v1 ThemePayload would restrict"
+	oauthBody    = "local sign-in: the body is defined by OAuth 2.0 and OpenID Connect"
+	notJSON      = "not JSON"
+	superNoMatch = "404 for unknown policy paths"
+)
+
+// untypedEndpoints is the allowlist of endpoints without a Proto type, with
+// the reason. Give a new endpoint a Proto type rather than an entry here.
+var untypedEndpoints = map[string]string{
+	"GET /v1/health": "health report: Proto has no type yet",
+	"GET /metrics":   notJSON,
+
+	"GET /api/admin/services":         noAdminType,
+	"POST /api/admin/services":        noAdminType,
+	"POST /api/admin/services/probe":  noAdminType,
+	"GET /api/admin/services/{id}":    noAdminType,
+	"PUT /api/admin/services/{id}":    noAdminType,
+	"DELETE /api/admin/services/{id}": noAdminType,
+	"GET /api/admin/settings":         noAdminType,
+	"PATCH /api/admin/settings":       noAdminType,
+
+	"GET /api/theme":          noThemeType,
+	"GET /api/admin/theme":    noThemeType,
+	"PUT /api/admin/theme":    noThemeType,
+	"DELETE /api/admin/theme": noThemeType,
+
+	"/api/admin/policy/":                                          superNoMatch,
+	"GET /api/admin/policy/grants":                                noAdminType,
+	"POST /api/admin/policy/grants":                               noAdminType,
+	"DELETE /api/admin/policy/grants/{id}":                        noAdminType,
+	"GET /api/admin/policy/groups":                                noAdminType,
+	"POST /api/admin/policy/groups/{group}/members":               noAdminType,
+	"DELETE /api/admin/policy/groups/{group}/members/{principal}": noAdminType,
+
+	// pylon.v1 EndpointEntry has another shape (endpoint_id, and an address in
+	// place of url), so today's callers couldn't be read with it.
+	"GET /api/admin/endpoints":         "body differs from pylon.v1 EndpointEntry",
+	"POST /api/admin/endpoints":        "body differs from pylon.v1 CreateEndpointRequest",
+	"DELETE /api/admin/endpoints/{id}": "no body",
+
+	"/.well-known/openid-configuration": oauthBody,
+	"/.well-known/jwks.json":            oauthBody,
+	"/oauth2/authorize":                 oauthBody,
+	"/oauth2/token":                     oauthBody,
+
+	"stateCall.serve > download": notJSON,
+}
+
+// dynamicRegistrations are the registrations whose pattern isn't a constant.
+var dynamicRegistrations = map[string]string{
+	"NewServer: mux.Handle(path, h)": "ServerConfig.Public: its map[string]http.Handler literals are scanned instead",
+}
+
+// dispatchers are the functions that pick a handler by path themselves, with
+// the methods they call that aren't endpoints.
+var dispatchers = map[string][]string{
+	"Tickets.serveLaunch": nil,
+	"stateCall.serve":     {"method"},
+}
+
+// TestEndpointsHaveProtoTypes fails when an HTTP endpoint is registered that
+// is neither in typedEndpoints nor in untypedEndpoints.
+func TestEndpointsHaveProtoTypes(t *testing.T) {
+	src := scanSource(t, "../../internal", "../../cmd")
+
+	for key, pos := range src.endpoints {
+		_, typed := typedEndpoints[key]
+		_, untyped := untypedEndpoints[key]
+		switch {
+		case typed && untyped:
+			t.Errorf("%s is listed as both typed and untyped", key)
+		case !typed && !untyped:
+			t.Errorf("%s: endpoint %q has no Proto type: add it to typedEndpoints, or to untypedEndpoints with a reason", pos, key)
+		}
+	}
+	for what, pos := range src.dynamic {
+		if dynamicRegistrations[what] == "" {
+			t.Errorf("%s: can't tell the pattern of %q: use a constant pattern", pos, what)
+		}
+	}
+
+	for key, b := range typedEndpoints {
+		if src.endpoints[key] == "" {
+			t.Errorf("typedEndpoints has %q, which is not registered", key)
+		}
+		if b.response == nil {
+			t.Errorf("%s: typed without a response type", key)
+		}
+		// Readers adopt the generated type first.
+		if b.request != nil && !src.protoTypes[string(b.request.ProtoReflect().Descriptor().Name())] {
+			t.Errorf("%s: no code uses the request type %T", key, b.request)
+		}
+	}
+	for key, reason := range untypedEndpoints {
+		if src.endpoints[key] == "" {
+			t.Errorf("untypedEndpoints has %q, which is not registered", key)
+		}
+		if reason == "" {
+			t.Errorf("%s: untyped without a reason", key)
+		}
+	}
+	for what := range dynamicRegistrations {
+		if src.dynamic[what] == "" {
+			t.Errorf("dynamicRegistrations has %q, which is gone", what)
+		}
+	}
+	for name := range dispatchers {
+		if !src.dispatchers[name] {
+			t.Errorf("dispatchers has %q, which is gone", name)
+		}
+	}
+}
+
+// TestEndpointScanFindsEveryForm checks the scan itself, so that the test above
+// can't pass by finding nothing.
+func TestEndpointScanFindsEveryForm(t *testing.T) {
+	src := newSource()
+	src.scanPackage(t, map[string]string{"a.go": `package p
+const base = "/new"
+func register(mux *http.ServeMux, p string) {
+	mux.HandleFunc("GET /literal", nil)
+	mux.Handle("POST " + base + "/joined", nil)
+	mux.HandleFunc(p, nil)
+	http.HandleFunc("/default-mux", nil)
+}
+func public() map[string]http.Handler { return map[string]http.Handler{other: nil} }
+func (c *stateCall) serve() { if c.method("GET") { c.added() } }
+`, "b.go": `package p
+const other = "/other-file"
+`})
+	for _, want := range []string{"GET /literal", "POST /new/joined", "/default-mux", "/other-file", "stateCall.serve > added"} {
+		if src.endpoints[want] == "" {
+			t.Errorf("did not find %q", want)
+		}
+	}
+	if len(src.endpoints) != 5 {
+		t.Errorf("found %v, want 5 endpoints", src.endpoints)
+	}
+	if src.dynamic["register: mux.HandleFunc(p, nil)"] == "" {
+		t.Errorf("did not report the dynamic pattern: %v", src.dynamic)
+	}
+}
+
+// source is what the scan found, with the position of each finding.
+type source struct {
+	endpoints   map[string]string
+	dynamic     map[string]string
+	dispatchers map[string]bool
+	protoTypes  map[string]bool // names used from generated packages
+}
+
+func newSource() *source {
+	return &source{map[string]string{}, map[string]string{}, map[string]bool{}, map[string]bool{}}
+}
+
+// scanSource scans the non-test Go files below roots.
+func scanSource(t *testing.T, roots ...string) *source {
+	t.Helper()
+	packages := map[string]map[string]string{} // files by directory
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			dir := filepath.Dir(path)
+			if packages[dir] == nil {
+				packages[dir] = map[string]string{}
+			}
+			packages[dir][path] = ""
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := newSource()
+	for _, files := range packages {
+		src.scanPackage(t, files)
+	}
+	return src
+}
+
+// scanPackage scans the files of one package. A file with empty content is
+// read from disk.
+func (s *source) scanPackage(t *testing.T, files map[string]string) {
+	t.Helper()
+	fset := token.NewFileSet()
+	var parsed []*ast.File
+	for name, content := range files {
+		var src any
+		if content != "" {
+			src = content
+		}
+		f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed = append(parsed, f)
+	}
+
+	consts := map[string]ast.Expr{}
+	for _, f := range parsed {
+		ast.Inspect(f, func(n ast.Node) bool {
+			if d, ok := n.(*ast.GenDecl); ok && d.Tok == token.CONST {
+				for _, spec := range d.Specs {
+					v := spec.(*ast.ValueSpec)
+					for i, value := range v.Values {
+						consts[v.Names[i].Name] = value
+					}
+				}
+			}
+			return true
+		})
+	}
+
+	for _, f := range parsed {
+		for _, decl := range f.Decls {
+			name, recv := "", ""
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				name = fn.Name.Name
+				if fn.Recv != nil {
+					typ := strings.TrimPrefix(types.ExprString(fn.Recv.List[0].Type), "*")
+					name = typ + "." + name
+					if len(fn.Recv.List[0].Names) > 0 {
+						recv = fn.Recv.List[0].Names[0].Name
+					}
+				}
+			}
+			s.scanDecl(fset, decl, name, recv, consts)
+		}
+	}
+}
+
+func (s *source) scanDecl(fset *token.FileSet, decl ast.Decl, name, recv string, consts map[string]ast.Expr) {
+	skip, dispatches := dispatchers[name]
+	if dispatches {
+		s.dispatchers[name] = true
+	}
+	add := func(pattern ast.Expr, whole ast.Node, what string) {
+		pos := fset.Position(whole.Pos()).String()
+		if p, ok := constString(pattern, consts); ok {
+			s.endpoints[p] = pos
+		} else {
+			s.dynamic[name+": "+what] = pos
+		}
+	}
+	ast.Inspect(decl, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			if pkg, ok := n.X.(*ast.Ident); ok && strings.HasSuffix(pkg.Name, "v1") {
+				s.protoTypes[n.Sel.Name] = true
+			}
+		case *ast.CompositeLit:
+			if n.Type == nil || types.ExprString(n.Type) != "map[string]http.Handler" {
+				return true
+			}
+			for _, e := range n.Elts {
+				if kv, ok := e.(*ast.KeyValueExpr); ok {
+					add(kv.Key, kv, "map key "+types.ExprString(kv.Key))
+				}
+			}
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if (sel.Sel.Name == "Handle" || sel.Sel.Name == "HandleFunc") && len(n.Args) == 2 {
+				add(n.Args[0], n, types.ExprString(n))
+			}
+			if x, ok := sel.X.(*ast.Ident); dispatches && ok && x.Name == recv && !contains(skip, sel.Sel.Name) {
+				s.endpoints[name+" > "+sel.Sel.Name] = fset.Position(n.Pos()).String()
+			}
+		}
+		return true
+	})
+}
+
+// constString evaluates a string literal, a constant of the package, or a
+// concatenation of them.
+func constString(e ast.Expr, consts map[string]ast.Expr) (string, bool) {
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		s, err := strconv.Unquote(e.Value)
+		return s, err == nil && e.Kind == token.STRING
+	case *ast.Ident:
+		value, ok := consts[e.Name]
+		if !ok {
+			return "", false
+		}
+		return constString(value, consts)
+	case *ast.BinaryExpr:
+		x, okX := constString(e.X, consts)
+		y, okY := constString(e.Y, consts)
+		return x + y, okX && okY && e.Op == token.ADD
+	}
+	return "", false
+}
