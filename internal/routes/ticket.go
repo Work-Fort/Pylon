@@ -140,10 +140,6 @@ type Launch struct {
 // verified OIDC subject. It returns ErrNoAppAccess for a route that doesn't
 // exist or isn't served, and the errors of AppAccess.
 func (g *Registry) Launch(ctx context.Context, user, routeID string) (Launch, error) {
-	t := g.plane.tickets
-	if t == nil || user == "" {
-		return Launch{}, ErrNoAppAccess
-	}
 	rec, err := g.store.GetRoute(ctx, routeID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return Launch{}, ErrNoAppAccess
@@ -155,8 +151,34 @@ func (g *Registry) Launch(ctx context.Context, user, routeID string) (Launch, er
 	if err != nil {
 		return Launch{}, err
 	}
+	return g.launch(ctx, user, r)
+}
+
+// LaunchApp is Launch for the ticket route of a project's static bundle app,
+// of which there is at most one. Without one it returns ErrNoAppAccess.
+func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string) (Launch, error) {
+	if projectID == "" || appID == "" {
+		return Launch{}, ErrNoAppAccess
+	}
+	all, err := g.all(ctx)
+	if err != nil {
+		return Launch{}, err
+	}
+	for _, r := range all {
+		if isTicket(r) && r.GetProjectId() == projectID && r.GetUpstream().GetStaticBundle().GetAppId() == appID {
+			return g.launch(ctx, user, r)
+		}
+	}
+	return Launch{}, ErrNoAppAccess
+}
+
+func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route) (Launch, error) {
+	t := g.plane.tickets
+	if t == nil || user == "" {
+		return Launch{}, ErrNoAppAccess
+	}
 	g.mu.Lock()
-	active := g.status[routeID].GetState() == pylonv1.RouteState_ROUTE_STATE_ACTIVE
+	active := g.status[r.GetId()].GetState() == pylonv1.RouteState_ROUTE_STATE_ACTIVE
 	g.mu.Unlock()
 	if !isTicket(r) || !active {
 		return Launch{}, ErrNoAppAccess
@@ -168,7 +190,7 @@ func (g *Registry) Launch(ctx context.Context, user, routeID string) (Launch, er
 	ticket, now := newToken(), t.cfg.Now()
 	expires := now.Add(routeTicketTTL)
 	if err := t.cfg.Store.AddRouteTicket(ctx, domain.RouteTicket{
-		Hash: hashToken(ticket), RouteID: routeID, Host: host, User: user, ExpiresAt: expires,
+		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, ExpiresAt: expires,
 	}, now); err != nil {
 		return Launch{}, err
 	}

@@ -527,6 +527,17 @@ func TestReservedPathNotShadowed(t *testing.T) {
 	if b := f.do("GET", "bundle.apps.example", "/index.html", "", cookie(a.session())); b.body != "bundle page" {
 		t.Errorf("bundle = %d %q", b.StatusCode, b.body)
 	}
+	byApp, err := f.g.LaunchApp(context.Background(), "ann", "prj", "app")
+	if err != nil || !strings.HasPrefix(byApp.URL, "https://bundle.apps.example"+launchPrefix+"#") {
+		t.Fatalf("launch by app: %v, or on the wrong host", err)
+	}
+	_, ticket, _ := strings.Cut(byApp.URL, "#")
+	f.want("redeem of a launch by app", f.redeem("bundle.apps.example", ticket), 200, "")
+	for _, id := range [][2]string{{"other", "app"}, {"prj", "other"}, {"prj", ""}, {"", "app"}} {
+		if _, err := f.g.LaunchApp(context.Background(), "ann", id[0], id[1]); !errors.Is(err, ErrNoAppAccess) {
+			t.Errorf("launch of project %q, app %q = %v, want ErrNoAppAccess", id[0], id[1], err)
+		}
+	}
 	if b := f.do("GET", "bundle.apps.example", launchPrefix, "", cookie(a.session())); !strings.Contains(b.body, "launch.js") {
 		t.Errorf("launch page = %d %q", b.StatusCode, b.body)
 	}
