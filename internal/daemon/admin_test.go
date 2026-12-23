@@ -278,7 +278,7 @@ func TestAdmin_PolicyManagement(t *testing.T) {
 func TestAdmin_LockoutGuard(t *testing.T) {
 	superGrant := `{"principal_type":"user","principal":"root","role":"super_admin"}`
 
-	// With a bootstrap admin the last stored super_admin may be removed.
+	// With a permanent admin the last stored super_admin may be removed.
 	f := newAdminFixture(t, root)
 	g := f.call(t, "super", "POST", "/api/admin/policy/grants", superGrant, http.StatusCreated)
 	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+g["id"].(string), "", http.StatusNoContent)
@@ -306,12 +306,35 @@ func TestAdmin_LockoutGuard(t *testing.T) {
 	f.call(t, "super", "DELETE", members+"/%20root%20", "", http.StatusConflict)
 	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
 
-	// With a bootstrap admin the last member may be removed.
+	// With a permanent admin the last member may be removed.
 	f = newAdminFixture(t, root)
 	f.call(t, "super", "POST", "/api/admin/policy/grants",
 		`{"principal_type":"group","principal":"admins","role":"super_admin"}`, http.StatusCreated)
 	f.call(t, "super", "POST", members, `{"principal_type":"user","principal":"root"}`, http.StatusCreated)
 	f.call(t, "super", "DELETE", members+"/root", "", http.StatusNoContent)
+}
+
+func TestAdmin_LockoutGuardAfterBootstrapImport(t *testing.T) {
+	f := newAdminFixture(t)
+	if ok, err := f.store.ImportBootstrapAdmins(context.Background(), []domain.PrincipalRef{root}); err != nil || !ok {
+		t.Fatalf("import = %v, %v", ok, err)
+	}
+	policy := f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
+	if got := policy["bootstrap_admins"].([]any); len(got) != 0 {
+		t.Errorf("bootstrap_admins = %v, want none", got)
+	}
+	var id string
+	for _, g := range policy["grants"].([]any) {
+		if g := g.(map[string]any); g["role"] == "super_admin" {
+			id = g["id"].(string)
+		}
+	}
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusConflict)
+	f.call(t, "super", "POST", "/api/admin/policy/grants",
+		`{"principal_type":"user","principal":"alice","role":"super_admin"}`, http.StatusCreated)
+	f.call(t, "super", "DELETE", "/api/admin/policy/grants/"+id, "", http.StatusNoContent)
+	f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusForbidden)
+	f.call(t, "user", "GET", "/api/admin/policy/grants", "", http.StatusOK)
 }
 
 // recordingProber counts probes and reports whether each had a deadline.

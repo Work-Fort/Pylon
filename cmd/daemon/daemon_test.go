@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -71,6 +72,17 @@ func TestFlagValidation(t *testing.T) {
 		{"--local-auth=false beats the environment",
 			map[string]string{"PYLON_LOCAL_AUTH": "true"}, []string{"--local-auth=false"}, "--oidc-issuer is required"},
 
+		{"--local-app-port", nil, []string{"--local-auth", "--local-app-port=17000", "--local-app-public-port=16999"}, accepted},
+		{"--local-app-port from the environment without --local-auth",
+			map[string]string{"PYLON_LOCAL_APP_PORT": "17000"}, []string{issuer, client}, "--local-app-port needs --local-auth"},
+		{"--local-app-public-port alone", nil, []string{"--local-auth", "--local-app-public-port=16999"}, "needs --local-app-port"},
+		{"--local-app-port with a domain", nil, []string{"--local-auth", "--local-app-port=17000", "--app-origin-domain=apps.example"}, "cannot be combined with --app-origin-domain"},
+		{"--local-app-port with a Combine certificate", nil, []string{"--local-auth", "--local-app-port=17000", "--combine-cert=c"}, "cannot be combined with the --combine-* flags"},
+		{"--local-app-port out of range", nil, []string{"--local-auth", "--local-app-port=65536"}, "must be between 1 and 65535"},
+		{"--local-app-public-port out of range", nil, []string{"--local-auth", "--local-app-port=17000", "--local-app-public-port=-1"}, "must be between 1 and 65535"},
+		{"--local-app-port on the main port", nil, []string{"--local-auth", "--local-app-port=18000"}, "already the port of another listener"},
+		{"--local-app-port on the metrics port", nil, []string{"--local-auth", "--local-app-port=17000", "--metrics-addr=127.0.0.1:17000"}, "already the port of another listener"},
+
 		{"malformed --poll-interval", nil, []string{issuer, client, "--poll-interval=soon"}, `invalid poll-interval "soon"`},
 		{"negative --poll-interval", nil, []string{issuer, client, "--poll-interval=-1s"}, `invalid poll-interval "-1s": must be positive`},
 		{"poll interval from the environment",
@@ -126,5 +138,18 @@ func TestRunRefusesMalformedServices(t *testing.T) {
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
 		t.Errorf("database exists (stat error %v)", err)
+	}
+}
+
+// Apps listen where --bind says, with ::1 next to the default.
+func TestLocalOriginsFollowBind(t *testing.T) {
+	for bind, want := range map[string][]string{"127.0.0.1": {"127.0.0.1", "::1"}, "0.0.0.0": {"0.0.0.0"}} {
+		local, err := localOrigins(runOptions{localAuth: true, bind: bind, port: 18000, localAppPort: 17000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(local.Addresses, want) {
+			t.Errorf("--bind %s: %v, want %v", bind, local.Addresses, want)
+		}
 	}
 }

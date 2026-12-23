@@ -4,6 +4,7 @@ package combine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,18 +21,42 @@ func TestNew(t *testing.T) {
 		cfg Config
 		ok  bool
 	}{
-		"complete":    {Config{URL: "https://combine.example/", Auth: auth}, true},
-		"plain http":  {Config{URL: "http://combine.example", Auth: auth}, false},
-		"credentials": {Config{URL: "https://a:b@combine.example", Auth: auth}, false},
-		"query":       {Config{URL: "https://combine.example?a=b", Auth: auth}, false},
-		"no URL":      {Config{Auth: auth}, false},
-		"no sign-in":  {Config{URL: "https://combine.example"}, false},
-		"no key":      {Config{URL: "https://combine.example", Auth: ClientCert{CertFile: "c"}}, false},
-		"no CA file":  {Config{URL: "https://combine.example", Auth: auth, CACertFile: "/nonexistent"}, false},
+		"complete":           {Config{URL: "https://combine.example/", Auth: auth}, true},
+		"plain http":         {Config{URL: "http://combine.example", Auth: auth}, false},
+		"credentials":        {Config{URL: "https://a:b@combine.example", Auth: auth}, false},
+		"query":              {Config{URL: "https://combine.example?a=b", Auth: auth}, false},
+		"key over http":      {Config{URL: "http://combine:8080", Auth: APIKey("k")}, true},
+		"key over https":     {Config{URL: "https://combine.example", Auth: APIKey("k")}, true},
+		"key in another way": {Config{URL: "ftp://combine:8080", Auth: APIKey("k")}, false},
+		"empty key":          {Config{URL: "http://combine:8080", Auth: APIKey("")}, false},
+		"no URL":             {Config{Auth: auth}, false},
+		"no sign-in":         {Config{URL: "https://combine.example"}, false},
+		"no key":             {Config{URL: "https://combine.example", Auth: ClientCert{CertFile: "c"}}, false},
+		"no CA file":         {Config{URL: "https://combine.example", Auth: auth, CACertFile: "/nonexistent"}, false},
 	} {
 		if _, err := New(tc.cfg); (err == nil) != tc.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestAPIKey(t *testing.T) {
+	const key = APIKey("cbk_test")
+	req := httptest.NewRequest("GET", "/", nil)
+	if err := key.Authorize(req); err != nil || req.Header.Get("Authorization") != "Bearer cbk_test" {
+		t.Errorf("the request doesn't carry the key: %v", err)
+	}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+		if s := fmt.Sprintf(verb, Config{Auth: key}); strings.Contains(s, "cbk_") {
+			t.Errorf("%s prints the key", verb)
+		}
+	}
+	c, err := New(Config{URL: "http://combine:8080", Auth: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.rt.(*http.Transport).Proxy != nil {
+		t.Error("the key may go through a proxy")
 	}
 }
 

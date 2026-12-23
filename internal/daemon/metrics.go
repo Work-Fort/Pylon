@@ -59,6 +59,11 @@ func NewMetrics(version string, db Pinger, registry *Registry) *Metrics {
 	return m
 }
 
+// ObserveTeamSync adds the metrics of the Hive team sync. Call it once.
+func (m *Metrics) ObserveTeamSync(teams TeamSync) {
+	m.reg.MustRegister(teamSyncCollector{teams})
+}
+
 // ObserveProbe records a cached probe.
 func (m *Metrics) ObserveProbe(service string, d time.Duration, res domain.ProbeResult) {
 	m.probeDuration.Observe(d.Seconds())
@@ -117,6 +122,31 @@ func (c *stateCollector) Collect(ch chan<- prometheus.Metric) {
 		defer cancel()
 		ch <- prometheus.MustNewConstMetric(databaseUpDesc, prometheus.GaugeValue, boolValue(c.db.Ping(ctx) == nil))
 	}
+}
+
+var (
+	lastSyncDesc = prometheus.NewDesc("pylon_hive_directory_last_sync_timestamp_seconds",
+		"Unix time Hive last confirmed the team directory; 0 before the first successful sync.", nil, nil)
+	syncErrorsDesc = prometheus.NewDesc("pylon_hive_directory_sync_errors_total",
+		"Syncs of the Hive team directory that failed.", nil, nil)
+)
+
+// teamSyncCollector reports the state of the Hive team sync at scrape time.
+type teamSyncCollector struct{ teams TeamSync }
+
+func (c teamSyncCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- lastSyncDesc
+	ch <- syncErrorsDesc
+}
+
+func (c teamSyncCollector) Collect(ch chan<- prometheus.Metric) {
+	st := c.teams.SyncStatus()
+	var last float64
+	if !st.LastSync.IsZero() {
+		last = float64(st.LastSync.UnixNano()) / 1e9
+	}
+	ch <- prometheus.MustNewConstMetric(lastSyncDesc, prometheus.GaugeValue, last)
+	ch <- prometheus.MustNewConstMetric(syncErrorsDesc, prometheus.CounterValue, float64(st.Failures))
 }
 
 func boolValue(b bool) float64 {

@@ -41,7 +41,7 @@ for c in "${!owner[@]}"; do
   [ "$c" = pylon ] || mounts+=(-v "$prefix-$c:/seed/$c")
 done
 
-docker run --rm --user 0:0 "${mounts[@]}" "$image" "${args[@]}"
+docker run --rm --user 0:0 "${mounts[@]}" "$image" "${args[@]}" --app-gateway
 
 for c in "${services[@]}" scope auth-keeper login-keeper; do
   uid=${owner[$c]}
@@ -85,6 +85,26 @@ done
 ! grep -qxF "${keeper_key[login-keeper]}" <<<"$(seed_keys auth-keeper hvk)" || fail "auth-keeper: seed has the login keeper's key"
 ! grep -qxF "${keeper_key[auth-keeper]}" <<<"$(seed_keys login-keeper hvk)" || fail "login-keeper: seed has the auth keeper's key"
 
+# Combine holds two keys: Flow's admin key and Pylon's own. Only Pylon's stays
+# out of every other seed.
+combine_key() {
+  docker run --rm -v "$prefix-$1:/seed:ro" "$helper" sed -n 's/.*"\(cbk_[A-Za-z0-9_-]\{43\}\)".*/\1/p' /seed/seed.json
+}
+mapfile -t combine_keys < <(combine_key combine)
+[ "${#combine_keys[@]}" = 2 ] || fail "combine: ${#combine_keys[@]} keys, want 2"
+[ "${combine_keys[0]}" != "${combine_keys[1]}" ] || fail "combine: flow and pylon share a key"
+gateway_key=
+flow_keys=$(combine_key flow)
+for k in "${combine_keys[@]}"; do
+  grep -qxF "$k" <<<"$flow_keys" || gateway_key=$k
+done
+[ -n "$gateway_key" ] || fail "flow: seed has pylon's key for combine"
+grep -qxF "${combine_keys[0]}" <<<"$flow_keys" || grep -qxF "${combine_keys[1]}" <<<"$flow_keys" ||
+  fail "flow: no key for combine"
+for c in sharkfin hive scope auth-keeper login-keeper; do
+  [ -z "$(combine_key "$c")" ] || fail "$c: seed has a combine key"
+done
+
 # Opening the database writes to it, so this proves that the image's own user,
 # which the daemon runs as, can use what root created.
 out=$(docker run --rm "${mounts[@]}" "$image" "${args[@]}" 2>&1) || fail "rerun as the image's user: $out"
@@ -114,10 +134,18 @@ docker network create "$prefix-net" >/dev/null
 # host.docker.internal. Publishing on the gateway address imitates that here.
 gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 docker run -d --name "$prefix-daemon" --network "$prefix-net" --network-alias pylon -v "$prefix-pylon:/data" \
-  -p 127.0.0.1:16180:18000 -p "$gateway:16180:18000" "$image" daemon --local-auth --db "$db" >/dev/null
+  -p 127.0.0.1:16180:18000 -p "$gateway:16180:18000" "$image" daemon --local-auth --db "$db" \
+  --local-app-port 17000 --local-app-public-port 16190 >/dev/null
 direct=http://pylon:18000
 worker --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null "$direct/v1/health" ||
   fail "the daemon does not answer: $(docker logs "$prefix-daemon" 2>&1 | tail -5)"
+
+# The image's user can read the key, so apps are on, and their addresses don't
+# reach the main listener.
+logs=$(docker logs "$prefix-daemon" 2>&1)
+! grep -q 'no key for Combine' <<<"$logs" || fail "the daemon found no key for combine"
+got=$(worker -H 'Host: one.localhost:16190' -o /dev/null -w '%{http_code}' "$direct/v1/health")
+[ "$got" = 404 ] || fail "main listener at an app's address: $got, want 404"
 
 got=$(signin "$direct")
 [ "$got" = 401 ] || fail "direct sign-in without the secret: $got, want 401"

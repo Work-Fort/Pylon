@@ -33,8 +33,10 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
+| `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |
+| `--local-app-public-port` | `--local-app-port` | Port at which browsers reach `--local-app-port`, if something forwards it. |
 | `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. |
-| `--bootstrap-admin` | | CSV of permanent super admins: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. |
+| `--bootstrap-admin` | | One-time bootstrap: CSV of super admins that the first start imports as grants: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. Ignored with a warning afterwards; see `pylon skills show pylon-admin`. |
 | `--mtls-port` | `0` | mTLS listener port on `--bind` (0 disables). |
 | `--mtls-addr` | | mTLS listen address, overriding `--bind`/`--mtls-port`. |
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
@@ -89,7 +91,9 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
   "version": "v0.12.0",
   "checks": [
     {"name": "database", "severity": "ok"},
-    {"name": "prober", "severity": "ok", "message": "last poll 3s ago"}
+    {"name": "prober", "severity": "ok", "message": "last poll 3s ago"},
+    {"name": "hive_directory", "severity": "ok", "message": "last sync 12s ago"},
+    {"name": "combine", "severity": "ok", "message": "not called yet"}
   ],
   "services": {"total": 4, "connected": 4}
 }
@@ -97,6 +101,10 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 
 - `database`: SQLite ping within 2s; failure is `error` (message `ping failed`, detail only in the log).
 - `prober`: `warning` when no poll completed for longer than `2 x poll_interval + probe_timeout`.
+- `hive_directory` (only with `--hive-url`): `warning` while the team sync fails but the last copy is under 24h old;
+  `error` before the first successful sync (so `503` right after the start) or once the copy is stale.
+- `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
+  before any. A failed call is `warning` (degraded, not `503`) until a later one succeeds. The check itself never calls Combine.
 - `services` is informational: registered services being down **never** affects Pylon's own status.
 
 Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.
@@ -109,6 +117,8 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | `pylon_service_up` | gauge | `service` | Last probe connected (1) or not (0). |
 | `pylon_database_up` | gauge | | Database answered a ping (1) or not (0). |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
+| `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
+| `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
 | `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
 
@@ -139,9 +149,11 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 A missing or invalid field gets 422 `invalid_policy`, with `field` naming it.
 
-`ticket` routes (`pylon.v1` app_access.proto) need `--app-origin-domain`; without it they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>`, so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
+`ticket` routes (`pylon.v1` app_access.proto) need `--app-origin-domain`, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
 
 Static bundles on `ticket` routes come from Combine, file by file, not from `--bundle-dir`; the route's digest is Combine's bundle digest. Pylon doesn't check that the build exists when the route is created. Combine checks the signed-in user's access before a ticket is issued and on every file request; without access, or for an unknown build or file, the answer is 404, and 502 when Combine can't be reached or refuses Pylon. Files are streamed with `Range` and `ETag` support, always `no-store`; a download ends only when either side stalls for 60 seconds. Launching a `ticket` route to a service endpoint gives `no_access` in this version, because nothing decides about those yet.
+
+Test play: a launch with a `digest` other than the route's opens that build of the app from Combine without changing the live build. Only effective members of the project's owning team may do so, by the last Hive sync (operators get no exception); everyone else gets 404 `no_access` for any such digest, whether the build exists or not. A member gets 409 `build_not_available` for a removed or unknown build. The build is pinned to the session cookie: the launch page, reloads, files and app state of that session use it, also after the route's digest changes, while sessions without a pin follow the route. Opening the app again without a `digest` goes back to the live build, for all tabs of that browser. A pinned session never falls back: its requests are refused once the build is gone or the user has left the team. Test and live builds share one origin, so each sees the browser storage the other left.
 
 `authenticated` routes admit only effective members of the project's owning team, by OIDC subject (operators get no exception): 401 without a valid token, 403 for anyone else, and the upstream never sees refused requests. Membership comes from the last Hive sync. Nobody is a member before the first sync after a start, or once Hive hasn't confirmed the copy for 24 hours.
 

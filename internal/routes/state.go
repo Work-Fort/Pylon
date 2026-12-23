@@ -94,12 +94,17 @@ func (t *Tickets) serveState(w http.ResponseWriter, req *http.Request, r *pylonv
 	}
 	// The handler checked the Origin of writes. Browsers leave it out of reads
 	// from the same origin, but then say so in Sec-Fetch-Site.
-	if !sameOrigin(req) && (len(req.Header.Values("Origin")) > 0 || req.Header.Get("Sec-Fetch-Site") != "same-origin") {
+	if !t.sameOrigin(req) && (len(req.Header.Values("Origin")) > 0 || req.Header.Get("Sec-Fetch-Site") != "same-origin") {
 		writeAppError(w, http.StatusForbidden, "invalid_request", "The request came from another origin.")
 		return
 	}
 	s, ok := t.session(w, req, r, host)
 	if !ok {
+		return
+	}
+	r, err := t.pinned(s.User, r, s.Pin)
+	if err != nil {
+		writeStateNotFound(w)
 		return
 	}
 	sb := r.GetUpstream().GetStaticBundle()

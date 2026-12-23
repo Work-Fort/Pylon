@@ -2,6 +2,7 @@
 package routes
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,7 +23,6 @@ import (
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -61,10 +61,10 @@ const (
 var launchFiles embed.FS
 
 // launchAssets are the files of the launch page by name below launchPrefix.
-var launchAssets = map[string]struct{ file, contentType string }{
-	"":           {"launch/index.html", "text/html; charset=utf-8"},
-	"launch.js":  {"launch/launch.js", "text/javascript; charset=utf-8"},
-	"launch.css": {"launch/launch.css", "text/css; charset=utf-8"},
+var launchAssets = map[string]pageAsset{
+	"":           {launchFiles, "launch/index.html", "text/html; charset=utf-8"},
+	"launch.js":  {launchFiles, "launch/launch.js", "text/javascript; charset=utf-8"},
+	"launch.css": {launchFiles, "launch/launch.css", "text/css; charset=utf-8"},
 }
 
 var (
@@ -98,6 +98,9 @@ type TicketConfig struct {
 	// Domain is the parent of every ticket route's host. It must have passed
 	// applaunch.CheckDomain.
 	Domain string
+	// Local serves the ticket routes of a single computer under LocalDomain,
+	// which replaces Domain. Nil elsewhere.
+	Local  *LocalOrigins
 	Store  domain.RouteTicketStore
 	Access AppAccess
 	// Files serves the static bundles of ticket routes.
@@ -115,6 +118,10 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+	// projects says who may open test builds; New sets it. Nil lets nobody.
+	projects domain.ProjectAccess
+	// checks is nil unless apps are at local origins.
+	checks *browserChecks
 
 	mu       sync.Mutex
 	launches map[string][]time.Time // by user, oldest first, within launchWindow
@@ -126,6 +133,9 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Access == nil || cfg.Files == nil {
 		return nil, errors.New("opening apps needs an access check and a source of app files")
 	}
+	if cfg.Local != nil {
+		cfg.Domain = LocalDomain
+	}
 	if cfg.SessionTTL < 0 {
 		return nil, errors.New("the session lifetime must not be negative")
 	}
@@ -135,15 +145,24 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tickets{
+	t := &Tickets{
 		cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now),
 		launches: map[string][]time.Time{},
-	}, nil
+	}
+	if cfg.Local != nil {
+		t.checks = newBrowserChecks(cfg.Local, cfg.Now)
+	}
+	return t, nil
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
-// another access mode always pass.
+// another access mode pass, unless they get in the way of local origins.
 func (t *Tickets) checkRoute(r *pylonv1.Route) *Error {
+	if l := t.local(); l != nil {
+		if err := l.checkRoute(r); err != nil {
+			return err
+		}
+	}
 	if !isTicket(r) {
 		return nil
 	}
@@ -178,7 +197,8 @@ func WithAppState(slotID string) LaunchOption {
 func (g *Registry) LaunchEnabled() bool { return g.plane.tickets != nil }
 
 // Launch issues a ticket that opens the ticket route with this ID for user, a
-// verified OIDC subject. digest is empty or the build the caller expects. It
+// verified OIDC subject. digest is empty for the route's build, or names the
+// build to open: any but the route's is a test build, pinned to the session. It
 // returns ErrNoAppAccess for a route that doesn't exist or isn't served,
 // ErrNotLaunchable for one the user may see that isn't a ticket route,
 // ErrLaunchRateLimited, ErrUnexpectedDigest, and the errors of AppAccess.
@@ -227,8 +247,13 @@ func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID, digest
 // sees reports whether user may know that the route r exists because they
 // belong to its project.
 func (g *Registry) sees(user string, r *pylonv1.Route) bool {
-	return g.plane.projects != nil &&
-		g.plane.projects.AllowsProject(domain.Claims{Subject: user, AuthMethod: domain.AuthOIDC}, r.GetProjectId())
+	return isMember(g.plane.projects, user, r)
+}
+
+// isMember reports whether user belongs to the team that owns r's project.
+func isMember(projects domain.ProjectAccess, user string, r *pylonv1.Route) bool {
+	return projects != nil &&
+		projects.AllowsProject(domain.Claims{Subject: user, AuthMethod: domain.AuthOIDC}, r.GetProjectId())
 }
 
 func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, digest string, opts []LaunchOption) (Launch, error) {
@@ -239,25 +264,23 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	if !isTicket(r) || !active {
 		return Launch{}, ErrNoAppAccess
 	}
-	if _, err := t.cfg.Access.CheckApp(ctx, user, r); err != nil {
+	bundle, pin := r.GetUpstream().GetStaticBundle(), ""
+	if bundle != nil && digest != bundle.GetDigest() {
+		pin = digest
+	}
+	if _, err := t.check(ctx, user, r, pin); err != nil {
 		return Launch{}, fmt.Errorf("check access: %w", err)
 	}
 	// After the access check, so that a digest can't be used to probe routes.
-	if digest != "" {
-		bundle := r.GetUpstream().GetStaticBundle()
-		if bundle == nil {
-			return Launch{}, ErrUnexpectedDigest
-		}
-		if bundle.GetDigest() != digest {
-			return Launch{}, ErrBuildGone
-		}
+	if bundle == nil && digest != "" {
+		return Launch{}, ErrUnexpectedDigest
 	}
 	host := r.GetListener().GetMatch().GetHost()
 	ticket, now := newToken(), t.cfg.Now()
 	expires := now.Add(routeTicketTTL)
 	issued := domain.RouteTicket{
-		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, ExpiresAt: expires,
-		State: domain.AppStateRef{Digest: r.GetUpstream().GetStaticBundle().GetDigest()},
+		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, Pin: pin, ExpiresAt: expires,
+		State: domain.AppStateRef{Digest: cmp.Or(pin, bundle.GetDigest())},
 	}
 	for _, opt := range opts {
 		opt(&issued)
@@ -265,11 +288,14 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	if err := t.cfg.Store.AddRouteTicket(ctx, issued, now); err != nil {
 		return Launch{}, err
 	}
-	// An http listener sits behind a proxy that ends TLS on the default port.
-	if l := r.GetListener(); l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.GetPort() != 443 {
+	scheme := "https"
+	// An http listener of an app domain sits behind a proxy that ends TLS on the default port.
+	if t.cfg.Local != nil {
+		scheme, host = "http", t.cfg.Local.authority(host)
+	} else if l := r.GetListener(); l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.GetPort() != 443 {
 		host = net.JoinHostPort(host, strconv.Itoa(int(l.GetPort())))
 	}
-	return Launch{URL: "https://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
+	return Launch{URL: scheme + "://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
 }
 
 // admit counts a launch by user and returns ErrLaunchRateLimited above the
@@ -329,7 +355,7 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 		}
 		// Hosts under the app domain are one site, so SameSite alone doesn't
 		// keep another app from sending requests with this app's cookie.
-		if !safeRequest(req) && !sameOrigin(req) {
+		if !safeRequest(req) && !t.sameOrigin(req) {
 			writeAppError(w, http.StatusForbidden, "invalid_request", "The request came from another origin.")
 			return
 		}
@@ -348,8 +374,13 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		if r.GetUpstream().GetStaticBundle() != nil {
-			t.serveFile(w, req, r, s.User)
+		build, err := t.pinned(s.User, r, s.Pin)
+		if err != nil {
+			writeNoAppAccess(w)
+			return
+		}
+		if build.GetUpstream().GetStaticBundle() != nil {
+			t.serveFile(w, req, build, s.User)
 			return
 		}
 		next.ServeHTTP(w, withoutSessionCookie(req))
@@ -367,31 +398,16 @@ func (t *Tickets) serveLaunch(w http.ResponseWriter, req *http.Request, r *pylon
 		t.redeem(w, req, r, host)
 		return
 	}
-	asset, known := launchAssets[name]
-	if !ok || !known {
+	if !ok {
 		http.NotFound(w, req)
 		return
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeAppError(w, http.StatusMethodNotAllowed, "invalid_request", "Use GET.")
-		return
-	}
-	body, err := launchFiles.ReadFile(asset.file)
-	if err != nil {
-		log.Error("read launch page", "err", err)
-		writeAppError(w, http.StatusInternalServerError, "internal", "The app could not be opened.")
-		return
-	}
-	w.Header().Set("Content-Type", asset.contentType)
-	w.WriteHeader(http.StatusOK)
-	if req.Method == http.MethodGet {
-		w.Write(body) //nolint:errcheck // client went away
-	}
+	serveAsset(w, req, launchAssets, name)
 }
 
 // redeem swaps a ticket for a session, or without a ticket answers for the
-// session the browser has.
+// session the browser has. On a single computer the browser must pass a check
+// first; see browsercheck.go.
 func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Route, host string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxRedeemBody))
 	if err != nil {
@@ -405,16 +421,21 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	}
 	// The parse error may quote the body, and so the ticket: never log it.
 	var in pylonv1.RedeemAppTicketRequest
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, &in); err != nil {
+	if err := wire.Unmarshal(body, &in); err != nil {
 		writeAppError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON.")
 		return
 	}
-	if in.GetTicket() == "" {
+	hash, checked := "", false
+	if in.GetTicket() != "" {
+		hash = hashToken(in.GetTicket())
+	} else if hash = t.withCheck(req); hash != "" {
+		checked = true
+	} else {
 		s, ok := t.session(w, req, r, host)
 		if !ok {
 			return
 		}
-		if app, ok := t.checkApp(w, req, s.User, r); ok {
+		if app, ok := t.checkApp(w, req, s.User, r, s.Pin); ok {
 			writeAppProto(w, http.StatusOK, app)
 		}
 		return
@@ -426,15 +447,18 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		return
 	}
 	now := t.cfg.Now()
-	hash := hashToken(in.GetTicket())
 	ticket, err := t.cfg.Store.GetRouteTicket(req.Context(), hash, r.GetId(), host, now)
 	if err != nil {
 		writeRedeemError(w, err)
 		return
 	}
+	if !checked && t.needsCheck(req, r, host, old) {
+		t.beginCheck(w, hash, host, ticket.ExpiresAt)
+		return
+	}
 	// Before the ticket is used up, so that the page can try again when the
 	// deciding service can't be reached.
-	app, ok := t.checkApp(w, req, ticket.User, r)
+	app, ok := t.checkApp(w, req, ticket.User, r, ticket.Pin)
 	if !ok {
 		return
 	}
@@ -443,23 +467,56 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		replaces = hashToken(old)
 	}
 	if err := t.cfg.Store.RedeemRouteTicket(req.Context(), hash, domain.RouteSession{
-		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, State: ticket.State,
+		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, Pin: ticket.Pin, State: ticket.State,
 		ExpiresAt: now.Add(t.cfg.SessionTTL),
 	}, replaces, now); err != nil {
 		writeRedeemError(w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(t.cfg.SessionTTL / time.Second),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
-	})
+	setHostCookie(w, sessionCookie, token, int(t.cfg.SessionTTL/time.Second))
+	if checked {
+		setHostCookie(w, pendingCookie, "", -1)
+	}
 	writeAppProto(w, http.StatusOK, app)
 }
 
-// checkApp asks whether user may open the app now, and answers the request
-// when they may not.
-func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string, r *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, bool) {
-	app, err := t.cfg.Access.CheckApp(req.Context(), user, r)
+// pinned returns the route to serve user with: r itself, or for a pin a copy of
+// r that names the pinned build. Only members of the project's team may open a
+// build other than the route's; everyone else gets ErrNoAppAccess, without
+// Combine being asked. It must be called for every request, because people leave
+// teams. A pin never falls back to the route's build.
+func (t *Tickets) pinned(user string, r *pylonv1.Route, pin string) (*pylonv1.Route, error) {
+	bundle := r.GetUpstream().GetStaticBundle()
+	if pin == "" || pin == bundle.GetDigest() {
+		return r, nil
+	}
+	if bundle == nil || !isMember(t.projects, user, r) {
+		return nil, ErrNoAppAccess
+	}
+	out := proto.Clone(r).(*pylonv1.Route)
+	out.GetUpstream().GetStaticBundle().Digest = pin
+	return out, nil
+}
+
+// check asks whether user may open the build that pin names, or the route's
+// build without a pin.
+func (t *Tickets) check(ctx context.Context, user string, r *pylonv1.Route, pin string) (*pylonv1.RedeemAppTicketResponse, error) {
+	build, err := t.pinned(user, r, pin)
+	if err != nil {
+		return nil, err
+	}
+	app, err := t.cfg.Access.CheckApp(ctx, user, build)
+	if build != r && errors.Is(err, ErrNoAppAccess) {
+		// A member may open every build, so this one is removed or unknown.
+		return nil, ErrBuildGone
+	}
+	return app, err
+}
+
+// checkApp is check for a request, which it answers when user may not open the
+// app now.
+func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string, r *pylonv1.Route, pin string) (*pylonv1.RedeemAppTicketResponse, bool) {
+	app, err := t.check(req.Context(), user, r, pin)
 	switch {
 	case err == nil:
 		if r.GetUpstream().GetServiceEndpoint() != nil {
@@ -468,7 +525,7 @@ func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string
 		}
 		return app, true
 	case errors.Is(err, ErrNoAppAccess):
-		writeAppError(w, http.StatusNotFound, "no_access", "This app doesn't exist, or you don't have access to it.")
+		writeNoAppAccess(w)
 	case errors.Is(err, ErrBuildGone):
 		writeAppError(w, http.StatusConflict, "build_not_available", "This build of the app isn't available any more.")
 	case errors.Is(err, domain.ErrUnreachable):
@@ -518,6 +575,10 @@ func writeDuplicateCookie(w http.ResponseWriter) {
 		"The browser sent more than one session for this app. Clear the cookies of this site, then open the app again from WorkFort.")
 }
 
+func writeNoAppAccess(w http.ResponseWriter) {
+	writeAppError(w, http.StatusNotFound, "no_access", "This app doesn't exist, or you don't have access to it.")
+}
+
 func writeAppError(w http.ResponseWriter, status int, code, message string) {
 	writeAppProto(w, status, &pylonv1.AppAccessError{Code: code, Message: message})
 }
@@ -554,9 +615,13 @@ func safeRequest(req *http.Request) bool {
 	return false
 }
 
-func sameOrigin(req *http.Request) bool {
+func (t *Tickets) sameOrigin(req *http.Request) bool {
+	scheme := "https"
+	if t.cfg.Local != nil {
+		scheme = "http" // the listener has checked the port in Host
+	}
 	origins := req.Header.Values("Origin")
-	return len(origins) == 1 && origins[0] == "https://"+strings.ToLower(req.Host)
+	return len(origins) == 1 && origins[0] == scheme+"://"+strings.ToLower(req.Host)
 }
 
 var errDuplicateCookie = errors.New("more than one session cookie")
@@ -565,11 +630,14 @@ var errDuplicateCookie = errors.New("more than one session cookie")
 // Another app under the same domain may plant cookies, so a second cookie of
 // that name is an error. It reads the header itself because net/http skips
 // cookies it finds malformed.
-func sessionToken(req *http.Request) (string, error) {
+func sessionToken(req *http.Request) (string, error) { return cookieToken(req, sessionCookie) }
+
+// cookieToken is sessionToken for the cookie with this name.
+func cookieToken(req *http.Request, cookie string) (string, error) {
 	token, n := "", 0
 	for _, line := range req.Header.Values("Cookie") {
 		for _, part := range strings.Split(line, ";") {
-			if v, ok := sessionCookieValue(part); ok {
+			if name, v := cookiePair(part); name == cookie {
 				token = v
 				n++
 			}
@@ -581,12 +649,19 @@ func sessionToken(req *http.Request) (string, error) {
 	return token, nil
 }
 
-func sessionCookieValue(part string) (string, bool) {
-	name, value, _ := strings.Cut(part, "=")
-	return strings.TrimSpace(value), strings.TrimSpace(name) == sessionCookie
+func cookiePair(part string) (name, value string) {
+	name, value, _ = strings.Cut(part, "=")
+	return strings.TrimSpace(name), strings.TrimSpace(value)
 }
 
-// withoutSessionCookie returns req without the session cookie, for the
+// ownCookie reports whether part, of a Cookie or Set-Cookie header, is a cookie
+// that only Pylon may set and see.
+func ownCookie(part string) bool {
+	name, _ := cookiePair(part)
+	return name == sessionCookie || name == pendingCookie
+}
+
+// withoutSessionCookie returns req without Pylon's own cookies, for the
 // upstream.
 func withoutSessionCookie(req *http.Request) *http.Request {
 	out := req.Clone(req.Context())
@@ -594,7 +669,7 @@ func withoutSessionCookie(req *http.Request) *http.Request {
 	for _, line := range req.Header.Values("Cookie") {
 		var keep []string
 		for _, part := range strings.Split(line, ";") {
-			if _, ok := sessionCookieValue(part); !ok && strings.TrimSpace(part) != "" {
+			if !ownCookie(part) && strings.TrimSpace(part) != "" {
 				keep = append(keep, strings.TrimSpace(part))
 			}
 		}
@@ -641,7 +716,7 @@ func (w *originWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// dropSessionCookie keeps an upstream from replacing Pylon's session cookie.
+// dropSessionCookie keeps an upstream from replacing Pylon's own cookies.
 func dropSessionCookie(h http.Header) {
 	set := h.Values("Set-Cookie")
 	if len(set) == 0 {
@@ -649,7 +724,7 @@ func dropSessionCookie(h http.Header) {
 	}
 	h.Del("Set-Cookie")
 	for _, c := range set {
-		if _, ok := sessionCookieValue(c); !ok {
+		if !ownCookie(c) {
 			h.Add("Set-Cookie", c)
 		}
 	}

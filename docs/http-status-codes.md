@@ -154,7 +154,9 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 Off unless `--app-origin-domain` (environment `PYLON_APP_ORIGIN_DOMAIN`) is set;
 the path is then `404`. It needs `--combine-url` with `--combine-cert` and
 `--combine-key`, or startup fails: Combine decides who may open an app, and Pylon
-asks it before it issues a ticket.
+asks it before it issues a ticket. A single computer uses `--local-app-port`
+instead, with `http://<label>.localhost:<port>` in place of `https://<label>.<domain>`
+and `app_domain` `localhost`; see [local-auth.md](local-auth.md#apps-on-this-computer).
 
 The domain holds the origins of all apps, for example `apps.example`. Apps run
 code that Pylon does not trust, so it must not equal, contain or be under the
@@ -169,8 +171,8 @@ and metrics) answer `404` for every host under the domain.
 the subject of the sign-in; a user named in the body is ignored. Name the app
 either with `route_id` alone, or with `project_id` and `app_id`, which stand for
 the project's `ticket` route to that static bundle app. Without such a route the
-answer is `no_access`. `digest` is optional; if set, it must be the digest of the
-route's bundle.
+answer is `no_access`. `digest` is optional: empty, or the digest of the route's
+bundle, opens the live build. Any other digest opens a [test build](#test-builds).
 
 The launch URL is `/.well-known/workfort/app-launch/` on the route's own fixed
 host, the same for every user and every build, with a ticket in its fragment.
@@ -186,7 +188,7 @@ Deprecated names keep working and log one warning:
 | `POST /api/arcade/launch` with the bodies of `game_launch.proto` | `POST /api/apps/launch` |
 
 The deprecated path opens the same launch page on the same host as the current
-one. `bundle_digest` must be the digest of the route's bundle. `slot_id` is still
+one, and treats `bundle_digest` as that path treats `digest`. `slot_id` is still
 required but has no effect.
 
 If both names of the setting are given, a flag wins over the environment and the
@@ -198,11 +200,33 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 |--------|--------|---------|
 | 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, a digest for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
 | 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
-| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served |
-| 409 | `build_not_available` | The build can't be opened any more, or `digest` isn't the one of the route's bundle |
+| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served. Also any `digest` but the route's from a user who isn't a member of the project's team, whether that build exists or not |
+| 409 | `build_not_available` | The build can't be opened any more. For a member of the project's team, also a `digest` that names no build of the app |
 | 429 | `rate_limited` | More than 10 launches by this user within a minute |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | A service Pylon needs can't be reached |
+
+### Test builds
+
+`digest` can name any build of the route's app that is in Combine, to try it on
+the app's address before it is live. Nothing changes for anyone else.
+
+- **Who:** members of the Hive team that owns the project, as of the last team
+  sync. Operators get no exception, and neither do users whom Combine lets open
+  the build for another reason. On a single computer it is the local user. For
+  everyone else Pylon answers `no_access` without asking Combine, so the answer
+  never shows whether a build exists.
+- **Pin:** the build is pinned to the session that the ticket opens. The launch
+  page, reloads, every file and the app state of that session use it, also after
+  the route gets a new digest. Sessions without a pin follow the route.
+- **End:** the pin ends with the session. Opening the app again in the same
+  browser replaces the session for all of its tabs, so a launch without `digest`
+  goes back to the live build.
+- **No fallback:** Pylon checks the team membership on every request, and Combine
+  its own rules. Once the user has left the team, or the build is removed, the
+  session's requests are refused. It never moves to another build by itself.
+- **Shared storage:** test builds and the live build share one origin, so each
+  sees the browser storage and cookies the other left there.
 
 ## Opening apps on ticket routes: browser → Pylon
 
@@ -215,14 +239,21 @@ origin Pylon itself serves, and never forwards:
 | `GET /.well-known/workfort/app-launch/` | The launch page. It takes the ticket out of the URL fragment, redeems it, then shows the app in a frame |
 | `POST /.well-known/workfort/app-launch/redeem` | `RedeemAppTicketRequest` → `200` `RedeemAppTicketResponse` (`workfort.pylon.v1`, `app_access.proto`). With an empty ticket (`{}`, a reload) it gives the same answer for the live session |
 
+On a single computer, a browser without a live session for the app must pass a
+[check](browser-check.md) first. A redeem with a valid ticket then answers `428`
+with the address of the check in `Location`, and sets the cookie
+`__Host-pylon-app-check`. After the check, a redeem with an empty ticket and that
+cookie redeems the ticket.
+
 Redeeming sets the session cookie `__Host-pylon-app` (Secure, HttpOnly,
 SameSite=Strict, no Domain), valid on that host and route for
 `--app-session-ttl` (12 hours). Pylon stores only its hash. Every other path goes
 to the app, needs a live session, and reaches the app without that cookie.
 
 For a static bundle, `GET` and `HEAD` of any other path stream that file of the
-route's build from Combine (`/` is the route's `index_path`, by default
-`index.html`). Project, app and digest come from the route and the user from the
+route's build, or of the session's [test build](#test-builds), from Combine (`/`
+is the route's `index_path`, by default `index.html`). Project and app come from
+the route, the digest from the route or the session's pin, and the user from the
 session, never from the request. Combine checks the user's access on every
 request; it learns of a removed team member at its next team sync, by default
 within 30 seconds. Combine gets only the user's subject, the path and `Range`,
@@ -240,10 +271,11 @@ Errors on the origin are `AppAccessError`:
 | 401 | `session_expired` | No live session: open the app again |
 | 403 | `ticket_invalid` | The ticket is unknown, expired, used, or for another host; never says which |
 | 403 | `invalid_request` | A service worker script, or a write or WebSocket upgrade whose `Origin` isn't exactly this host |
-| 404 | `no_access` | No access, or no such app, build or file. Paths with dot segments, encoded separators or backslashes get a plain 404 |
+| 404 | `no_access` | No access, or no such app, build or file. Also every request of a test build's session once its user has left the project's team. Paths with dot segments, encoded separators or backslashes get a plain 404 |
 | 405 | `invalid_request` | Wrong method on a path of Pylon's own or on a file |
-| 409 | `build_not_available` | The build can't be served any more |
+| 409 | `build_not_available` | The build can't be served any more. Only redeeming and reloading answer this; files of a removed build answer `no_access` |
 | 416 | `invalid_request` | The file doesn't have the requested range |
+| 428 | `browser_check_required` | Single computer only: the browser must pass the check at `Location` first; the ticket stays usable |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | Combine can't be reached or refuses Pylon itself; the ticket stays usable, and the detail is logged |
 
@@ -252,6 +284,30 @@ Every answer has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
 WebAssembly and connections only to the app's own origin. The launch page can't
 be framed at all; the app can be framed only by its own origin, because the
 launch page shows it in a frame. A policy the app sends itself applies as well.
+
+### Browser check: browser → Pylon
+
+Only on a single computer; see [browser-check.md](browser-check.md). Requests and
+answers have no body, except the pages and errors (`AppAccessError`). Paths are
+below `/.well-known/workfort/browser-check/`. On Pylon's main listener, without
+sign-in:
+
+| Request | Answer |
+|---------|--------|
+| `GET` (the path itself) | The start page |
+| `POST start` | `201` with the check page's address in `Location`; `403 invalid_request` from another origin, `409 no_apps` while no app is served, `429 rate_limited` above 32 checks at a time |
+
+At the address of an open check, on the app port:
+
+| Request | Answer |
+|---------|--------|
+| `GET` (the path itself) | The check page |
+| `GET reach` | `204`, readable from any origin |
+| `POST cookie` | `204`, sets the test cookie `__Host-pylon-check` |
+| `GET cookie` | `204` if the cookie came back, or `409 cookie_dropped` |
+| `POST passed` | `204`, with the launch page in `Location` if a launch began the check; `409 cookie_dropped` without the cookie |
+
+A check that has ended answers `404`.
 
 ### App state: browser → Pylon → Combine
 
@@ -315,7 +371,9 @@ listener). It uses the same contract as Flow and Hive:
   "version": "v1.2.3",
   "checks": [
     {"name": "database", "severity": "ok"},
-    {"name": "prober", "severity": "ok", "message": "last poll 4s ago"}
+    {"name": "prober", "severity": "ok", "message": "last poll 4s ago"},
+    {"name": "hive_directory", "severity": "ok", "message": "last sync 12s ago"},
+    {"name": "combine", "severity": "ok", "message": "not called yet"}
   ],
   "services": {"total": 5, "connected": 4}
 }
@@ -325,6 +383,21 @@ listener). It uses the same contract as Flow and Hive:
 |-------|------|--------|
 | `database` | The registry database answers a query within 2s | `error` (`"ping failed"`; the detail is logged) |
 | `prober` | The last full poll of all services completed within 2 × poll interval + probe timeout (3 × poll interval when the probe timeout is 0), or the first poll is still within that window | `warning`: the poll loop is stalled |
+| `hive_directory` (only with `--hive-url`) | The last sync of Hive's team directory succeeded, and is less than 24 hours old | `warning`: the sync is failing, but the last copy still counts. `error`: no sync has succeeded yet, or the copy is stale (24 hours), so nobody has project access through Hive |
+| `combine` (only with `--combine-url`) | The most recent call to Combine succeeded, or there was none yet (`"not called yet"`) | `warning`: the most recent call failed. Not an `error`: Combine only serves launched apps, and the result stays until the next call |
+
+Pylon syncs with Hive every 30 seconds. `/v1/health` is `503` from the start
+until the first sync succeeds, which usually takes less than a second.
+
+The `combine` check never calls Combine itself. It reports the last call that
+Pylon made to open an app, serve a file or pass on app state, so a `warning`
+stays until the next call succeeds. Combine refusing a user or a request of an
+app is not a failure, but Combine refusing Pylon itself is. Calls that the
+browser gave up don't count.
+
+The messages of both checks give the age of the result and the kind of the
+failure, such as `timeout`, `unreachable` or `status 403`, but no addresses. The
+detail is in the log.
 
 `version` is the running Pylon release (`dev` for builds without a release
 version) and is omitted when no version is configured. `services` only counts
@@ -348,6 +421,8 @@ bound.
 | `pylon_probe_errors_total{service}` | counter | Probes that failed: unreachable, unexpected status or invalid manifest |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | Unix time the last full poll completed; 0 before the first |
 | `pylon_database_up` | gauge | 1 when the registry database answered a ping at scrape time, else 0 |
+| `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | Unix time Hive last confirmed the team directory; 0 before the first successful sync. Only with `--hive-url` |
+| `pylon_hive_directory_sync_errors_total` | counter | Syncs of the Hive team directory that failed. Only with `--hive-url` |
 | `pylon_build_info{version}` | gauge | Always 1, labelled with the running release |
 
 `service` is the advertised service name, or the service record ID when the
@@ -389,7 +464,7 @@ certificate common name. A certificate with no usable identity gets `401`
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
 | `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme` | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*` | `--bootstrap-admin` and `super_admin` grants |
+| `super_admin` | plus `/api/admin/policy/*` | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -398,12 +473,23 @@ certificate callers have only the latter, so a `super_admin` must add an agent
 to `agent-operations` before it can onboard services.
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
-`user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. These cannot be
-removed through the API. Without one, deleting a `super_admin` grant, or a member
-of a group that has one, is refused with `409` unless an effective super admin
-remains: a `user` or `mtls` grant, or a grant to a group with at least one member
-stored in Pylon. Pylon cannot see who holds a group through the OIDC `groups`
-claim, so such a group does not count.
+`user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. It is a one-time
+bootstrap: the first start imports every entry as a `super_admin` grant, and from
+then on super admins are managed only through `/api/admin/policy/*`. Later starts
+ignore the option, also when it changed, and log a deprecation warning, so remove
+it after the first start. A database from a version where these entries were
+permanent gets them as grants on its first start after the upgrade: keep the
+option for that start. A database without any `super_admin` grant that never had
+an import can still be bootstrapped later.
+
+Except on a `--local-auth` install, whose user is always super admin, deleting a
+`super_admin` grant, or a member of a group that has one, is refused with `409`
+unless an effective super admin remains: a `user` or `mtls` grant, or a grant to
+a group with at least one member stored in Pylon. Pylon cannot see who holds a
+group through the OIDC `groups` claim, so such a group does not count.
+
+`bootstrap_admins` in the grant listing holds only super admins without a grant:
+the user of a `--local-auth` install. It is empty otherwise.
 
 ## Management API
 
@@ -433,6 +519,9 @@ A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
 `route`, `display` and `commands_path`. Only `url` is required; `url` and
 `probe_url` must be absolute http(s) URLs without credentials, and a non-empty
 `commands_path` must pass the safe relative-path rules above (otherwise `400`).
+With `--local-app-port`, a `url` or `probe_url` on `localhost` or a host under it
+is also `400` and nothing is written, because apps have their addresses there and
+the next start would fail: use `127.0.0.1`.
 Changes apply without a restart.
 
 By default `POST /api/admin/services` and `PUT /api/admin/services/{id}` answer

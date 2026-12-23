@@ -16,6 +16,30 @@ type Auth interface {
 	Authorize(req *http.Request) error
 }
 
+// APIKey signs in with a key instead of a certificate, on a single-host
+// install. Never log it.
+type APIKey string
+
+// String keeps the key out of logs and errors.
+func (APIKey) String() string { return "[redacted]" }
+
+// GoString implements fmt.GoStringer.
+func (k APIKey) GoString() string { return k.String() }
+
+// ConfigureTLS implements Auth.
+func (k APIKey) ConfigureTLS(*tls.Config) error {
+	if k == "" {
+		return errors.New("combine API key is empty")
+	}
+	return nil
+}
+
+// Authorize implements Auth.
+func (k APIKey) Authorize(req *http.Request) error {
+	req.Header.Set("Authorization", "Bearer "+string(k))
+	return nil
+}
+
 // ClientCert signs in with a client certificate. The files are read for every
 // new connection, so that renewed ones are picked up.
 type ClientCert struct{ CertFile, KeyFile string }

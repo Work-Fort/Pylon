@@ -10,7 +10,6 @@ import (
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -86,7 +85,7 @@ func readLaunch(w http.ResponseWriter, r *http.Request, req proto.Message) (user
 		return "", false
 	}
 	// Unknown fields are ignored, above all one that names a user.
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, req); err != nil {
+	if err := wire.Unmarshal(body, req); err != nil {
 		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON for an app launch.")
 		return "", false
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/Work-Fort/Proto/wire"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/failure"
 )
 
 const (
@@ -53,6 +54,8 @@ var (
 
 // Config locates Combine.
 type Config struct {
+	// URL is https, or with an APIKey also http: a single-host install reaches
+	// Combine over its container network, without certificates.
 	URL  string
 	Auth Auth
 	// CACertFile is optional and adds to the system roots.
@@ -65,6 +68,7 @@ type Client struct {
 	state string // of app state
 	auth  Auth
 	rt    http.RoundTripper
+	last  lastCall
 }
 
 var (
@@ -75,7 +79,8 @@ var (
 // New validates cfg. It doesn't contact Combine.
 func New(cfg Config) (*Client, error) {
 	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	_, byKey := cfg.Auth.(APIKey)
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || !byKey)) || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("combine URL must be a plain https:// URL")
 	}
 	if cfg.Auth == nil {
@@ -101,6 +106,10 @@ func New(cfg Config) (*Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
+	if byKey {
+		// Never hand the key to a proxy of the environment.
+		tr.Proxy = nil
+	}
 	tr.ResponseHeaderTimeout = headerTimeout
 	tr.MaxIdleConnsPerHost = 32
 	// Compressed answers would break ranges, lengths and ETags.
@@ -122,23 +131,29 @@ func (c *Client) CheckApp(ctx context.Context, user string, build domain.AppBuil
 		return domain.AppInfo{}, err
 	}
 	defer resp.Body.Close()
+	info, err := readManifest(resp)
+	c.last.record(ctx, err)
+	return info, err
+}
+
+func readManifest(resp *http.Response) (domain.AppInfo, error) {
 	if resp.StatusCode != http.StatusOK {
 		return domain.AppInfo{}, statusError(resp)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxManifest+1))
 	if err != nil {
-		return domain.AppInfo{}, unreachable("read combine manifest: %v", err)
+		return domain.AppInfo{}, unreachable("read combine manifest: %w", err)
 	}
 	if len(body) > maxManifest {
-		return domain.AppInfo{}, fmt.Errorf("combine manifest exceeds %d bytes", maxManifest)
+		return domain.AppInfo{}, failure.As(failure.Malformed, fmt.Errorf("combine manifest exceeds %d bytes", maxManifest))
 	}
 	var m combinev1.WebBundleManifest
 	if err := wire.Unmarshal(body, &m); err != nil {
-		return domain.AppInfo{}, fmt.Errorf("malformed combine manifest: %w", err)
+		return domain.AppInfo{}, failure.As(failure.Malformed, fmt.Errorf("malformed combine manifest: %w", err))
 	}
 	launch := m.GetLaunch()
 	if launch.GetEntryPoint() == "" {
-		return domain.AppInfo{}, errors.New("malformed combine manifest: missing entry_point")
+		return domain.AppInfo{}, failure.As(failure.Malformed, errors.New("malformed combine manifest: missing entry_point"))
 	}
 	info := domain.AppInfo{EntryPoint: launch.GetEntryPoint(), Title: launch.GetTitle()}
 	for _, ctl := range launch.GetControls() {
@@ -170,8 +185,11 @@ func (c *Client) OpenAppFile(ctx context.Context, req domain.AppFileRequest) (*d
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
 	default:
 		defer resp.Body.Close()
-		return nil, statusError(resp)
+		err := statusError(resp)
+		c.last.record(ctx, err)
+		return nil, err
 	}
+	c.last.record(ctx, nil)
 	out := &domain.AppFile{Status: resp.StatusCode, Header: http.Header{}, Body: resp.Body}
 	for _, name := range contentHeaders {
 		if v := resp.Header.Get(name); v != "" {
@@ -213,7 +231,8 @@ func (c *Client) get(ctx context.Context, method, kind, user string, b domain.Ap
 	// Not through http.Client: a redirect must never be followed.
 	resp, err := c.rt.RoundTrip(req)
 	if err != nil {
-		return nil, unreachable("request combine: %v", err)
+		c.last.record(ctx, err)
+		return nil, unreachable("request combine: %w", err)
 	}
 	return resp, nil
 }
@@ -223,8 +242,12 @@ func (c *Client) get(ctx context.Context, method, kind, user string, b domain.Ap
 // is the size of body, or -1 when unknown. The caller closes the answer,
 // whatever its status is.
 func (c *Client) SendAppState(ctx context.Context, method, path string, header http.Header, body io.Reader, length int64) (*http.Response, error) {
+	var sent *sentBody
 	if length == 0 {
 		body = nil
+	} else if body != nil {
+		sent = &sentBody{Reader: body}
+		body = sent
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.state+path, body)
 	if err != nil {
@@ -243,8 +266,12 @@ func (c *Client) SendAppState(ctx context.Context, method, path string, header h
 	}
 	resp, err := c.rt.RoundTrip(req)
 	if err != nil {
+		if !sent.atFault(ctx) {
+			c.last.record(ctx, err)
+		}
 		return nil, fmt.Errorf("%w: request combine: %w", domain.ErrUnreachable, err)
 	}
+	c.last.record(ctx, stateStatusError(resp.StatusCode))
 	return resp, nil
 }
 
@@ -254,9 +281,9 @@ func statusError(resp *http.Response) error {
 	case http.StatusNotFound:
 		return domain.ErrNoAppAccess
 	case http.StatusForbidden:
-		return unreachable("combine returned 403: grant Pylon bundle:read and bundle:act-for-user in Combine")
+		return failure.As(failure.Status(resp.StatusCode), unreachable("combine returned 403: grant Pylon bundle:read and bundle:act-for-user in Combine"))
 	default:
-		return unreachable("combine returned status %d", resp.StatusCode)
+		return failure.As(failure.Status(resp.StatusCode), unreachable("combine returned status %d", resp.StatusCode))
 	}
 }
 

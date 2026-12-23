@@ -33,6 +33,8 @@ type streamListener struct {
 	routes   atomic.Pointer[[]*running]
 }
 
+func (l *streamListener) start() { go l.serve() }
+
 func (l *streamListener) update(runs []*running) { l.routes.Store(&runs) }
 
 // stop frees the port. The routes' own connections close when the routes

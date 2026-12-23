@@ -43,6 +43,11 @@ type ThemeStore interface {
 // PolicyStore persists policy grants and group memberships.
 type PolicyStore interface {
 	ListGrants(ctx context.Context) ([]Grant, error)
+	// ImportBootstrapAdmins grants super_admin to admins, once per store, and
+	// reports whether it did. Existing grants are kept. Without admins it only
+	// rules out a later import, and only if there is a super_admin grant: a
+	// store that has none can still be bootstrapped.
+	ImportBootstrapAdmins(ctx context.Context, admins []PrincipalRef) (bool, error)
 	CreateGrant(ctx context.Context, g Grant) (Grant, error)
 	// DeleteGrant returns ErrLastSuperAdmin, deleting nothing, when
 	// keepSuperAdmin is set and removing a super_admin grant would leave no

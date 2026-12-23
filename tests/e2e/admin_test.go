@@ -152,6 +152,39 @@ func TestAdmin_SeedLiveChangesAndRestart(t *testing.T) {
 	}
 }
 
+func TestAdmin_BootstrapAdminsAreImportedOnce(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "pylon.db")
+	hc := http.DefaultClient
+	d := startDaemon(t, harness.WithArgs("--db-path", db, "--bootstrap-admin", "root"))
+	call(t, hc, d.SignJWT("1", "root", "Root"), "GET", "http://"+d.Addr()+"/api/admin/policy/grants", "", http.StatusOK)
+	d.StopFatal(t)
+
+	d = startDaemon(t, harness.WithArgs("--db-path", db, "--bootstrap-admin", "mallory"))
+	defer d.StopFatal(t)
+	grants := "http://" + d.Addr() + "/api/admin/policy/grants"
+	root := d.SignJWT("1", "root", "Root")
+	call(t, hc, d.SignJWT("2", "mallory", "Mallory"), "GET", grants, "", http.StatusForbidden)
+	var body struct {
+		Grants []struct {
+			ID   string `json:"id"`
+			Role string `json:"role"`
+		} `json:"grants"`
+	}
+	if err := json.Unmarshal(call(t, hc, root, "GET", grants, "", http.StatusOK), &body); err != nil {
+		t.Fatal(err)
+	}
+	supers := 0
+	for _, g := range body.Grants {
+		if g.Role == "super_admin" {
+			supers++
+			call(t, hc, root, "DELETE", grants+"/"+g.ID, "", http.StatusConflict)
+		}
+	}
+	if supers != 1 {
+		t.Errorf("%d super_admin grants, want 1", supers)
+	}
+}
+
 type testCA struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey

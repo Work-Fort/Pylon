@@ -82,6 +82,7 @@ type ticketFixture struct {
 	clock   *clock
 	port    uint32
 	route   *pylonv1.Route
+	team    *team // of project prj; set by newBundleFixture
 
 	mu   sync.Mutex
 	seen []*http.Request // what reached the service
@@ -203,7 +204,12 @@ func (f *ticketFixture) redeem(host, ticket string, edit ...func(*http.Request))
 
 func (f *ticketFixture) launch(user string, r *pylonv1.Route) string {
 	f.t.Helper()
-	l, err := f.g.Launch(context.Background(), user, r.GetId(), "")
+	return f.launchBuild(user, r, "")
+}
+
+func (f *ticketFixture) launchBuild(user string, r *pylonv1.Route, digest string) string {
+	f.t.Helper()
+	l, err := f.g.Launch(context.Background(), user, r.GetId(), digest)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -221,7 +227,12 @@ func (f *ticketFixture) launch(user string, r *pylonv1.Route) string {
 // open launches and redeems, and returns the session token.
 func (f *ticketFixture) open(user string, r *pylonv1.Route) string {
 	f.t.Helper()
-	a := f.redeem(r.GetListener().GetMatch().GetHost(), f.launch(user, r))
+	return f.openBuild(user, r, "")
+}
+
+func (f *ticketFixture) openBuild(user string, r *pylonv1.Route, digest string) string {
+	f.t.Helper()
+	a := f.redeem(r.GetListener().GetMatch().GetHost(), f.launchBuild(user, r, digest))
 	if a.StatusCode != 200 || a.session() == "" {
 		f.t.Fatalf("redeem = %d %s", a.StatusCode, a.body)
 	}

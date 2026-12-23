@@ -91,6 +91,40 @@ local user is always a super admin.
 
 In a container, publish the port on loopback only (e.g. `-p 127.0.0.1:16180:18000`) and never behind a reverse proxy.
 
+### Apps on this computer
+
+Apps on a single computer have addresses like `http://<label>.localhost:<port>`, with the same tickets, cookie and access
+checks as on a fort. This is off until you do both:
+
+1. Give Pylon its key for Combine with `pylon local-init --app-gateway`. Without the key, the daemon logs a warning
+   and apps stay off.
+2. Start the daemon with a port for apps:
+
+   ```sh
+   pylon daemon --local-auth --db /data/pylon.db --local-app-port 17000
+   ```
+
+| Flag | Meaning |
+|---|---|
+| `--local-app-port` | The port that serves apps, and nothing else. Only with `--local-auth`, and not with `--app-origin-domain` or the `--combine-*` flags. |
+| `--local-app-public-port` | The port in the browser's address bar, if something forwards it to `--local-app-port`. Default: the same port. |
+
+The port listens on the address of `--bind`. With the default `127.0.0.1` it also listens on `::1`, because most browsers
+try IPv6 first; if either address is taken, the route is `failed` and the app doesn't open.
+
+In a container (`--bind 0.0.0.0`) it listens on all interfaces of the container, so **the published port must stay on
+loopback**: `-p 127.0.0.1:16190:17000 -p '[::1]:16190:17000'` with `--local-app-port 17000 --local-app-public-port 16190`.
+
+Create one `ticket` route per app with host `<label>.localhost`, protocol `http`, port `--local-app-port` and the default
+bind. All slots and builds of the app share that address. Requests need exactly that host and the public port (`404`
+otherwise). Other Pylon listeners answer `404` for `localhost` and hosts under it, so use `127.0.0.1` in health
+checks, and `403` to requests from app pages. The daemon refuses to start if the issuer or a service URL is on
+`localhost`, and the admin API answers `400` to such service URLs. Safari can't open these apps, because it drops their cookie.
+
+Before a browser opens its first app, Pylon checks it at a random `pylon-check-<random>.localhost` address, and doesn't open
+the app if it fails. To check a browser without opening an app, open `/.well-known/workfort/browser-check/` on Pylon's
+main address (`127.0.0.1`); at least one app must have a route. See `docs/browser-check.md` in the repository.
+
 ## 3. `pylon local-secret reset`
 
 The client secret is 32 random bytes; only Scope's seed holds the plaintext (`oidc.client_secret`), Pylon stores its

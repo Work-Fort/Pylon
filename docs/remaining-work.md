@@ -15,6 +15,7 @@ signatures (enforced by `.golangci.yml` forbidigo rule).
 |------|--------|
 | `tests/e2e/harness/daemon_leak_test.go:14` | `PYLON_BINARY` env var not set; test requires the compiled binary. Run via `mise run e2e`. |
 | `tests/e2e/harness/ready_test.go:42` | Same as above. |
+| `tests/e2e/browser_check_test.go` | Chromium or Firefox isn't installed. Only that browser's cases skip. |
 | `internal/localinit/init_test.go:309` | Running as root, which may give files away, so the failed `chown` under test can't happen. |
 | `internal/localinit/secret_test.go:135` | Running as root, which bypasses the file permissions some cases rely on. Only those cases skip. |
 

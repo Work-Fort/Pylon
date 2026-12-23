@@ -48,7 +48,8 @@ type Config struct {
 	Binds     Binds
 	Bundles   *Bundles
 	Validator domain.TokenValidator
-	// Projects says who may use authenticated routes. Nil lets nobody.
+	// Projects says who may use authenticated routes, and open test builds on
+	// ticket routes. Nil lets nobody.
 	Projects domain.ProjectAccess
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
@@ -85,6 +86,9 @@ func New(cfg Config) *Registry {
 		if p != 0 {
 			reserved[p] = true
 		}
+	}
+	if cfg.Tickets != nil {
+		cfg.Tickets.projects = cfg.Projects
 	}
 	return &Registry{
 		reserved: reserved,
@@ -375,7 +379,7 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	if err := g.plane.tickets.checkRoute(r); err != nil {
 		return err
 	}
-	if _, err := g.binds.Addresses(r.GetListener().GetBind()); err != nil {
+	if _, err := g.addresses(r); err != nil {
 		return err
 	}
 	if err := ReservedConflict(r, g.reserved); err != nil {
@@ -482,7 +486,7 @@ func (g *Registry) reload(ctx context.Context) error {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
 			continue
 		}
-		addrs, berr := g.binds.Addresses(r.GetListener().GetBind())
+		addrs, berr := g.addresses(r)
 		u, uerr := g.upstream(ctx, r)
 		switch {
 		case berr != nil:

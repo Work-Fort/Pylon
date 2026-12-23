@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +39,10 @@ type ServerConfig struct {
 	// Projects says whose projects a caller may manage routes of. Without it
 	// only operators can. Optional.
 	Projects domain.ProjectAccess
+	// Teams is reported by the GET /v1/health hive_directory check. Optional.
+	Teams TeamSync
+	// Combine is reported by the GET /v1/health combine check. Optional.
+	Combine CallReporter
 }
 
 // NewServer creates and configures the HTTP server.
@@ -50,6 +56,13 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 	for path, h := range cfg.Public {
 		mux.Handle(path, h)
 		public[path] = true
+	}
+	if cfg.Routes != nil && cfg.Routes.ChecksBrowsers() {
+		mux.HandleFunc("GET /.well-known/workfort/browser-check/", cfg.Routes.ServeCheckStart)
+		mux.HandleFunc("POST /.well-known/workfort/browser-check/start", cfg.Routes.StartCheck)
+		for _, name := range []string{"", "start.js", "report.js", "launch.css", "start"} {
+			public["/.well-known/workfort/browser-check/"+name] = true
+		}
 	}
 
 	handler := requireBearerAuth(cfg.Validator, public)(mux)
@@ -71,7 +84,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	}
 
 	// Unauthenticated on the public listener
-	mux.Handle("GET /v1/health", NewHealth(cfg.Version, cfg.DB, cfg.Registry))
+	health := NewHealth(cfg.Version, cfg.DB, cfg.Registry)
+	health.teams, health.combine = cfg.Teams, cfg.Combine
+	mux.Handle("GET /v1/health", health)
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal
@@ -100,6 +115,37 @@ func RefuseAppHosts(appDomain string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// RefuseLocalApps keeps the apps of a single computer, whose origins are
+// http://<label>.localhost:<publicPort>, away from Pylon's own listeners. It
+// refuses their hosts as RefuseAppHosts does, requests from their pages, and
+// writes and upgrades of unknown origin.
+func RefuseLocalApps(publicPort uint32, next http.Handler) http.Handler {
+	port := strconv.Itoa(int(publicPort))
+	return RefuseAppHosts(routes.LocalDomain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		safe := r.Header.Get("Upgrade") == "" &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions)
+		for _, origin := range r.Header.Values("Origin") {
+			// App pages send no referrer, and for that browsers put "null" in place
+			// of the origin of forms and simple requests. So do sandboxed frames.
+			if localAppOrigin(origin, port) || (origin == "null" && !safe) {
+				writeLaunchError(w, http.StatusForbidden, "invalid_request", "Pages of apps can't use this address.")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+// localAppOrigin reports whether origin is that of an app on this port. Others
+// under localhost, such as those of desktop web views, are not apps.
+func localAppOrigin(origin, port string) bool {
+	u, err := url.Parse(strings.ToLower(origin))
+	if err != nil || u.Scheme != "http" || !strings.HasSuffix(u.Hostname(), "."+routes.LocalDomain) {
+		return false
+	}
+	return u.Port() == port || (u.Port() == "" && port == "80")
 }
 
 // NewMetricsServer creates the plain-HTTP Prometheus listener on addr. It

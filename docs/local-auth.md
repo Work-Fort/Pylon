@@ -109,6 +109,53 @@ until they expire.
 | `iat`, `exp` | time of issue and expiry |
 | `nonce` | as sent to authorize; only in the ID token of the first exchange |
 
+## Apps on this computer
+
+Apps on a single computer have addresses like `http://<label>.localhost:<port>`, with the same tickets, cookie and access
+checks as on a fort. This is off until you do both:
+
+1. Give Pylon its key for Combine with `pylon local-init --app-gateway`. Without the key, the daemon logs a warning
+   and apps stay off.
+2. Start the daemon with a port for apps:
+
+   ```sh
+   pylon daemon --local-auth --db /data/pylon.db --local-app-port 17000
+   ```
+
+| Flag | Meaning |
+|---|---|
+| `--local-app-port` | The port that serves apps, and nothing else. Only with `--local-auth`, and not with `--app-origin-domain` or the `--combine-*` flags. |
+| `--local-app-public-port` | The port in the browser's address bar, if something forwards it to `--local-app-port`. Default: the same port. |
+
+The port listens on the address of `--bind`. With the default `127.0.0.1` it also listens on `::1`, because most browsers
+try IPv6 first; if either address is taken, the route is `failed` and the app doesn't open.
+
+In a container, where `PYLON_BIND` is `0.0.0.0`, the port listens on all interfaces of the container. **Publish it on
+loopback only**, on both addresses:
+
+```sh
+docker run -v workfort-pylon-data:/data -p 127.0.0.1:16180:18000 \
+  -p 127.0.0.1:16190:17000 -p '[::1]:16190:17000' <pylon-image> \
+  daemon --local-auth --db /data/pylon.db --local-app-port 17000 --local-app-public-port 16190
+```
+
+Each app has one fixed address: the host of its `ticket` route, which must be one label under `localhost`, use `http` on
+`--local-app-port` and have the default bind. Slots and builds of an app share the address.
+
+- The `Host` header must be exactly a known `<label>.localhost`, or that of an open browser check, and the public port. Anything else gets `404`: another
+  port, an IP address, bare `localhost` or an unknown label.
+- Pylon's other listeners answer `404` for `localhost` and every host under it, the sign-in endpoints included. Use
+  `127.0.0.1` for them, also in health checks.
+- They answer `403` to requests that come from an app's page, and to writes and WebSocket upgrades with
+  `Origin: null`, which browsers send for some requests of app pages.
+- The daemon refuses to start if the issuer or a service URL is on `localhost` or under it, because sign-in must stay on
+  another site than apps. The admin API refuses such service URLs with `400`. Use `127.0.0.1`.
+- The session cookie stays `__Host-`, `Secure`, `HttpOnly` and `SameSite=Strict`. Chrome, Edge and Firefox accept that
+  over `http` on these addresses. Safari doesn't, so apps don't run there; there is no weaker fallback.
+- Pylon [checks each browser](browser-check.md) before it opens an app in it, and says what is wrong if it fails.
+- Pylon sends its key only to the address of Combine that `local-init` stored, which may be plain `http` on the
+  container network, and never through a proxy.
+
 ## Accepted risk
 
 **Whoever has the client secret can sign in as the local user, who is a super admin.** There is no password, and the

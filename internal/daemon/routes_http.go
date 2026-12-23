@@ -11,8 +11,8 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -24,11 +24,10 @@ const maxRouteBody = 64 << 10
 var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // registerRoutes adds the pylon.v1 route and network policy APIs and the
-// endpoint registry.
-// Callers manage the routes of the projects their Hive teams own, and list
-// those projects' endpoints. Operators manage all routes, and only they change
-// endpoints and see or change network policies. Setting open access needs super_admin, the explicit grant the
-// contract asks for.
+// endpoint registry. Callers manage the routes of the projects their Hive
+// teams own, and list those projects' endpoints. Operators manage all routes,
+// and only they change endpoints and see or change network policies. Setting
+// open access needs super_admin, the explicit grant the contract asks for.
 func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, projects domain.ProjectAccess) {
 	h := &routeAPI{admin: a, reg: reg, projects: projects}
 
@@ -210,7 +209,7 @@ func decodeProto(w http.ResponseWriter, r *http.Request, m proto.Message) string
 	if err != nil {
 		return "The request could not be read."
 	}
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, m); err != nil {
+	if err := wire.Unmarshal(body, m); err != nil {
 		return "The request is not valid JSON for this call."
 	}
 	return ""

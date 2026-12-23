@@ -61,8 +61,8 @@ func contains(list []string, s string) bool {
 
 // TestWireContract_FieldSets catches drift in either direction between the
 // domain wire types and workfort.pylon.v1. The schemaless "metadata" escape
-// hatch is not emitted by Pylon, and neither is "project_id": its services are
-// all fort-wide so far.
+// hatch is not emitted by Pylon, and neither is "project_id": without it a
+// service is fort-wide, as all of Pylon's are.
 func TestWireContract_FieldSets(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

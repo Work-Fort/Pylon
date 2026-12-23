@@ -74,10 +74,22 @@ func TestLaunchWithCombineDown(t *testing.T) {
 		`,"match":{"host":"one.apps.example"}},"upstream":{"static_bundle":{"app_id":"app","digest":"`+digest+`"}},`+
 		`"access":{"mode":"ROUTE_ACCESS_MODE_TICKET"}}}`, http.StatusCreated)
 
+	checks := healthChecks(t, base, http.StatusOK)
+	if c := checks["combine"]; c != "ok: not called yet" {
+		t.Errorf("combine = %q before any call", c)
+	}
+	if c, ok := checks["hive_directory"]; ok {
+		t.Errorf("hive_directory = %q without --hive-url", c)
+	}
 	// Only an app with a ticket route gets as far as the access check.
 	for app, want := range map[string]int{"app": http.StatusBadGateway, "other": http.StatusNotFound} {
 		call(t, hc, alice, "POST", base+"/api/apps/launch", `{"project_id":"prj","app_id":"`+app+`"}`, want)
 		call(t, hc, alice, "POST", base+"/api/arcade/launch",
 			`{"project_id":"prj","game_id":"`+app+`","bundle_digest":"`+digest+`","slot_id":"slot"}`, want)
+	}
+	// Degraded, not unhealthy: Combine only serves launched apps.
+	checks = healthChecks(t, base, 218)
+	if c := checks["combine"]; !strings.HasPrefix(c, "warning: last call failed ") || !strings.HasSuffix(c, " ago: unreachable") {
+		t.Errorf("combine = %q after a failed call", c)
 	}
 }
