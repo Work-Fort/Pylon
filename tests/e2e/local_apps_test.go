@@ -156,6 +156,14 @@ func TestLocalApps(t *testing.T) {
 	token := localToken(t, base, seed.OIDC.ClientSecret)
 	call(t, hc, token, "POST", base+"/v1/routes", route("one", "app1"), http.StatusUnprocessableEntity)
 	call(t, hc, token, "POST", base+"/api/apps/launch", `{"project_id":"prj","app_id":"app1"}`, http.StatusNotFound)
+	refuseLocalhost := func() {
+		t.Helper()
+		for _, body := range []string{`{"url":"http://localhost:3000"}`, `{"url":"http://127.0.0.1:3000","probe_url":"http://a.localhost:3000"}`} {
+			call(t, hc, token, "POST", base+"/api/admin/services", body, http.StatusBadRequest)
+			call(t, hc, token, "PUT", base+"/api/admin/services/any", body, http.StatusBadRequest)
+		}
+	}
+	refuseLocalhost()
 	d.StopFatal(t)
 
 	// The update path of an install that has no key yet.
@@ -175,6 +183,7 @@ func TestLocalApps(t *testing.T) {
 	token = localToken(t, base, seed.OIDC.ClientSecret)
 	call(t, hc, token, "POST", base+"/v1/routes", route("one", "app1"), http.StatusCreated)
 	call(t, hc, token, "POST", base+"/v1/routes", route("two", "app2"), http.StatusCreated)
+	refuseLocalhost()
 	launch := func(app string) *url.URL {
 		t.Helper()
 		var out struct {

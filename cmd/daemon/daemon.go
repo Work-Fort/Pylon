@@ -487,17 +487,27 @@ func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []
 	for _, svc := range records {
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
-	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
 	if local {
-		if err := applaunch.CheckLocal(urls); err != nil {
-			return fmt.Errorf("--local-app-port %w", err)
-		}
-		return nil
+		return checkLocalURLs(urls)
 	}
+	urls = withoutBlank(urls)
 	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
 		return fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
 	}
 	return nil
+}
+
+// checkLocalURLs reports why the fort can't have these URLs, of which some may
+// be blank, together with --local-app-port.
+func checkLocalURLs(urls []string) error {
+	if err := applaunch.CheckLocal(withoutBlank(urls)); err != nil {
+		return fmt.Errorf("--local-app-port %w", err)
+	}
+	return nil
+}
+
+func withoutBlank(urls []string) []string {
+	return slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
 }
 
 // newTickets returns nil, which refuses ticket routes, when appDomain is
@@ -615,6 +625,10 @@ func run(opts runOptions) error {
 	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
 	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, bootstrap)
+	if opts.localAppPort != 0 {
+		// Also while the key is missing: with it, the next start would fail.
+		admin.CheckServiceURLs = checkLocalURLs
+	}
 	if err := admin.Load(daemonCtx); err != nil {
 		return err
 	}

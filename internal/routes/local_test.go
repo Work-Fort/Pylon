@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -275,6 +276,91 @@ func TestLocalNeedsBothLoopbacks(t *testing.T) {
 	}
 	if _, err := f.g.Launch(context.Background(), "ann", r.GetId(), ""); err == nil {
 		t.Error("launched with [::1] taken")
+	}
+	f.refused("one")
+
+	// Nor does an app get through whose listeners came up before.
+	ln.Close()
+	r = f.create(localRoute(f.port, "two", "app2", "b"))
+	origin, ticket := f.launch(r)
+	session := f.redeem(origin, ticket)
+	f.g.Close()
+	if ln, err = net.Listen("tcp", net.JoinHostPort("::1", fmt.Sprint(f.port))); err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	f.start()
+	f.refused("two", cookie(session))
+}
+
+// refused checks that 127.0.0.1 has nothing for the app at label.
+func (f *localFixture) refused(label string, edit ...func(*http.Request)) {
+	f.t.Helper()
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(f.port)))
+	if err != nil {
+		return // nothing listens
+	}
+	conn.Close()
+	for _, path := range []string{"/", launchPrefix} {
+		if a := f.do("127.0.0.1", "GET", fmt.Sprintf("%s.localhost:%d", label, localPublic), path, "", edit...); a.StatusCode != 404 {
+			f.t.Errorf("%s%s on 127.0.0.1 with [::1] taken = %d, want 404", label, path, a.StatusCode)
+		}
+	}
+}
+
+// Routes that share one address with a route that failed on another stay up.
+func TestFailedAddressLeavesOtherRoutesUp(t *testing.T) {
+	const shared, taken = "127.0.0.1", "127.0.0.2"
+	port := freePort(t)
+	ln, err := net.Listen("tcp", net.JoinHostPort(taken, fmt.Sprint(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	backend := httptest.NewServer(ok)
+	defer backend.Close()
+	u, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPlane(nil, nil, nil, nil)
+	defer p.close()
+	tgt := func(id string, addrs ...string) target {
+		r := endpointRoute(port, id+".test")
+		r.Id = id
+		r.Access = &pylonv1.Access{Mode: pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN}
+		return target{route: r, addresses: addrs, endpoint: u}
+	}
+	status := func(id string) int {
+		t.Helper()
+		req, err := http.NewRequest("GET", "http://"+net.JoinHostPort(shared, fmt.Sprint(port)), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = id + ".test"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	all := []target{tgt("one", shared), tgt("both", shared, taken)}
+	for range 2 { // new and running listeners
+		if failed := p.apply(all); len(failed) != 1 || failed["both"] == "" {
+			t.Fatalf("failed = %v, want only both", failed)
+		}
+		if one, both := status("one"), status("both"); one != 204 || both != 404 {
+			t.Errorf("one = %d, both = %d, want 204 and 404", one, both)
+		}
+	}
+	ln.Close()
+	if failed := p.apply(all); len(failed) != 0 {
+		t.Fatalf("failed = %v after the address became free", failed)
+	}
+	if both := status("both"); both != 204 {
+		t.Errorf("both = %d after the address became free, want 204", both)
 	}
 }
 

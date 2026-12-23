@@ -37,6 +37,7 @@ last super admin), `500`.
 
 Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
 `health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).
+With `--local-app-port`, URLs on `localhost` or under it get `400`: use `127.0.0.1`.
 ServiceRecord adds `id`, `created_at`, `updated_at`.
 
 Writes apply to the live registry at once. Without `?wait` the poller probes asynchronously; with `?wait=true`

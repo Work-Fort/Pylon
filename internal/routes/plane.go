@@ -51,6 +51,8 @@ func (r *running) retire(p *plane) {
 
 // routeListener is one bound address and port of one kind.
 type routeListener interface {
+	// start begins serving, once, after the first update.
+	start()
 	update(runs []*running)
 	stop()
 	drain(ctx context.Context)
@@ -76,6 +78,14 @@ type httpListener struct {
 	stopping atomic.Bool
 	local    *LocalOrigins // set on the listener of local origins
 	routes   atomic.Pointer[[]served]
+}
+
+func (l *httpListener) start() {
+	go func() {
+		if err := l.srv.Serve(l.ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !l.stopping.Load() {
+			log.Error("route listener stopped", "addr", l.ln.Addr(), "err", err)
+		}
+	}()
 }
 
 func (l *httpListener) update(runs []*running) {
@@ -153,7 +163,8 @@ func sameServing(a, b target) bool {
 }
 
 // apply makes the running listeners serve exactly targets. It returns the
-// IDs of the routes it couldn't bind, with the reason. Routes no longer in
+// IDs of the routes it couldn't bind, with the reason; a route that can't
+// have all its addresses is served on none of them. Routes no longer in
 // targets, or serving differently now, take no more requests when it returns.
 // Their upgraded connections are closed at once and other requests after a
 // grace period, which apply doesn't wait for.
@@ -162,7 +173,6 @@ func (p *plane) apply(targets []target) map[string]string {
 	defer p.mu.Unlock()
 
 	tables := map[string][]*running{}
-	owners := map[string][]string{}
 	next := make(map[string]*running, len(targets))
 	for _, t := range targets {
 		run := p.running[t.route.GetId()]
@@ -174,7 +184,6 @@ func (p *plane) apply(targets []target) map[string]string {
 		for _, a := range t.addresses {
 			key := kind + "/" + net.JoinHostPort(a, strconv.Itoa(int(t.route.GetListener().GetPort())))
 			tables[key] = append(tables[key], run)
-			owners[key] = append(owners[key], t.route.GetId())
 		}
 	}
 
@@ -188,24 +197,48 @@ func (p *plane) apply(targets []target) map[string]string {
 		}
 	}
 
+	// Bind everything before serving anything: which routes a listener serves
+	// depends on the other addresses of those routes.
 	failed := map[string]string{}
+	bound := map[string]routeListener{}
 	for key, table := range tables {
-		l, ok := p.listeners[key]
-		if !ok {
-			kind, addr, _ := strings.Cut(key, "/")
-			var err error
-			l, err = p.listen(kind, addr, table)
-			if err != nil {
-				for _, id := range owners[key] {
-					failed[id] = "Pylon couldn't listen on " + addr + "."
-				}
-				log.Warn("route listener failed", "kind", kind, "addr", addr, "err", err)
-				continue
+		if _, ok := p.listeners[key]; ok {
+			continue
+		}
+		kind, addr, _ := strings.Cut(key, "/")
+		l, err := p.listen(kind, addr)
+		if err != nil {
+			for _, run := range table {
+				id := run.target.route.GetId()
+				failed[id] = "Pylon couldn't listen on " + addr + "."
+				delete(next, id)
 			}
-			p.listeners[key] = l
-			log.Info("route listener started", "kind", kind, "addr", addr)
+			log.Warn("route listener failed", "kind", kind, "addr", addr, "err", err)
+			continue
+		}
+		bound[key] = l
+	}
+	for key, table := range tables {
+		l, isNew := bound[key]
+		if !isNew {
+			if l = p.listeners[key]; l == nil {
+				continue // couldn't bind
+			}
+		}
+		table = slices.DeleteFunc(table, func(r *running) bool { return failed[r.target.route.GetId()] != "" })
+		if len(table) == 0 {
+			l.stop()
+			p.drain(l.drain)
+			delete(p.listeners, key)
+			continue
 		}
 		l.update(table)
+		if isNew {
+			l.start()
+			p.listeners[key] = l
+			kind, addr, _ := strings.Cut(key, "/")
+			log.Info("route listener started", "kind", kind, "addr", addr)
+		}
 	}
 	for id, run := range p.running {
 		if next[id] != run {
@@ -229,8 +262,8 @@ func (p *plane) newRunning(t target) *running {
 	return run
 }
 
-// listen binds a new listener and starts serving table on it.
-func (p *plane) listen(kind, addr string, table []*running) (routeListener, error) {
+// listen binds a new listener, which serves nothing until it is started.
+func (p *plane) listen(kind, addr string) (routeListener, error) {
 	switch kind {
 	case "udp":
 		ua, err := net.ResolveUDPAddr("udp", addr)
@@ -241,19 +274,13 @@ func (p *plane) listen(kind, addr string, table []*running) (routeListener, erro
 		if err != nil {
 			return nil, err
 		}
-		l := newUDPListener(pc, p.udpIdle)
-		l.update(table)
-		go l.serve()
-		return l, nil
+		return newUDPListener(pc, p.udpIdle), nil
 	case "stream":
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			return nil, err
 		}
-		l := &streamListener{ln: ln}
-		l.update(table)
-		go l.serve()
-		return l, nil
+		return &streamListener{ln: ln}, nil
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -270,13 +297,6 @@ func (p *plane) listen(kind, addr string, table []*running) (routeListener, erro
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	// Before serving starts: a request may arrive at once.
-	l.update(table)
-	go func() {
-		if err := l.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !l.stopping.Load() {
-			log.Error("route listener stopped", "addr", addr, "err", err)
-		}
-	}()
 	return l, nil
 }
 

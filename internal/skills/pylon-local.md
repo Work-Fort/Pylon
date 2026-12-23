@@ -119,7 +119,7 @@ Create one `ticket` route per app with host `<label>.localhost`, protocol `http`
 bind. All slots and builds of the app share that address. Requests need exactly that host and the public port (`404`
 otherwise). Other Pylon listeners answer `404` for `localhost` and hosts under it, so use `127.0.0.1` in health
 checks, and `403` to requests from app pages. The daemon refuses to start if the issuer or a service URL is on
-`localhost`. Safari can't open these apps, because it drops their cookie.
+`localhost`, and the admin API answers `400` to such service URLs. Safari can't open these apps, because it drops their cookie.
 
 ## 3. `pylon local-secret reset`
 

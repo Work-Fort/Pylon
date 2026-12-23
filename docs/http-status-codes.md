@@ -435,6 +435,9 @@ A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
 `route`, `display` and `commands_path`. Only `url` is required; `url` and
 `probe_url` must be absolute http(s) URLs without credentials, and a non-empty
 `commands_path` must pass the safe relative-path rules above (otherwise `400`).
+With `--local-app-port`, a `url` or `probe_url` on `localhost` or a host under it
+is also `400` and nothing is written, because apps have their addresses there and
+the next start would fail: use `127.0.0.1`.
 Changes apply without a restart.
 
 By default `POST /api/admin/services` and `PUT /api/admin/services/{id}` answer

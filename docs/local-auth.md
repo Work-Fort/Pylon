@@ -149,7 +149,7 @@ Each app has one fixed address: the host of its `ticket` route, which must be on
 - They answer `403` to requests that come from an app's page, and to writes and WebSocket upgrades with
   `Origin: null`, which browsers send for some requests of app pages.
 - The daemon refuses to start if the issuer or a service URL is on `localhost` or under it, because sign-in must stay on
-  another site than apps. Use `127.0.0.1`.
+  another site than apps. The admin API refuses such service URLs with `400`. Use `127.0.0.1`.
 - The session cookie stays `__Host-`, `Secure`, `HttpOnly` and `SameSite=Strict`. Chrome, Edge and Firefox accept that
   over `http` on these addresses. Safari doesn't, so apps don't run there; there is no weaker fallback.
 - Pylon sends its key only to the address of Combine that `local-init` stored, which may be plain `http` on the

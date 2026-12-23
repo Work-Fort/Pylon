@@ -132,7 +132,7 @@ func checkHTTPURL(field, value string) error {
 	return nil
 }
 
-func decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord, bool) {
+func (a *Admin) decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord, bool) {
 	var in serviceInput
 	if !decodeBody(w, r, &in) {
 		return domain.ServiceRecord{}, false
@@ -154,6 +154,9 @@ func decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord
 	}
 	if err == nil {
 		err = domain.ValidateCommandsPath(svc.CommandsPath)
+	}
+	if err == nil && a.CheckServiceURLs != nil {
+		err = a.CheckServiceURLs([]string{svc.URL, svc.ProbeURL})
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -235,7 +238,7 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	svc, ok := decodeService(w, r)
+	svc, ok := a.decodeService(w, r)
 	if !ok {
 		return
 	}
@@ -255,7 +258,7 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	svc, ok := decodeService(w, r)
+	svc, ok := a.decodeService(w, r)
 	if !ok {
 		return
 	}

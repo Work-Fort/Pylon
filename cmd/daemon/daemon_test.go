@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,5 +138,18 @@ func TestRunRefusesMalformedServices(t *testing.T) {
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
 		t.Errorf("database exists (stat error %v)", err)
+	}
+}
+
+// Apps listen where --bind says, with ::1 next to the default.
+func TestLocalOriginsFollowBind(t *testing.T) {
+	for bind, want := range map[string][]string{"127.0.0.1": {"127.0.0.1", "::1"}, "0.0.0.0": {"0.0.0.0"}} {
+		local, err := localOrigins(runOptions{localAuth: true, bind: bind, port: 18000, localAppPort: 17000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(local.Addresses, want) {
+			t.Errorf("--bind %s: %v, want %v", bind, local.Addresses, want)
+		}
 	}
 }
