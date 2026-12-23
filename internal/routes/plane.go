@@ -74,6 +74,7 @@ type httpListener struct {
 	srv      *http.Server
 	ln       net.Listener
 	stopping atomic.Bool
+	local    *LocalOrigins // set on the listener of local origins
 	routes   atomic.Pointer[[]served]
 }
 
@@ -258,7 +259,12 @@ func (p *plane) listen(kind, addr string, table []*running) (routeListener, erro
 	if err != nil {
 		return nil, err
 	}
-	l := &httpListener{ln: ln}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		ln.Close() //nolint:errcheck // nothing uses it yet
+		return nil, err
+	}
+	l := &httpListener{ln: ln, local: p.tickets.localAt(port)}
 	l.srv = &http.Server{
 		Handler:           http.HandlerFunc(l.serve),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -293,6 +299,14 @@ func (p *plane) close() {
 // serve picks the route by host and longest path prefix. Requests no route
 // matches get 404 and reach no backend.
 func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
+	// The port counts too: it is part of the origin, and any other means that
+	// the request didn't come the way browsers are sent.
+	if l.local != nil && !slices.ContainsFunc(*l.routes.Load(), func(s served) bool {
+		return strings.ToLower(r.Host) == l.local.authority(s.route.GetListener().GetMatch().GetHost())
+	}) {
+		http.NotFound(w, r)
+		return
+	}
 	// Paths that could step out of a route's prefix after matching never
 	// reach a route: dot segments, encoded slashes and backslashes.
 	clean := cleanPath(r)

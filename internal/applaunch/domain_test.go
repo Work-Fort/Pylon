@@ -75,3 +75,14 @@ func TestCheckDomainFailsClosedOnOddURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckLocal(t *testing.T) {
+	for _, u := range []string{"http://localhost:16200", "http://LOCALHOST.", "http://fort.localhost:16200", "localhost"} {
+		if err := applaunch.CheckLocal([]string{"http://127.0.0.1:16200", u}); err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	if err := applaunch.CheckLocal([]string{"http://127.0.0.1:16200", "http://[::1]:1", "http://pylon:18000", "https://localhost.example"}); err != nil {
+		t.Error(err)
+	}
+}

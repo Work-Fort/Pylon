@@ -154,7 +154,9 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 Off unless `--app-origin-domain` (environment `PYLON_APP_ORIGIN_DOMAIN`) is set;
 the path is then `404`. It needs `--combine-url` with `--combine-cert` and
 `--combine-key`, or startup fails: Combine decides who may open an app, and Pylon
-asks it before it issues a ticket.
+asks it before it issues a ticket. A single computer uses `--local-app-port`
+instead, with `http://<label>.localhost:<port>` in place of `https://<label>.<domain>`
+and `app_domain` `localhost`; see [local-auth.md](local-auth.md#apps-on-this-computer).
 
 The domain holds the origins of all apps, for example `apps.example`. Apps run
 code that Pylon does not trust, so it must not equal, contain or be under the

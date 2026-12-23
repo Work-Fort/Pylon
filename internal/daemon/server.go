@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,6 +102,37 @@ func RefuseAppHosts(appDomain string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// RefuseLocalApps keeps the apps of a single computer, whose origins are
+// http://<label>.localhost:<publicPort>, away from Pylon's own listeners. It
+// refuses their hosts as RefuseAppHosts does, requests from their pages, and
+// writes and upgrades of unknown origin.
+func RefuseLocalApps(publicPort uint32, next http.Handler) http.Handler {
+	port := strconv.Itoa(int(publicPort))
+	return RefuseAppHosts(routes.LocalDomain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		safe := r.Header.Get("Upgrade") == "" &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions)
+		for _, origin := range r.Header.Values("Origin") {
+			// App pages send no referrer, and for that browsers put "null" in place
+			// of the origin of forms and simple requests. So do sandboxed frames.
+			if localAppOrigin(origin, port) || (origin == "null" && !safe) {
+				writeLaunchError(w, http.StatusForbidden, "invalid_request", "Pages of apps can't use this address.")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+// localAppOrigin reports whether origin is that of an app on this port. Others
+// under localhost, such as those of desktop web views, are not apps.
+func localAppOrigin(origin, port string) bool {
+	u, err := url.Parse(strings.ToLower(origin))
+	if err != nil || u.Scheme != "http" || !strings.HasSuffix(u.Hostname(), "."+routes.LocalDomain) {
+		return false
+	}
+	return u.Port() == port || (u.Port() == "" && port == "80")
 }
 
 // NewMetricsServer creates the plain-HTTP Prometheus listener on addr. It

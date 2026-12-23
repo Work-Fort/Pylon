@@ -55,6 +55,21 @@ func CheckDomain(domain string, fortURLs []string) error {
 	return nil
 }
 
+// CheckLocal reports why apps can't have addresses under localhost: a page there
+// must not be on the site of any host of fortURLs.
+func CheckLocal(fortURLs []string) error {
+	for _, raw := range fortURLs {
+		host, err := hostOf(raw)
+		if err != nil {
+			return err
+		}
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return fmt.Errorf("can't be used while the fort has a URL on %q, because apps get addresses under localhost: use 127.0.0.1 in the issuer and in service URLs", host)
+		}
+	}
+	return nil
+}
+
 // siteOf returns the registrable domain of host by the public suffix list, or
 // "" when it has none: an IP address, a single label or a public suffix.
 func siteOf(host string) string {
