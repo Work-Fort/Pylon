@@ -97,7 +97,6 @@ type Store interface {
 	PolicyStore
 	LocalStore
 	LocalAuthStore
-	AppLaunchStore
 	RouteStore
 	RouteTicketStore
 	// Seed writes the initial content once. It reports false, changing

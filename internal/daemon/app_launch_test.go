@@ -9,6 +9,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,13 +23,18 @@ import (
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/charmbracelet/log"
 
-	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
-const launchBody = `{"project_id":"prj","app_id":"app","digest":"0b84c0e90dccc32642f2638cfa41ba5107ccf4ba9a813545dda6809ca6bf1ef7"}`
+const (
+	launchDigest = "0b84c0e90dccc32642f2638cfa41ba5107ccf4ba9a813545dda6809ca6bf1ef7"
+	launchBody   = `{"project_id":"prj","app_id":"app","digest":"` + launchDigest + `"}`
+	launchHost   = "one.apps.example"
+	launchPage   = "/.well-known/workfort/app-launch/"
+)
 
 type fakeAppAccess struct {
 	err   error
@@ -35,34 +42,129 @@ type fakeAppAccess struct {
 	calls int
 }
 
-func (f *fakeAppAccess) CheckApp(_ context.Context, user string, _ domain.AppBuild) (domain.AppInfo, error) {
+func (f *fakeAppAccess) CheckApp(_ context.Context, user string, _ *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, error) {
 	f.user = user
 	f.calls++
-	return domain.AppInfo{}, f.err
+	return &pylonv1.RedeemAppTicketResponse{EntryPoint: "index.html"}, f.err
 }
 
-func launchConfig(t *testing.T, access domain.AppAccess) (daemon.ServerConfig, *applaunch.Launcher) {
+// noFiles has no app files.
+type noFiles struct{}
+
+func (noFiles) OpenAppFile(context.Context, domain.AppFileRequest) (*domain.AppFile, error) {
+	return nil, domain.ErrNoAppAccess
+}
+
+// projectMembers maps project IDs to the subject that belongs to them.
+type projectMembers map[string]string
+
+func (m projectMembers) AllowsProject(c domain.Claims, project string) bool {
+	return m[project] == c.Subject
+}
+
+// launchFixture has one bundle app with a ticket route on launchHost, and a
+// ticket and an authenticated route to a service.
+type launchFixture struct {
+	cfg                             daemon.ServerConfig
+	port                            uint32
+	appRoute, serviceRoute, private string // route IDs
+}
+
+func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 	t.Helper()
-	store, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "p.db"))
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	cfg := daemon.ServerConfig{
+	f := launchFixture{cfg: daemon.ServerConfig{
 		Registry: daemon.NewRegistry(&fakeProber{}, nil),
 		Validator: tokens{
 			"alice": {Subject: "sub-1", Username: "alice"},
 			"bob":   {Subject: "sub-2", Username: "bob"},
 			"bot":   {Subject: "client-ci", Username: "client-ci", Machine: true},
 		},
-	}
+	}}
 	if access == nil {
-		return cfg, nil
+		f.cfg.Routes = routes.New(routes.Config{Store: store})
+		t.Cleanup(f.cfg.Routes.Close)
+		return f
 	}
-	if cfg.Apps, err = applaunch.New("apps.example", store, access, nil); err != nil {
+
+	tickets, err := routes.NewTickets(routes.TicketConfig{Domain: "apps.example", Store: store, Access: access, Files: noFiles{}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg, cfg.Apps
+	f.cfg.Routes = routes.New(routes.Config{
+		Store: store, Tickets: tickets, Projects: projectMembers{"prj": "sub-1"},
+	})
+	t.Cleanup(f.cfg.Routes.Close)
+
+	operator := routes.Caller{Operator: true}
+	if err := f.cfg.Routes.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:9"}, operator); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.port = uint32(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	bundle := &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: launchDigest}}}
+	service := &pylonv1.Upstream{Kind: &pylonv1.Upstream_ServiceEndpoint{ServiceEndpoint: &pylonv1.ServiceEndpoint{EndpointId: "ep_1"}}}
+	create := func(host string, mode pylonv1.RouteAccessMode, up *pylonv1.Upstream) string {
+		t.Helper()
+		r, err := f.cfg.Routes.Create(ctx, &pylonv1.Route{
+			ProjectId: "prj",
+			Listener: &pylonv1.Listener{
+				Protocol: pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP, Port: f.port,
+				Match: &pylonv1.ListenerMatch{Host: host},
+			},
+			Upstream: up,
+			Access:   &pylonv1.Access{Mode: mode},
+		}, operator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := r.GetStatus(); st.GetState() != pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+			t.Fatalf("route %s is %v: %s", host, st.GetState(), st.GetMessage())
+		}
+		return r.GetId()
+	}
+	f.appRoute = create(launchHost, pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET, bundle)
+	f.serviceRoute = create("two.apps.example", pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET, service)
+	f.private = create("plain.test", pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED, service)
+	return f
+}
+
+// redeem presents the ticket of launchURL to the route on its host, and
+// returns the host.
+func (f launchFixture) redeem(t *testing.T, launchURL string) string {
+	t.Helper()
+	u, err := url.Parse(launchURL)
+	if err != nil {
+		t.Fatal("launch URL is not a URL")
+	}
+	if u.Scheme != "https" || u.Path != launchPage || u.RawQuery != "" || u.User != nil || u.Fragment == "" {
+		t.Fatal("launch URL must be https://<host>" + launchPage + "#<ticket>")
+	}
+	req, err := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d%sredeem", f.port, launchPage),
+		strings.NewReader(`{"ticket":"`+u.Fragment+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = u.Host
+	req.Header.Set("Origin", "https://"+u.Host)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("redeem on %s: status %d", u.Host, resp.StatusCode)
+	}
+	return u.Host
 }
 
 func launchHandler(t *testing.T, cfg daemon.ServerConfig) http.Handler {
@@ -105,50 +207,37 @@ func TestLaunch(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	access := &fakeAppAccess{}
-	cfg, apps := launchConfig(t, access)
-	h := launchHandler(t, cfg)
+	f := newLaunchFixture(t, access)
+	h := launchHandler(t, f.cfg)
 
-	open := func(token, body string) (host, ticket string) {
-		t.Helper()
-		rr := postLaunch(h, token, body)
+	for _, tc := range []struct{ name, token, user, body, host string }{
+		{"by app", "alice", "sub-1", launchBody, launchHost},
+		{"by app without a digest", "alice", "sub-1", `{"project_id":"prj","app_id":"app"}`, launchHost},
+		{"another user", "bob", "sub-2", launchBody, launchHost},
+		{"a user in the body changes nothing", "alice", "sub-1", strings.Replace(launchBody, "{", `{"user":"sub-2",`, 1), launchHost},
+		{"by route", "alice", "sub-1", `{"route_id":"` + f.appRoute + `","digest":"` + launchDigest + `"}`, launchHost},
+		{"by route to a service", "alice", "sub-1", `{"route_id":"` + f.serviceRoute + `"}`, "two.apps.example"},
+	} {
+		rr := postLaunch(h, tc.token, tc.body)
 		if rr.Code != http.StatusOK || rr.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("status %d, headers %v", rr.Code, rr.Header())
+			t.Fatalf("%s: status %d, headers %v", tc.name, rr.Code, rr.Header())
 		}
 		var resp pylonv1.CreateAppLaunchResponse
 		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 			t.Fatal(err)
 		}
-		u, err := url.Parse(resp.GetLaunchUrl())
-		if err != nil {
-			t.Fatal("launch URL is not a URL")
-		}
-		if u.Path != "/.well-known/workfort/app-launch/" {
-			t.Errorf("launch page path = %q", u.Path)
-		}
-		label, ok := strings.CutSuffix(u.Host, "."+resp.GetAppDomain())
-		if !ok || label == "" || strings.Contains(label, ".") || resp.GetAppDomain() != "apps.example" {
-			t.Fatalf("host %q isn't one label under %q", u.Host, resp.GetAppDomain())
+		if access.user != tc.user || resp.GetAppDomain() != "apps.example" {
+			t.Errorf("%s: user %q, domain %q", tc.name, access.user, resp.GetAppDomain())
 		}
 		if left := time.Until(resp.GetTicketExpiresAt().AsTime()); left <= 50*time.Second || left > time.Minute {
-			t.Errorf("ticket is valid for another %s, want about 60s", left)
+			t.Errorf("%s: ticket is valid for another %s, want about 60s", tc.name, left)
 		}
-		return u.Host, u.Fragment
-	}
-
-	host, ticket := open("alice", launchBody)
-	// A user named in the body changes nothing.
-	again, _ := open("alice", strings.Replace(launchBody, "{", `{"user":"sub-2",`, 1))
-	if access.user != "sub-1" || again != host {
-		t.Errorf("user = %q, hosts %q and %q", access.user, host, again)
-	}
-	if other, _ := open("bob", launchBody); other == host {
-		t.Error("two users share an address")
-	}
-	if got, err := apps.Redeem(context.Background(), host, ticket); err != nil || got.User != "sub-1" {
-		t.Errorf("redeem = %+v, %v", got, err)
-	}
-	if strings.Contains(logs.String(), ticket) {
-		t.Error("the ticket was logged")
+		if host := f.redeem(t, resp.GetLaunchUrl()); host != tc.host {
+			t.Errorf("%s: host = %q, want %q", tc.name, host, tc.host)
+		}
+		if _, ticket, _ := strings.Cut(resp.GetLaunchUrl(), "#"); strings.Contains(logs.String(), ticket) {
+			t.Errorf("%s: the ticket was logged", tc.name)
+		}
 	}
 }
 
@@ -158,13 +247,13 @@ func TestLaunchErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{domain.ErrNoAppAccess, 404, "no_access"},
-		{domain.ErrBuildNotAvailable, 409, "build_not_available"},
+		{routes.ErrNoAppAccess, 404, "no_access"},
+		{routes.ErrBuildGone, 409, "build_not_available"},
 		{domain.ErrUnreachable, 502, "upstream_unreachable"},
 		{errors.New("boom"), 500, "internal"},
 	} {
-		cfg, _ := launchConfig(t, &fakeAppAccess{err: tc.err})
-		rr := postLaunch(launchHandler(t, cfg), "alice", launchBody)
+		f := newLaunchFixture(t, &fakeAppAccess{err: tc.err})
+		rr := postLaunch(launchHandler(t, f.cfg), "alice", launchBody)
 		wantLaunchError(t, rr, tc.status, tc.code)
 		if strings.Contains(rr.Body.String(), "boom") {
 			t.Error("internal error shown to the caller")
@@ -172,8 +261,8 @@ func TestLaunchErrors(t *testing.T) {
 	}
 
 	access := &fakeAppAccess{}
-	cfg, _ := launchConfig(t, access)
-	h := launchHandler(t, cfg)
+	f := newLaunchFixture(t, access)
+	h := launchHandler(t, f.cfg)
 	for _, body := range []string{
 		"", "[]", `{"project_id":1}`,
 		strings.Replace(launchBody, `"prj"`, `""`, 1),
@@ -192,29 +281,53 @@ func TestLaunchErrors(t *testing.T) {
 	if rr := postLaunch(h, "", launchBody); rr.Code != 401 {
 		t.Errorf("without a sign-in = %d, want 401", rr.Code)
 	}
-	// No route has ticket access yet, so every route ID is unknown.
-	wantLaunchError(t, postLaunch(h, "alice", `{"route_id":"rte_1"}`), 404, "no_access")
 	if access.calls != 0 {
 		t.Errorf("%d refused requests reached the access check", access.calls)
 	}
+
+	// A fresh launcher, because these count towards the limit.
+	f = newLaunchFixture(t, access)
+	h = launchHandler(t, f.cfg)
+	otherDigest := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, token, body string
+		status            int
+		code              string
+	}{
+		{"unknown route", "alice", `{"route_id":"rte_1"}`, 404, "no_access"},
+		{"app without a ticket route", "alice", `{"project_id":"prj","app_id":"other"}`, 404, "no_access"},
+		{"app of another project", "alice", `{"project_id":"other","app_id":"app"}`, 404, "no_access"},
+		{"another build", "alice", strings.Replace(launchBody, launchDigest, otherDigest, 1), 409, "build_not_available"},
+		{"build of a service", "alice", `{"route_id":"` + f.serviceRoute + `","digest":"` + otherDigest + `"}`, 400, "invalid_request"},
+		{"visible route without tickets", "alice", `{"route_id":"` + f.private + `"}`, 400, "invalid_request"},
+		{"hidden route without tickets", "bob", `{"route_id":"` + f.private + `"}`, 404, "no_access"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantLaunchError(t, postLaunch(h, tc.token, tc.body), tc.status, tc.code)
+		})
+	}
+	access.err = routes.ErrNoAppAccess
+	wantLaunchError(t, postLaunch(h, "bob", strings.Replace(launchBody, launchDigest, otherDigest, 1)), 404, "no_access")
+}
+
+func TestLaunchRateLimit(t *testing.T) {
+	f := newLaunchFixture(t, &fakeAppAccess{})
+	h := launchHandler(t, f.cfg)
 	for range 10 {
 		if rr := postLaunch(h, "alice", launchBody); rr.Code != 200 {
 			t.Fatalf("status %d", rr.Code)
 		}
 	}
 	wantLaunchError(t, postLaunch(h, "alice", launchBody), 429, "rate_limited")
-}
-
-func TestLaunchWithoutDigest(t *testing.T) {
-	cfg, _ := launchConfig(t, &fakeAppAccess{})
-	if rr := postLaunch(launchHandler(t, cfg), "alice", `{"project_id":"prj","app_id":"app"}`); rr.Code != 200 {
-		t.Errorf("status %d, want 200", rr.Code)
+	wantLaunchError(t, postTo(h, deprecatedPath, "alice", deprecatedBody), 429, "rate_limited")
+	if rr := postLaunch(h, "bob", launchBody); rr.Code != 200 {
+		t.Errorf("another user: status %d", rr.Code)
 	}
 }
 
 const (
 	deprecatedPath = "/api/arcade/launch"
-	deprecatedBody = `{"project_id":"prj","game_id":"app","bundle_digest":"0b84c0e90dccc32642f2638cfa41ba5107ccf4ba9a813545dda6809ca6bf1ef7","slot_id":"slot"}`
+	deprecatedBody = `{"project_id":"prj","game_id":"app","bundle_digest":"` + launchDigest + `","slot_id":"slot"}`
 )
 
 func TestDeprecatedLaunch(t *testing.T) {
@@ -222,8 +335,8 @@ func TestDeprecatedLaunch(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	cfg, apps := launchConfig(t, &fakeAppAccess{})
-	h := launchHandler(t, cfg)
+	f := newLaunchFixture(t, &fakeAppAccess{})
+	h := launchHandler(t, f.cfg)
 	postLaunch(h, "alice", launchBody)
 	if strings.Contains(logs.String(), "deprecated") {
 		t.Error("the current path logged a deprecation warning")
@@ -235,24 +348,16 @@ func TestDeprecatedLaunch(t *testing.T) {
 	} {
 		wantLaunchError(t, postTo(h, deprecatedPath, "alice", body), 400, "invalid_request")
 	}
-	hosts := map[string]bool{}
+	wantLaunchError(t, postTo(h, deprecatedPath, "alice", strings.Replace(deprecatedBody, `"app"`, `"other"`, 1)), 404, "no_access")
 	for _, body := range []string{deprecatedBody, strings.Replace(deprecatedBody, `"slot"`, `"other"`, 1)} {
 		rr := postTo(h, deprecatedPath, "alice", body)
 		var resp pylonv1.CreateGameLaunchResponse
 		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &resp); err != nil || rr.Code != 200 {
 			t.Fatalf("status %d, %v", rr.Code, err)
 		}
-		u, err := url.Parse(resp.GetLaunchUrl())
-		if err != nil || u.Path != "/" || resp.GetGameDomain() != "apps.example" {
-			t.Fatalf("path or domain %q differs from v0.23", resp.GetGameDomain())
+		if host := f.redeem(t, resp.GetLaunchUrl()); host != launchHost || resp.GetGameDomain() != "apps.example" {
+			t.Errorf("host %q under %q, want %q", host, resp.GetGameDomain(), launchHost)
 		}
-		if _, err := apps.Redeem(context.Background(), u.Host, u.Fragment); err != nil {
-			t.Errorf("redeem: %v", err)
-		}
-		hosts[u.Host] = true
-	}
-	if len(hosts) != 2 {
-		t.Error("two slots share an address")
 	}
 	if n := strings.Count(logs.String(), "is deprecated"); n != 1 {
 		t.Errorf("%d deprecation warnings, want 1", n)
@@ -260,8 +365,7 @@ func TestDeprecatedLaunch(t *testing.T) {
 }
 
 func TestLaunchOffIs404(t *testing.T) {
-	cfg, _ := launchConfig(t, nil)
-	h := launchHandler(t, cfg)
+	h := launchHandler(t, newLaunchFixture(t, nil).cfg)
 	for _, path := range []string{"/api/apps/launch", deprecatedPath} {
 		if rr := postTo(h, path, "alice", launchBody); rr.Code != 404 {
 			t.Errorf("%s: status %d, want 404", path, rr.Code)
@@ -277,8 +381,7 @@ func TestLaunchRefusesCertificates(t *testing.T) {
 	certFile, keyFile := writeKeyPair(t, ts.TLS.Certificates[0])
 
 	access := &fakeAppAccess{}
-	cfg, _ := launchConfig(t, access)
-	srv, err := daemon.NewMTLSServer(cfg, daemon.MTLSConfig{CertFile: certFile, KeyFile: keyFile, ClientCAFile: certFile})
+	srv, err := daemon.NewMTLSServer(newLaunchFixture(t, access).cfg, daemon.MTLSConfig{CertFile: certFile, KeyFile: keyFile, ClientCAFile: certFile})
 	if err != nil {
 		t.Fatal(err)
 	}

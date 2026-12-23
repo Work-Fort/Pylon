@@ -268,7 +268,7 @@ func TestBundleFilesNotFound(t *testing.T) {
 func TestBundleAccessRemoved(t *testing.T) {
 	f, m := newBundleFixture(t)
 	ctx := context.Background()
-	if _, err := f.g.Launch(ctx, "bob", f.route.GetId()); !errors.Is(err, ErrNoAppAccess) {
+	if _, err := f.g.Launch(ctx, "bob", f.route.GetId(), ""); !errors.Is(err, ErrNoAppAccess) {
 		t.Errorf("launch without access = %v", err)
 	}
 	token, unused := f.open("ann", f.route), f.launch("ann", f.route)
@@ -278,7 +278,7 @@ func TestBundleAccessRemoved(t *testing.T) {
 	f.want("not modified after removal", f.do("GET", bundleHost, wasmURL, "", cookie(token), header("If-None-Match", `"tag"`)), 404, "no_access")
 	f.want("reload after removal", f.redeem(bundleHost, "", cookie(token)), 404, "no_access")
 	f.want("redeem after removal", f.redeem(bundleHost, unused), 404, "no_access")
-	if _, err := f.g.Launch(ctx, "ann", f.route.GetId()); !errors.Is(err, ErrNoAppAccess) {
+	if _, err := f.g.Launch(ctx, "ann", f.route.GetId(), ""); !errors.Is(err, ErrNoAppAccess) {
 		t.Errorf("launch after removal = %v", err)
 	}
 	m.set(func() { m.users["ann"] = true })
@@ -301,7 +301,7 @@ func TestBundleCombineDown(t *testing.T) {
 		if strings.Contains(a.body, "combine detail") || strings.Contains(a.body, "127.0.0.1") || a.Header.Get("Location") != "" {
 			t.Errorf("%s: details of Combine reached the browser: %s", name, a.body)
 		}
-		if _, err := f.g.Launch(context.Background(), "ann", f.route.GetId()); !errors.Is(err, domain.ErrUnreachable) {
+		if _, err := f.g.Launch(context.Background(), "ann", f.route.GetId(), ""); !errors.Is(err, domain.ErrUnreachable) {
 			t.Errorf("%s: launch = %v", name, err)
 		}
 	}

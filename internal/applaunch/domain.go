@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package applaunch opens apps: it gives every user, build and instance its
-// own address and issues the single-use tickets that open it.
+// Package applaunch checks the domain that holds the origins of launched apps.
 package applaunch
 
 import (
@@ -15,8 +14,9 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// maxDomain leaves room for a label and a dot in a 253-character host name.
-const maxDomain = 253 - labelLength - 1
+// maxDomain leaves room for the longest label and a dot in a 253-character host
+// name.
+const maxDomain = 253 - 63 - 1
 
 var (
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -90,22 +90,6 @@ CREATE TABLE IF NOT EXISTS local_refresh_tokens (
 	created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS local_refresh_tokens_family ON local_refresh_tokens (family);
-CREATE TABLE IF NOT EXISTS app_launch_origins (
-	label       TEXT PRIMARY KEY, -- DNS label of the address
-	user        TEXT NOT NULL,
-	project_id  TEXT NOT NULL,
-	app_id      TEXT NOT NULL,
-	digest      TEXT NOT NULL,
-	instance_id TEXT NOT NULL,
-	created_at  TEXT NOT NULL,
-	UNIQUE (user, project_id, app_id, digest, instance_id)
-);
-CREATE TABLE IF NOT EXISTS app_launch_tickets (
-	ticket_hash TEXT PRIMARY KEY,
-	label       TEXT NOT NULL,
-	expires_at  INTEGER NOT NULL -- Unix milliseconds
-);
-CREATE INDEX IF NOT EXISTS app_launch_tickets_expires_at ON app_launch_tickets (expires_at);
 CREATE TABLE IF NOT EXISTS routes (
 	id         TEXT PRIMARY KEY,
 	project_id TEXT NOT NULL,
@@ -139,6 +123,12 @@ CREATE TABLE IF NOT EXISTS route_sessions (
 	state_slot_id TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
+-- Per-user app addresses of older versions, from v0.23 on. They never served an app, and their
+-- tickets worked for 60 seconds, so nothing in these tables is worth keeping.
+DROP TABLE IF EXISTS app_launch_tickets;
+DROP TABLE IF EXISTS app_launch_origins;
+DROP TABLE IF EXISTS game_tickets;
+DROP TABLE IF EXISTS game_hosts;
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 

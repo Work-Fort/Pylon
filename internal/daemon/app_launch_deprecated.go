@@ -9,18 +9,19 @@ import (
 	"github.com/charmbracelet/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/Work-Fort/Pylon/internal/applaunch"
-	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 // deprecatedLaunchPath is the launch path of v0.23. It keeps the request and
-// response bodies of that version; its errors equal AppAccessError on the wire.
+// response bodies of that version, but opens the same fixed host as the current
+// path: slot_id is required and otherwise ignored. Its errors equal
+// AppAccessError on the wire.
 const deprecatedLaunchPath = "/api/arcade/launch"
 
 // handleDeprecatedLaunch serves deprecatedLaunchPath and logs a warning the
 // first time a person uses it. Other callers are refused, so the mTLS listener
 // never adds a second warning.
-func handleDeprecatedLaunch(apps *applaunch.Launcher) http.HandlerFunc {
+func handleDeprecatedLaunch(apps *routes.Registry) http.HandlerFunc {
 	warn := sync.OnceFunc(func() {
 		log.Warn("POST " + deprecatedLaunchPath + " is deprecated; use POST /api/apps/launch")
 	})
@@ -40,17 +41,13 @@ func handleDeprecatedLaunch(apps *applaunch.Launcher) http.HandlerFunc {
 			return
 		}
 
-		launch, err := apps.Launch(r.Context(), domain.AppSession{
-			User:       user,
-			Build:      domain.AppBuild{ProjectID: req.GetProjectId(), AppID: req.GetGameId(), Digest: req.GetBundleDigest()},
-			InstanceID: req.GetSlotId(),
-		})
+		launch, err := apps.LaunchApp(r.Context(), user, req.GetProjectId(), req.GetGameId(), req.GetBundleDigest())
 		if err != nil {
 			writeLaunchFailure(w, err)
 			return
 		}
 		writeProto(w, http.StatusOK, &pylonv1.CreateGameLaunchResponse{
-			LaunchUrl:       launch.URL("/"),
+			LaunchUrl:       launch.URL,
 			GameDomain:      launch.Domain,
 			TicketExpiresAt: timestamppb.New(launch.ExpiresAt),
 		})

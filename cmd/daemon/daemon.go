@@ -386,12 +386,12 @@ func newBuilds(opts runOptions) (*combine.Client, error) {
 	return c, nil
 }
 
-// newLauncher returns nil when originDomain is empty. Otherwise it checks the
-// domain against every URL the fort is configured with, including the startup
-// services, which a seeded database ignores.
-func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, builds *combine.Client, originDomain, issuerURL string) (*applaunch.Launcher, error) {
+// checkOriginDomain checks originDomain, unless it is empty, against every URL
+// the fort is configured with, including the startup services, which a seeded
+// database ignores.
+func checkOriginDomain(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain, issuerURL string) error {
 	if originDomain == "" {
-		return nil, nil
+		return nil
 	}
 	urls := []string{issuerURL}
 	for _, svc := range services {
@@ -399,27 +399,20 @@ func newLauncher(ctx context.Context, store domain.Store, services []config.Serv
 	}
 	records, err := store.ListServices(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list services: %w", err)
+		return fmt.Errorf("list services: %w", err)
 	}
 	for _, svc := range records {
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
 	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
 	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
-		return nil, fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
+		return fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
 	}
-	if builds == nil {
-		return nil, errors.New("--app-origin-domain needs an access check for apps: set --combine-url")
-	}
-	launcher, err := applaunch.New(originDomain, store, builds, nil)
-	if err != nil {
-		return nil, fmt.Errorf("--app-origin-domain: %w", err)
-	}
-	return launcher, nil
+	return nil
 }
 
 // newTickets returns nil, which refuses ticket routes, when appDomain is
-// empty. newLauncher has checked the domain and builds.
+// empty. checkOriginDomain has checked the domain.
 func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain, sessionTTL string) (*routes.Tickets, error) {
 	if appDomain == "" {
 		return nil, nil
@@ -427,6 +420,9 @@ func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain
 	ttl, err := time.ParseDuration(sessionTTL)
 	if err != nil || ttl < time.Second {
 		return nil, fmt.Errorf("--app-session-ttl %q must be a duration of at least 1s, such as 12h", sessionTTL)
+	}
+	if builds == nil {
+		return nil, errors.New("--app-origin-domain needs an access check for apps: set --combine-url")
 	}
 	return routes.NewTickets(routes.TicketConfig{
 		Domain: appDomain, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, State: builds, SessionTTL: ttl,
@@ -497,8 +493,7 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
-	apps, err := newLauncher(daemonCtx, store, services, builds, opts.appOriginDomain, auth.discovery.IssuerURL)
-	if err != nil {
+	if err := checkOriginDomain(daemonCtx, store, services, opts.appOriginDomain, auth.discovery.IssuerURL); err != nil {
 		return err
 	}
 	tickets, err := newTickets(store, builds, opts.appOriginDomain, opts.appSessionTTL)
@@ -578,7 +573,6 @@ func run(opts runOptions) error {
 		Admin:     admin,
 		Version:   opts.version,
 		DB:        store,
-		Apps:      apps,
 		Routes:    routeRegistry,
 		Projects:  projects,
 	}

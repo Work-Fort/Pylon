@@ -156,7 +156,7 @@ func (f *stateFixture) bundle(digest string) *pylonv1.Route {
 // openSlot opens the app for user with a slot and returns the session token.
 func (f *stateFixture) openSlot(user, slot string) string {
 	f.t.Helper()
-	l, err := f.g.LaunchApp(context.Background(), user, "prj", "app", WithAppState(slot))
+	l, err := f.g.LaunchApp(context.Background(), user, "prj", "app", "", WithAppState(slot))
 	if err != nil {
 		f.t.Fatal(err)
 	}
