@@ -59,7 +59,9 @@ type Config struct {
 	// name. A route naming an unknown policy isn't served.
 	Policies NetworkPolicies
 	// Certificates returns the certificate a tls terminate route serves for
-	// its SNI host. Nil leaves those routes pending.
+	// its SNI host. It is called at every handshake, so it should answer from
+	// memory. A route it has no certificate for stays pending. Nil leaves all
+	// those routes pending.
 	Certificates func(host string) (*tls.Certificate, error)
 }
 
@@ -456,12 +458,8 @@ func (g *Registry) reload(ctx context.Context) error {
 			t.networks = networks
 		}
 		if l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE {
-			var cert *tls.Certificate
-			var cerr error = errors.New("no certificate source")
-			if g.certs != nil {
-				cert, cerr = g.certs(l.GetMatch().GetHost())
-			}
-			if cerr != nil || cert == nil {
+			cert, cerr := newRouteCert(l.GetMatch().GetHost(), g.certs)
+			if cerr != nil {
 				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_PENDING,
 					Message: "Waiting for a certificate for " + l.GetMatch().GetHost() + "."}
 				continue

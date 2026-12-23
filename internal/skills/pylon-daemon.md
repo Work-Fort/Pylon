@@ -44,7 +44,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--app-session-ttl` | `12h` | How long a browser may use an app opened through a `ticket` route before it has to be opened again. |
 | `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--route-network-policies` | | Network access policies TCP, TLS and UDP routes name in `access.policy_ref`, as `ref=cidr\|cidr,ref2=cidr` (a bare IP is one address). A route naming a policy not listed here is `failed`. |
-| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files for TLS `terminate` routes. Without a certificate those routes stay `pending`. |
+| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files for TLS `terminate` routes. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
 | `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
