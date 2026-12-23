@@ -104,7 +104,7 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 - `hive_directory` (only with `--hive-url`): `warning` while the team sync fails but the last copy is under 24h old;
   `error` before the first successful sync (so `503` right after the start) or once the copy is stale.
 - `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
-  before any. A failed call is `error` until a later one succeeds. The check itself never calls Combine.
+  before any. A failed call is `warning` (degraded, not `503`) until a later one succeeds. The check itself never calls Combine.
 - `services` is informational: registered services being down **never** affects Pylon's own status.
 
 Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.

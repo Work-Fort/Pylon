@@ -184,7 +184,7 @@ func TestHealth_HiveDirectoryAndCombine(t *testing.T) {
 		{"call succeeded", nil, stubCalls{At: ago(5 * time.Second)},
 			CheckResult{"combine", SeverityOK, "last call succeeded 5s ago"}, http.StatusOK},
 		{"call failed", nil, stubCalls{At: ago(time.Minute), Failure: "status 502"},
-			CheckResult{"combine", SeverityError, "last call failed 1m0s ago: status 502"}, http.StatusServiceUnavailable},
+			CheckResult{"combine", SeverityWarning, "last call failed 1m0s ago: status 502"}, StatusDegraded},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := NewHealth("", nil, nil)

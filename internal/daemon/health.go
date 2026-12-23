@@ -183,6 +183,9 @@ func (h *Health) checkTeams() CheckResult {
 	return c
 }
 
+// checkCombine reports a failed last call as a warning: Combine only serves
+// launched apps, so Pylon's own work goes on, and the result can stay until the
+// next launch, which may be hours away.
 func (h *Health) checkCombine() CheckResult {
 	st := h.combine.LastCall()
 	if st.At.IsZero() {
@@ -190,7 +193,7 @@ func (h *Health) checkCombine() CheckResult {
 	}
 	age := h.now().Sub(st.At).Round(time.Second)
 	if st.Failure != "" {
-		return CheckResult{Name: "combine", Severity: SeverityError, Message: fmt.Sprintf("last call failed %s ago: %s", age, st.Failure)}
+		return CheckResult{Name: "combine", Severity: SeverityWarning, Message: fmt.Sprintf("last call failed %s ago: %s", age, st.Failure)}
 	}
 	return CheckResult{Name: "combine", Severity: SeverityOK, Message: fmt.Sprintf("last call succeeded %s ago", age)}
 }

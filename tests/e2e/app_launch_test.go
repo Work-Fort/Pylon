@@ -87,8 +87,9 @@ func TestLaunchWithCombineDown(t *testing.T) {
 		call(t, hc, alice, "POST", base+"/api/arcade/launch",
 			`{"project_id":"prj","game_id":"`+app+`","bundle_digest":"`+digest+`","slot_id":"slot"}`, want)
 	}
-	checks = healthChecks(t, base, http.StatusServiceUnavailable)
-	if c := checks["combine"]; !strings.HasPrefix(c, "error: last call failed ") || !strings.HasSuffix(c, " ago: unreachable") {
+	// Degraded, not unhealthy: Combine only serves launched apps.
+	checks = healthChecks(t, base, 218)
+	if c := checks["combine"]; !strings.HasPrefix(c, "warning: last call failed ") || !strings.HasSuffix(c, " ago: unreachable") {
 		t.Errorf("combine = %q after a failed call", c)
 	}
 }
