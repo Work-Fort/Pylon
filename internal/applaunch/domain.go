@@ -7,9 +7,12 @@ package applaunch
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // maxDomain leaves room for a label and a dot in a 253-character host name.
@@ -22,7 +25,8 @@ var (
 
 // CheckDomain reports why domain can't be the parent of all app addresses.
 // Pages of apps run code Pylon doesn't trust, so the domain must be unrelated
-// to the hosts of fortURLs: neither the same, nor above, nor below.
+// to the hosts of fortURLs: neither the same, nor above, nor below, nor on the
+// same site, because browsers send SameSite cookies between hosts of one site.
 func CheckDomain(domain string, fortURLs []string) error {
 	labels := strings.Split(domain, ".")
 	for _, l := range labels {
@@ -44,8 +48,24 @@ func CheckDomain(domain string, fortURLs []string) error {
 		if host == domain || strings.HasSuffix(host, "."+domain) || strings.HasSuffix(domain, "."+host) {
 			return fmt.Errorf("must not equal, contain or be under %q, a host this fort uses", host)
 		}
+		if site := siteOf(domain); site != "" && site == siteOf(host) {
+			return fmt.Errorf("must not be on the same site (%s) as %q, a host this fort uses", site, host)
+		}
 	}
 	return nil
+}
+
+// siteOf returns the registrable domain of host by the public suffix list, or
+// "" when it has none: an IP address, a single label or a public suffix.
+func siteOf(host string) string {
+	if net.ParseIP(host) != nil {
+		return ""
+	}
+	site, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return ""
+	}
+	return site
 }
 
 // hostOf returns the lowercase host name of a configured URL. It never

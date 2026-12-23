@@ -51,6 +51,8 @@ type Config struct {
 	Validator domain.TokenValidator
 	// Projects says who may use authenticated routes. Nil lets nobody.
 	Projects domain.ProjectAccess
+	// Tickets serves ticket routes. Nil refuses them.
+	Tickets *Tickets
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
 	// Policies are the network access policies tcp, tls and udp routes may
@@ -92,7 +94,7 @@ func New(cfg Config) *Registry {
 		binds:    cfg.Binds,
 		policies: cfg.Policies,
 		certs:    cfg.Certificates,
-		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles),
+		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets),
 		now:      func() time.Time { return time.Now().UTC() },
 		status:   map[string]*pylonv1.RouteStatus{},
 	}
@@ -365,6 +367,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	if err := protocolAllowed(r, c); err != nil {
 		return err
 	}
+	if err := g.plane.tickets.checkRoute(r); err != nil {
+		return err
+	}
 	if _, err := g.binds.Addresses(r.GetListener().GetBind()); err != nil {
 		return err
 	}
@@ -462,6 +467,11 @@ func (g *Registry) reload(ctx context.Context) error {
 			t.cert = cert
 		}
 		if rerr := ReservedConflict(r, g.reserved); rerr != nil {
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
+			continue
+		}
+		// The app domain may have changed since the route was stored.
+		if rerr := g.plane.tickets.checkRoute(r); rerr != nil {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
 			continue
 		}

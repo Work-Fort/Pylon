@@ -102,6 +102,24 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 				Field:   "route.listener.match.host",
 			}
 		}
+		// A ticket route's launch page and session cookie cover its whole
+		// host, and browsers send cookies to every port of a host, so nothing
+		// else may answer there, a tls route included.
+		if h := l.GetMatch().GetHost(); h != "" && h == ol.GetMatch().GetHost() && (isTicket(r) || isTicket(o)) {
+			return &Error{
+				Code:    CodeListenerConflict,
+				Message: fmt.Sprintf("Another route already serves host %s, and a ticket route shares its host with no other route.", h),
+				Field:   "route.listener.match.host",
+			}
+		}
+		if app := r.GetUpstream().GetStaticBundle().GetAppId(); app != "" && isTicket(r) && isTicket(o) &&
+			r.GetProjectId() == o.GetProjectId() && app == o.GetUpstream().GetStaticBundle().GetAppId() {
+			return &Error{
+				Code:    CodeListenerConflict,
+				Message: fmt.Sprintf("Route %s is already the ticket route of this app; update it instead.", o.GetId()),
+				Field:   "route.upstream.static_bundle.app_id",
+			}
+		}
 		if Transport(l.GetProtocol()) != Transport(ol.GetProtocol()) || l.GetPort() != ol.GetPort() ||
 			!bindsOverlap(l.GetBind(), ol.GetBind()) {
 			continue

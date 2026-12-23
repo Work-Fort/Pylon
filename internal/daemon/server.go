@@ -87,6 +87,24 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	return mux
 }
 
+// RefuseAppHosts answers 404 to requests for appDomain and every host under
+// it, and passes the rest to next. Pages of apps run code Pylon doesn't trust,
+// so their hosts must not reach Pylon's own API.
+func RefuseAppHosts(appDomain string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		host = strings.TrimSuffix(host, ".")
+		if host == appDomain || strings.HasSuffix(host, "."+appDomain) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // NewMetricsServer creates the plain-HTTP Prometheus listener on addr. It
 // serves only GET /metrics, without authentication, and 404 for anything
 // else; it is meant for a loopback or VPN-only address.
