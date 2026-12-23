@@ -17,7 +17,7 @@ var (
 	ErrConflict = errors.New("already exists")
 
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
-	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin without a bootstrap admin")
+	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin")
 
 	// ErrNotLocal is returned when a store was already seeded by a daemon
 	// rather than by local-init.

@@ -96,8 +96,9 @@ type PrincipalRef struct {
 	Principal     string `json:"principal"`
 }
 
-// PolicyGrants is the grant listing. BootstrapAdmins are permanent super admins
-// configured at startup.
+// PolicyGrants is the grant listing. BootstrapAdmins are super admins that
+// hold no grant and can't be removed: the user of a --local-auth install.
+// Entries of --bootstrap-admin are imported into Grants instead.
 type PolicyGrants struct {
 	Grants          []Grant        `json:"grants"`
 	BootstrapAdmins []PrincipalRef `json:"bootstrap_admins"`

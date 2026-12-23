@@ -98,9 +98,10 @@ func (p PrincipalRef) matchesIdentity(c Claims) bool {
 	}
 }
 
-// ResolveRole returns the highest role the caller holds. Groups come from the
-// OIDC token and from locally managed memberships.
-func ResolveRole(c Claims, bootstrap []PrincipalRef, grants []Grant, members []GroupMember) Role {
+// ResolveRole returns the highest role the caller holds. permanent principals
+// are super admins without a grant. Groups come from the OIDC token and from
+// locally managed memberships.
+func ResolveRole(c Claims, permanent []PrincipalRef, grants []Grant, members []GroupMember) Role {
 	var groups []string
 	if c.AuthMethod == AuthOIDC {
 		groups = append(groups, c.Groups...)
@@ -117,7 +118,7 @@ func ResolveRole(c Claims, bootstrap []PrincipalRef, grants []Grant, members []G
 		return p.matchesIdentity(c)
 	}
 
-	if slices.ContainsFunc(bootstrap, matches) {
+	if slices.ContainsFunc(permanent, matches) {
 		return RoleSuperAdmin
 	}
 	role := RoleNone

@@ -15,7 +15,7 @@ import (
 type Admin struct {
 	store     domain.Store
 	registry  *Registry
-	bootstrap []domain.PrincipalRef
+	permanent []domain.PrincipalRef
 
 	// writeMu serialises mutations with the reload that follows them, so an
 	// older snapshot can never overwrite a newer one.
@@ -25,10 +25,10 @@ type Admin struct {
 	fortName string
 }
 
-// NewAdmin creates the management layer. bootstrap principals are permanent
-// super admins that the API cannot remove.
-func NewAdmin(store domain.Store, registry *Registry, bootstrap []domain.PrincipalRef) *Admin {
-	return &Admin{store: store, registry: registry, bootstrap: bootstrap}
+// NewAdmin creates the management layer. permanent principals, such as the user
+// of a local install, are super admins that the API cannot remove.
+func NewAdmin(store domain.Store, registry *Registry, permanent []domain.PrincipalRef) *Admin {
+	return &Admin{store: store, registry: registry, permanent: permanent}
 }
 
 // Load applies the stored services and settings to the running daemon.
@@ -103,5 +103,5 @@ func (a *Admin) role(ctx context.Context, claims domain.Claims) (domain.Role, er
 	if err != nil {
 		return domain.RoleNone, err
 	}
-	return domain.ResolveRole(claims, a.bootstrap, grants, members), nil
+	return domain.ResolveRole(claims, a.permanent, grants, members), nil
 }
