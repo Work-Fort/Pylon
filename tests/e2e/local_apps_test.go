@@ -78,6 +78,37 @@ func portOf(t *testing.T, addr string) string {
 	return port
 }
 
+// redeemChecked does what a browser does at the launch URL u, the check of the
+// browser included, and returns the session cookie. addr is where Pylon listens.
+func redeemChecked(t *testing.T, addr string, u *url.URL) *http.Cookie {
+	t.Helper()
+	const check = "/.well-known/workfort/browser-check/"
+	post := func(host, path, body string, cookie *http.Cookie, status int) *http.Response {
+		t.Helper()
+		headers := map[string]string{"Origin": "http://" + host}
+		if cookie != nil {
+			headers["Cookie"] = cookie.Name + "=" + cookie.Value
+		}
+		resp, out := send(t, http.DefaultClient, "POST", "http://"+addr+path, host, body, headers)
+		if resp.StatusCode != status {
+			t.Fatalf("%s = %d %s, want %d", path, resp.StatusCode, out, status)
+		}
+		return resp
+	}
+	resp := post(u.Host, u.Path+"redeem", `{"ticket":"`+u.Fragment+`"}`, nil, http.StatusPreconditionRequired)
+	page, err := resp.Location()
+	if err != nil || page.Path != check || page.Host == u.Host || page.Port() != u.Port() || len(resp.Cookies()) != 1 {
+		t.Fatalf("the check is at %v, %v", page, err)
+	}
+	pending := resp.Cookies()[0]
+	proof := post(page.Host, check+"cookie", "", nil, http.StatusNoContent).Cookies()[0]
+	post(page.Host, check+"passed", "", nil, http.StatusConflict)
+	if back := post(page.Host, check+"passed", "", proof, http.StatusNoContent).Header.Get("Location"); back != "http://"+u.Host+u.Path {
+		t.Fatalf("the check returns to %s", back)
+	}
+	return post(u.Host, u.Path+"redeem", "{}", pending, http.StatusOK).Cookies()[0]
+}
+
 // TestLocalApps opens an app on a single computer: local-init --app-gateway,
 // the daemon, a Combine that takes only Pylon's key, and a restart.
 func TestLocalApps(t *testing.T) {
@@ -203,11 +234,7 @@ func TestLocalApps(t *testing.T) {
 		t.Fatalf("apps open at %s://%s and %s", one.Scheme, one.Host, two.Host)
 	}
 	origin := "http://" + one.Host
-	resp, body := send(t, hc, "POST", "http://127.0.0.1:"+appPort+one.Path+"redeem", one.Host, `{"ticket":"`+one.Fragment+`"}`, map[string]string{"Origin": origin})
-	if resp.StatusCode != http.StatusOK || len(resp.Cookies()) != 1 {
-		t.Fatalf("redeem = %d %s", resp.StatusCode, body)
-	}
-	c := resp.Cookies()[0]
+	c := redeemChecked(t, "127.0.0.1:"+appPort, one)
 	if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
 		t.Error("the cookie is weaker than on a fort")
 	}

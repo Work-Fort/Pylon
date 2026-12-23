@@ -16,6 +16,13 @@ async function redeem() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(ticket ? { ticket } : {}),
   });
+  if (response.status === 428) {
+    // On a single computer, Pylon checks the browser first, on a page of its own
+    // that comes back here. The ticket is unused and stays out of that address.
+    byId('message').textContent = 'Checking this browser.';
+    location.replace(response.headers.get('Location'));
+    return null;
+  }
   const answer = await response.json();
   if (!response.ok) throw new Error(answer.message);
   return answer;
@@ -60,6 +67,7 @@ async function main() {
       : "The app can't be reached. Reload the page to try again.";
     return;
   }
+  if (!app) return; // on the way to the check
   const title = describe(app);
   // Work that must finish before the app's own code runs goes here.
   start(app, title);

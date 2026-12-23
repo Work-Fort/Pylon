@@ -217,6 +217,12 @@ origin Pylon itself serves, and never forwards:
 | `GET /.well-known/workfort/app-launch/` | The launch page. It takes the ticket out of the URL fragment, redeems it, then shows the app in a frame |
 | `POST /.well-known/workfort/app-launch/redeem` | `RedeemAppTicketRequest` → `200` `RedeemAppTicketResponse` (`workfort.pylon.v1`, `app_access.proto`). With an empty ticket (`{}`, a reload) it gives the same answer for the live session |
 
+On a single computer, a browser without a live session for the app must pass a
+[check](browser-check.md) first. A redeem with a valid ticket then answers `428`
+with the address of the check in `Location`, and sets the cookie
+`__Host-pylon-app-check`. After the check, a redeem with an empty ticket and that
+cookie redeems the ticket.
+
 Redeeming sets the session cookie `__Host-pylon-app` (Secure, HttpOnly,
 SameSite=Strict, no Domain), valid on that host and route for
 `--app-session-ttl` (12 hours). Pylon stores only its hash. Every other path goes
@@ -246,6 +252,7 @@ Errors on the origin are `AppAccessError`:
 | 405 | `invalid_request` | Wrong method on a path of Pylon's own or on a file |
 | 409 | `build_not_available` | The build can't be served any more |
 | 416 | `invalid_request` | The file doesn't have the requested range |
+| 428 | `browser_check_required` | Single computer only: the browser must pass the check at `Location` first; the ticket stays usable |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | Combine can't be reached or refuses Pylon itself; the ticket stays usable, and the detail is logged |
 
@@ -254,6 +261,30 @@ Every answer has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
 WebAssembly and connections only to the app's own origin. The launch page can't
 be framed at all; the app can be framed only by its own origin, because the
 launch page shows it in a frame. A policy the app sends itself applies as well.
+
+### Browser check: browser → Pylon
+
+Only on a single computer; see [browser-check.md](browser-check.md). Requests and
+answers have no body, except the pages and errors (`AppAccessError`). Paths are
+below `/.well-known/workfort/browser-check/`. On Pylon's main listener, without
+sign-in:
+
+| Request | Answer |
+|---------|--------|
+| `GET` (the path itself) | The start page |
+| `POST start` | `201` with the check page's address in `Location`; `403 invalid_request` from another origin, `409 no_apps` while no app is served, `429 rate_limited` above 32 checks at a time |
+
+At the address of an open check, on the app port:
+
+| Request | Answer |
+|---------|--------|
+| `GET` (the path itself) | The check page |
+| `GET reach` | `204`, readable from any origin |
+| `POST cookie` | `204`, sets the test cookie `__Host-pylon-check` |
+| `GET cookie` | `204` if the cookie came back, or `409 cookie_dropped` |
+| `POST passed` | `204`, with the launch page in `Location` if a launch began the check; `409 cookie_dropped` without the cookie |
+
+A check that has ended answers `404`.
 
 ### App state: browser → Pylon → Combine
 

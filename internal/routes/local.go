@@ -59,6 +59,9 @@ func (l *LocalOrigins) checkRoute(r *pylonv1.Route) *Error {
 		}
 		return nil
 	}
+	if checkHost(host) {
+		return invalid("route.listener.match.host", "Hosts that begin with %s are only for browser checks.", checkLabel)
+	}
 	if li.GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP {
 		return invalid("route.listener.protocol", "A ticket route must use http on this Pylon.")
 	}

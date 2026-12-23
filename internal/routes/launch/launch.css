@@ -8,5 +8,7 @@ dt { font-weight: 600; }
 dd { margin: 0; }
 main { flex: 1; min-height: 0; display: flex; }
 main p { margin: auto; padding: 1rem; }
+#report { margin: auto; max-width: 40rem; padding: 1rem; }
+#report p { margin: 0.5rem 0; padding: 0; }
 iframe { flex: 1; width: 100%; border: 0; }
 [hidden] { display: none; }

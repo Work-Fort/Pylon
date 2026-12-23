@@ -76,7 +76,8 @@ type httpListener struct {
 	srv      *http.Server
 	ln       net.Listener
 	stopping atomic.Bool
-	local    *LocalOrigins // set on the listener of local origins
+	local    *LocalOrigins  // set on the listener of local origins
+	checks   *browserChecks // set with local
 	routes   atomic.Pointer[[]served]
 }
 
@@ -292,6 +293,9 @@ func (p *plane) listen(kind, addr string) (routeListener, error) {
 		return nil, err
 	}
 	l := &httpListener{ln: ln, local: p.tickets.localAt(port)}
+	if l.local != nil {
+		l.checks = p.tickets.checks
+	}
 	l.srv = &http.Server{
 		Handler:           http.HandlerFunc(l.serve),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -319,6 +323,10 @@ func (p *plane) close() {
 // serve picks the route by host and longest path prefix. Requests no route
 // matches get 404 and reach no backend.
 func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
+	if l.checks != nil && l.checks.open(strings.ToLower(r.Host)) {
+		l.checks.serve(w, r)
+		return
+	}
 	// The port counts too: it is part of the origin, and any other means that
 	// the request didn't come the way browsers are sent.
 	if l.local != nil && !slices.ContainsFunc(*l.routes.Load(), func(s served) bool {

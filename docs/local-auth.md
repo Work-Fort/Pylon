@@ -142,7 +142,7 @@ docker run -v workfort-pylon-data:/data -p 127.0.0.1:16180:18000 \
 Each app has one fixed address: the host of its `ticket` route, which must be one label under `localhost`, use `http` on
 `--local-app-port` and have the default bind. Slots and builds of an app share the address.
 
-- The `Host` header must be exactly a known `<label>.localhost` and the public port. Anything else gets `404`: another
+- The `Host` header must be exactly a known `<label>.localhost`, or that of an open browser check, and the public port. Anything else gets `404`: another
   port, an IP address, bare `localhost` or an unknown label.
 - Pylon's other listeners answer `404` for `localhost` and every host under it, the sign-in endpoints included. Use
   `127.0.0.1` for them, also in health checks.
@@ -152,6 +152,7 @@ Each app has one fixed address: the host of its `ticket` route, which must be on
   another site than apps. The admin API refuses such service URLs with `400`. Use `127.0.0.1`.
 - The session cookie stays `__Host-`, `Secure`, `HttpOnly` and `SameSite=Strict`. Chrome, Edge and Firefox accept that
   over `http` on these addresses. Safari doesn't, so apps don't run there; there is no weaker fallback.
+- Pylon [checks each browser](browser-check.md) before it opens an app in it, and says what is wrong if it fails.
 - Pylon sends its key only to the address of Combine that `local-init` stored, which may be plain `http` on the
   container network, and never through a proxy.
 
