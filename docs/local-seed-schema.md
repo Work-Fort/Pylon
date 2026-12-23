@@ -11,7 +11,8 @@ Context: `docs/local-mode-design.md` in the Scope repo (Bootstrap contract, depe
 `/seed` in the consumer's container, so **each service parses `/seed/seed.json`**.
 
 Pylon doesn't write a seed for itself. `local-init` writes Pylon's signing key, the local user, the admin grant
-and the service registry directly into Pylon's own DB (`workfort-pylon-data`).
+and the service registry directly into Pylon's own DB (`workfort-pylon-data`), and with `--app-gateway` also
+[Pylon's key for Combine](#pylon-to-combine-optional).
 
 **File permissions:** every `seed.json` is mode `0400`, owned by the consumer image's runtime UID/GID. The orchestrator
 passes these to `local-init` (`--owner <consumer>=<uid>:<gid>`) from the stack manifest. The consumer directory is
@@ -22,7 +23,8 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 ## Import rules (all services)
 
 1. **First start only.** Import the seed in one transaction if the DB has no policy yet. If the DB is already
-   initialized, ignore the seed and log `seed ignored: already initialized`. Re-init means new volumes.
+   initialized, ignore the seed and log `seed ignored: already initialized`. Re-init means new volumes. The only
+   exception is an [update seed](#update-seed) for Combine.
 2. **Version gate.** Reject any `schema` other than `workfort.local-seed/v1`. Within v1, ignore unknown fields.
    Additions are backward compatible; anything breaking becomes `v2`.
 3. **`service` must equal your own name.** Refuse to start on a mismatch.
@@ -34,6 +36,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
    A third exception is `peers.hive.key` in a keeper's seed (`auth-keeper` or `login-keeper`): the orchestrator copies it
    once into that keeper's private state volume, see [Auth keeper](#auth-keeper-optional) and
    [Login keeper](#login-keeper-optional).
+   Pylon also keeps its own key for Combine in plaintext, in its database and not in a seed of its own.
 5. **Refuse to start without policy in local mode** (#scope#4314). In local mode, a service that has neither an
    initialized policy nor a valid seed exits non-zero with a clear error. It must never start in an open or
    unauthenticated state.
@@ -93,6 +96,7 @@ After every service reports healthy, the orchestrator deletes all `workfort-seed
 | `oidc.audience` | string | Accepted `aud`. Always `workfort-local`. |
 | `oidc.client_id` | string | Client ID (Scope's flow). Services usually don't need it. |
 | `oidc.client_secret` | string | **Only in `scope`'s seed.** Plaintext secret the app sends to Pylon's token endpoint: 43 unpadded base64url characters (32 random bytes). Whoever has it can sign in as `human`. See [local-auth.md](local-auth.md#client-secret). |
+| `update` | bool | **Only in an [update seed](#update-seed) for Combine**, and always `true` there. A first-start seed doesn't have it. |
 | `human` | object | The single local OIDC user. Grant `role` to the identity whose token `sub` equals `human.sub`. Match on `sub`, not username. |
 | `identities[]` | array | Non-human principals to create, each with zero or more caller-supplied keys in **this service's** key format. |
 | `identities[].type` | `service` \| `agent` | Maps to the service's identity type. |
@@ -118,6 +122,7 @@ or encode other services' permission lists.
 | `admin` | Service administration, including **minting and revoking agent keys** for non-super-admin identities. Flow's identity gets it. |
 | `agent-runtime` | Starting and stopping agent runtimes on Flow, and nothing else. Only Hive's identity in Flow's seed gets it, if `--peer-url flow=` is given. |
 | `auth-keeper` | Keeping local provider accounts signed in. Hive limits it to `account:keep`. Only the auth keeper's identity in Hive's seed gets it, if `--auth-keeper` is given, and the login keeper's, if `--login-keeper` is given. |
+| `app-gateway` | Serving hosted web apps to users. Combine decides what it allows: `bundle:read` and `bundle:act-for-user`. Only Pylon's identity in Combine's seed gets it, if `--app-gateway` is given. Combine also accepts the deprecated name `arcade-gateway`, which Pylon never writes. |
 | `local-worker` | The standard agent permission set: whatever cluster agents get by default on that service. |
 
 ### Worker policy (#scope#4309)
@@ -136,7 +141,7 @@ Either way is fine. Each service lead confirms which one their service uses.
 |---|---|---|---|
 | `sharkfin` | `flow` (`admin`, 1 × `sfk_`) | — | Flow mints `local-worker-wi-<id>` keys through the uniform `POST /v1/api-keys` (#scope#4321). |
 | `hive` | `flow` (`admin`, 1 × `hvk_`); `auth-keeper` (`auth-keeper`, 1 × `hvk_`), optional; `login-keeper` (`auth-keeper`, 1 × `hvk_`), optional | `flow`: `{base_url, key}`, optional | See [Hive to Flow](#hive-to-flow-optional), [Auth keeper](#auth-keeper-optional) and [Login keeper](#login-keeper-optional). |
-| `combine` | `flow` (`admin`, 1 × `cbk_`) | — | |
+| `combine` | `flow` (`admin`, 1 × `cbk_`); `pylon` (`app-gateway`, 1 × `cbk_`), optional | — | See [Pylon to Combine](#pylon-to-combine-optional). |
 | `flow` | `hive` (`agent-runtime`, 1 × `flk_`), optional | `sharkfin`, `hive`, `combine`, each `{base_url, admin_key, worker_scopes}` | `admin_key` is the same plaintext key seeded into that peer's `flow` identity. Flow mints its own worker `flk_` keys. |
 | `scope` | — | — | Only `oidc`, with `client_secret`, and `human`. Scope signs in through OIDC and stores no service keys. |
 | `auth-keeper` | — | `hive`: `{base_url, key}` | Optional file, see [Auth keeper](#auth-keeper-optional). No `client_secret`. |
@@ -216,6 +221,65 @@ separately.
 
 **Hive version:** Hive `v0.60.0` or later is required, as for `--auth-keeper`.
 
+### Pylon to Combine (optional)
+
+A single-host install has no client certificate with which Pylon could sign in to Combine. With `--app-gateway`,
+`local-init` generates one `cbk_` key for this, different from Flow's admin key, and writes it to two places and
+nowhere else:
+
+- Pylon's own database, with the value of `--peer-url combine=` as the base URL. Pylon sends the key to Combine, so it
+  is stored in plaintext, like the signing key. No API returns it, and it is never logged.
+- Combine's seed, whose `identities` get, after the `flow` identity if there is one:
+
+```json
+{"username": "pylon", "type": "service", "display_name": "Pylon", "role": "app-gateway", "keys": ["cbk_<43-base64url>"]}
+```
+
+Without the flag there is no such key, and Combine's seed doesn't change. `--arcade` is a deprecated alias of
+`--app-gateway`.
+
+**Combine version:** Combine `v0.54.0` or later is required. On a new install, `v0.53.0` and older refuse a seed with
+the role `app-gateway` and don't start. On an existing one they ignore the update seed, so Pylon's key doesn't work until
+Combine is updated and started with the update seed.
+
+#### Update seed
+
+An install that was set up without the flag gets the key later. On an initialized database, `local-init --app-gateway`
+adds the key to Pylon's database if there is none, and changes nothing else there: the user, sign-in secret, signing key,
+grants and services stay as they are. Then it writes `/seed/combine/seed.json`, and no file for anyone else:
+
+```json
+{
+  "schema": "workfort.local-seed/v1",
+  "service": "combine",
+  "update": true,
+  "generated_at": "2026-12-23T00:00:00Z",
+  "identities": [
+    {"username": "pylon", "type": "service", "display_name": "Pylon", "role": "app-gateway", "keys": ["cbk_<43-base64url>"]}
+  ]
+}
+```
+
+**Import rule (Combine only):**
+
+- If Combine is initialized, it adds the `pylon` identity, or replaces the key that an earlier seed gave it, and ignores
+  every other field.
+- It applies each key once. The same key in a newer file does nothing, so a key that the owner removed stays removed.
+- If Combine is not initialized, it refuses an update seed and doesn't start.
+
+**Orchestrator:**
+
+1. Stop Pylon and Combine. Run the new Pylon's `local-init --app-gateway` as root with the usual flags and an **empty**
+   seed volume for Combine.
+2. Start Combine with that volume mounted at `/seed`.
+3. Delete the volume once Combine is healthy.
+
+The key is saved before the file is written, and every run writes the saved key. If a run was interrupted, run it again.
+
+If the seed directory still holds Combine's seed of the first setup, `local-init` never replaces it, because Combine may
+not have imported it yet. If that seed already has Pylon's key, the run changes nothing and exits 0. Otherwise it fails
+and saves no key.
+
 ### `worker_scopes` (v1 values)
 
 | Peer | `base_url` | `worker_scopes` | Source |
@@ -248,8 +312,9 @@ without touching Pylon or Flow code.
 | Sharkfin | prefix principal (`local-worker-*` member of `group:agent-build`) (#scope#4346) | `group:admin` (`manage_roles`; can't mint `admin`/`super_admin`) | built-in `agent` role via `group:agent-build` |
 | Flow | prefix principal (`local-worker-*`) (#scope#4340) | — (Flow is the minter) | `project:read`, `template:read`, `instance:read`, `work_item:read`, `work_item:write`, `vocabulary:read` |
 
-Flow maps `agent-runtime` (Hive) to `runtime:agents:write` only, and Hive maps `auth-keeper` to `account:keep` only. The
-other services don't get these roles.
+Flow maps `agent-runtime` (Hive) to `runtime:agents:write` only, and Hive maps `auth-keeper` to `account:keep` only.
+Combine maps `app-gateway` (Pylon) to `bundle:read` and `bundle:act-for-user` only. The other services don't get these
+roles.
 
 The exact capabilities live in each service's own docs. This table only records the mapping each lead has agreed.
 
@@ -293,6 +358,7 @@ the stack manifest.
 | `--owner` | `pylon`, `scope` and each of `--services`; also `auth-keeper` with `--auth-keeper`, and `login-keeper` with `--login-keeper` | Numeric UID and GID that the files are handed to. |
 | `--auth-keeper` | optional, no value | Creates the [auth keeper's key and seed](#auth-keeper-optional). Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. Without it, that `--owner` is an error. |
 | `--login-keeper` | optional, no value | Creates the [login keeper's key and seed](#login-keeper-optional), with or without `--auth-keeper`. Needs `hive` in `--services` and `--owner login-keeper=<uid>:<gid>`. Without it, that `--owner` is an error. |
+| `--app-gateway` | optional, no value | Creates [Pylon's key for Combine](#pylon-to-combine-optional), also on an [existing install](#update-seed). Needs `combine` in `--services`, and so `--peer-url combine=`. `--arcade` is a deprecated alias. |
 
 `--services` takes `sharkfin`, `hive`, `flow` and `combine`. Scope isn't listed there, but always gets a seed. An
 unknown service, a duplicate or a missing entry is an error, and nothing is written.
@@ -324,5 +390,6 @@ given.
 The seed files are flushed to disk first and the database is committed last.
 
 - If a run was interrupted before the commit, the next run starts over and replaces the seed files.
-- If the database is initialized, a run changes nothing, logs `already initialized` and exits 0.
+- If the database is initialized, a run changes nothing, logs `already initialized` and exits 0. With `--app-gateway` it
+  adds the key if it is missing and writes an [update seed](#update-seed).
 - If the database was set up by a daemon instead of `local-init`, the run fails and changes nothing.

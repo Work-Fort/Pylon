@@ -10,7 +10,7 @@ import (
 )
 
 // InitLocal writes the initial content of a single-host install once.
-func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.LocalAuth, beforeCommit func() error) (bool, error) {
+func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.LocalAuth, gateway *domain.LocalGatewayKey, beforeCommit func() error) (bool, error) {
 	done := false
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		seeded, err := seedTx(ctx, tx, seed)
@@ -39,6 +39,11 @@ func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.Loc
 			auth.User.Subject, auth.User.Username, auth.User.DisplayName, created); err != nil {
 			return fmt.Errorf("store local user: %w", err)
 		}
+		if gateway != nil {
+			if _, err := addGatewayKey(ctx, tx, *gateway); err != nil {
+				return err
+			}
+		}
 		done = true
 		return beforeCommit()
 	})
@@ -46,6 +51,53 @@ func (s *Store) InitLocal(ctx context.Context, seed domain.Seed, auth domain.Loc
 		return false, err
 	}
 	return done, nil
+}
+
+// AddLocalGatewayKey stores the key for Combine if there is none.
+func (s *Store) AddLocalGatewayKey(ctx context.Context, k domain.LocalGatewayKey) (domain.LocalGatewayKey, bool, error) {
+	var stored domain.LocalGatewayKey
+	added := false
+	err := s.inTx(ctx, func(tx *sql.Tx) (err error) {
+		if added, err = addGatewayKey(ctx, tx, k); err != nil {
+			return err
+		}
+		stored, err = getGatewayKey(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return domain.LocalGatewayKey{}, false, err
+	}
+	return stored, added, nil
+}
+
+// GetLocalGatewayKey reads the key for Combine.
+func (s *Store) GetLocalGatewayKey(ctx context.Context) (domain.LocalGatewayKey, error) {
+	return getGatewayKey(ctx, s.db)
+}
+
+func addGatewayKey(ctx context.Context, tx *sql.Tx, k domain.LocalGatewayKey) (bool, error) {
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO local_gateway_key (id, base_url, api_key, created_at) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		k.BaseURL, k.Key, formatTime(now()))
+	if err != nil {
+		return false, fmt.Errorf("store gateway key: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func getGatewayKey(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (domain.LocalGatewayKey, error) {
+	var k domain.LocalGatewayKey
+	err := db.QueryRowContext(ctx, `SELECT base_url, api_key FROM local_gateway_key`).Scan(&k.BaseURL, &k.Key)
+	if isNoRows(err) {
+		return domain.LocalGatewayKey{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.LocalGatewayKey{}, fmt.Errorf("read gateway key: %w", err)
+	}
+	return k, nil
 }
 
 // GetLocalAuth returns what InitLocal stored.

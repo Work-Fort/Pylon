@@ -63,6 +63,9 @@ type Flags struct {
 	// LoginKeeper adds a Hive key and a seed for the local login keeper. It is
 	// independent of AuthKeeper.
 	LoginKeeper bool
+	// AppGateway gives Pylon a key of its own for Combine, also on an install
+	// that was set up without one.
+	AppGateway bool
 }
 
 type owner struct{ uid, gid int }
@@ -80,6 +83,7 @@ type Options struct {
 	probeURLs       map[string]string
 	owners          map[string]owner
 	keepers         []keeper
+	appGateway      bool
 }
 
 // Parse validates f without touching the file system.
@@ -102,6 +106,10 @@ func (f Flags) Parse() (Options, error) {
 	if o.services, err = parseServices(f.Services); err != nil {
 		return Options{}, err
 	}
+	if f.AppGateway && !slices.Contains(o.services, combine) {
+		return Options{}, errors.New("--app-gateway needs combine in --services")
+	}
+	o.appGateway = f.AppGateway
 	var peers []string
 	for _, svc := range o.services {
 		if slices.Contains(peerServices, svc) {

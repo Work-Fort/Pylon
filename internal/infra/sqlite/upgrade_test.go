@@ -69,6 +69,35 @@ func TestUpgradeAddsClientSecret(t *testing.T) {
 	}
 }
 
+func TestUpgradeAddsGatewayKey(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v080); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	if _, err := store.GetLocalGatewayKey(ctx); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("after the upgrade: %v, want ErrNotFound", err)
+	}
+	want := domain.LocalGatewayKey{BaseURL: "http://combine:1/api", Key: "first"}
+	if got, added, err := store.AddLocalGatewayKey(ctx, want); err != nil || !added || got != want {
+		t.Fatalf("first add = %+v, %v, %v", got, added, err)
+	}
+	if got, added, err := store.AddLocalGatewayKey(ctx, domain.LocalGatewayKey{BaseURL: "other", Key: "second"}); err != nil || added || got != want {
+		t.Errorf("second add = %+v, %v, %v; want the first key", got, added, err)
+	}
+	if got, err := open(t, path).GetLocalGatewayKey(ctx); err != nil || got != want {
+		t.Errorf("after reopening: %+v, %v", got, err)
+	}
+}
+
 func TestUpgradeAddsTheme(t *testing.T) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
 	db, err := sql.Open("sqlite", path)

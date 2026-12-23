@@ -91,7 +91,7 @@ func TestInitLocalOnce(t *testing.T) {
 	}
 
 	calls := 0
-	created, err := s.InitLocal(ctx, seed, localAuth, func() error { calls++; return nil })
+	created, err := s.InitLocal(ctx, seed, localAuth, nil, func() error { calls++; return nil })
 	if err != nil || !created || calls != 1 {
 		t.Fatalf("InitLocal = %v, %v with %d beforeCommit calls; want true and one call", created, err, calls)
 	}
@@ -100,7 +100,7 @@ func TestInitLocalOnce(t *testing.T) {
 	s = open(t, path)
 	other := localAuth
 	other.Issuer, other.ClientSecretHash, other.User.Username = "other", "other", "other"
-	if created, err := s.InitLocal(ctx, domain.Seed{}, other, mustNotCommit(t)); err != nil || created {
+	if created, err := s.InitLocal(ctx, domain.Seed{}, other, nil, mustNotCommit(t)); err != nil || created {
 		t.Fatalf("second InitLocal = %v, %v; want false", created, err)
 	}
 	if got, err := s.GetLocalAuth(ctx); err != nil || got != localAuth {
@@ -115,13 +115,13 @@ func TestInitLocalRollsBack(t *testing.T) {
 	ctx := context.Background()
 	s := open(t, filepath.Join(t.TempDir(), "pylon.db"))
 	fail := errors.New("beforeCommit failed")
-	if created, err := s.InitLocal(ctx, seed, localAuth, func() error { return fail }); !errors.Is(err, fail) || created {
+	if created, err := s.InitLocal(ctx, seed, localAuth, nil, func() error { return fail }); !errors.Is(err, fail) || created {
 		t.Fatalf("InitLocal = %v, %v; want the beforeCommit error", created, err)
 	}
 	if _, err := s.GetLocalAuth(ctx); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("GetLocalAuth after a rollback: %v, want ErrNotFound", err)
 	}
-	if created, err := s.InitLocal(ctx, seed, localAuth, commit); err != nil || !created {
+	if created, err := s.InitLocal(ctx, seed, localAuth, nil, commit); err != nil || !created {
 		t.Errorf("InitLocal after a rollback = %v, %v; want true", created, err)
 	}
 }
@@ -132,7 +132,7 @@ func TestInitLocalRefusesSeededStore(t *testing.T) {
 	if _, err := s.Seed(ctx, seed); err != nil {
 		t.Fatal(err)
 	}
-	if created, err := s.InitLocal(ctx, seed, localAuth, mustNotCommit(t)); !errors.Is(err, domain.ErrNotLocal) || created {
+	if created, err := s.InitLocal(ctx, seed, localAuth, nil, mustNotCommit(t)); !errors.Is(err, domain.ErrNotLocal) || created {
 		t.Fatalf("InitLocal = %v, %v; want ErrNotLocal", created, err)
 	}
 }
@@ -150,7 +150,7 @@ func TestClientSecretHash(t *testing.T) {
 	auth := localAuth
 	firstSecret, firstHash := localauth.NewClientSecret()
 	auth.ClientSecretHash = firstHash
-	if _, err := s.InitLocal(ctx, seed, auth, commit); err != nil {
+	if _, err := s.InitLocal(ctx, seed, auth, nil, commit); err != nil {
 		t.Fatal(err)
 	}
 	wantHash := func(want string, secrets ...string) {

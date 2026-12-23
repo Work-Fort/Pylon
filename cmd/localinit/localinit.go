@@ -26,7 +26,9 @@ Writes Pylon's database and <seed-out>/<consumer>/seed.json for each of
 --services and for scope. --auth-keeper and --login-keeper add one for
 auth-keeper and login-keeper. Run it once, as root, before the first start of
 the daemon: it hands every file to the UID and GID given with --owner. Running
-it again on an initialized database changes nothing.`,
+it again on an initialized database changes nothing, except with --app-gateway:
+that adds Pylon's key for Combine if it is missing, and writes only
+<seed-out>/combine/seed.json, as an update.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			opts, err := flags.Parse()
@@ -61,6 +63,11 @@ it again on an initialized database changes nothing.`,
 	f.StringArrayVar(&flags.Owners, "owner", nil, "<consumer>=<uid>:<gid> that runs the consumer (one for pylon, scope, each of --services and, with --auth-keeper, auth-keeper and, with --login-keeper, login-keeper)")
 	f.BoolVar(&flags.AuthKeeper, "auth-keeper", false, "Seed a Hive key for the local auth keeper, limited to account:keep; needs hive in --services, --owner auth-keeper=<uid>:<gid> and Hive v0.60.0 or later (older releases refuse to start)")
 	f.BoolVar(&flags.LoginKeeper, "login-keeper", false, "Seed a Hive key for the local login keeper (Claude and Antigravity sign-in), independent of --auth-keeper; needs hive in --services, --owner login-keeper=<uid>:<gid> and Hive v0.60.0 or later (older releases refuse to start). Hive v0.70.0 and older ignore HIVE_DEFAULT_LOGIN_KEEPER=login-keeper")
+	f.BoolVar(&flags.AppGateway, "app-gateway", false, "Give Pylon a key of its own for Combine, limited by Combine's role app-gateway, so that it can serve hosted web apps; also on an initialized database, with Pylon and Combine stopped and an empty --seed-out. Needs combine in --services and Combine v0.54.0 or later (older releases refuse to start on a new install and ignore the key on an existing one)")
+	f.BoolVar(&flags.AppGateway, "arcade", false, "Deprecated alias of --app-gateway")
+	if err := f.MarkDeprecated("arcade", "use --app-gateway"); err != nil {
+		panic(err)
+	}
 	for _, name := range []string{"db", "seed-out", "issuer", "jwks-url", "user-name", "services"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {
 			panic(err)

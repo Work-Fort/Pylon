@@ -30,6 +30,29 @@ type seedFile struct {
 	Config       struct{}            `json:"config"`
 }
 
+// updateFile is a seed for a Combine that is already set up. It adds Pylon's
+// identity or replaces its key.
+type updateFile struct {
+	Schema      string         `json:"schema"`
+	Service     string         `json:"service"`
+	Update      bool           `json:"update"` // always true
+	GeneratedAt string         `json:"generated_at"`
+	Identities  []seedIdentity `json:"identities"`
+}
+
+func newUpdate(gatewayKey string, generated time.Time) updateFile {
+	return updateFile{
+		Schema: seedSchema, Service: combine, Update: true, GeneratedAt: generated.UTC().Format(time.RFC3339),
+		Identities: []seedIdentity{gatewayIdentity(gatewayKey)},
+	}
+}
+
+// gatewayIdentity is Pylon's identity on Combine, which decides what the role
+// allows.
+func gatewayIdentity(key string) seedIdentity {
+	return seedIdentity{Username: pylon, Type: "service", DisplayName: "Pylon", Role: "app-gateway", Keys: []string{key}}
+}
+
 type seedOIDC struct {
 	Issuer   string `json:"issuer"`
 	JWKSURL  string `json:"jwks_url"`
@@ -89,8 +112,8 @@ func newKey(service string) string {
 }
 
 // buildSeeds returns one seed for each selected service, one for Scope and, if
-// selected, one for each keeper.
-func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generated time.Time) []seedFile {
+// selected, one for each keeper. gateway is nil without --app-gateway.
+func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, gateway *domain.LocalGatewayKey, generated time.Time) []seedFile {
 	base := seedFile{
 		Schema:      seedSchema,
 		GeneratedAt: generated.UTC().Format(time.RFC3339),
@@ -152,6 +175,9 @@ func (o Options) buildSeeds(user domain.LocalUser, clientSecret string, generate
 					Username: k.name, Type: "service", DisplayName: k.displayName, Role: "auth-keeper", Keys: []string{keeperKeys[i]},
 				})
 			}
+		}
+		if svc == combine && gateway != nil {
+			s.Identities = append(s.Identities, gatewayIdentity(gateway.Key))
 		}
 		seeds = append(seeds, s)
 	}

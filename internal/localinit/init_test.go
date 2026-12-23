@@ -264,8 +264,8 @@ var errCrash = errors.New("crash")
 // crashStore fails between writing the seeds and committing the database.
 type crashStore struct{ domain.LocalStore }
 
-func (s crashStore) InitLocal(ctx context.Context, seed domain.Seed, auth domain.LocalAuth, beforeCommit func() error) (bool, error) {
-	return s.LocalStore.InitLocal(ctx, seed, auth, func() error {
+func (s crashStore) InitLocal(ctx context.Context, seed domain.Seed, auth domain.LocalAuth, gateway *domain.LocalGatewayKey, beforeCommit func() error) (bool, error) {
+	return s.LocalStore.InitLocal(ctx, seed, auth, gateway, func() error {
 		if err := beforeCommit(); err != nil {
 			return err
 		}

@@ -282,3 +282,63 @@ func TestLocalInit_AuthKeeper(t *testing.T) {
 		}
 	})
 }
+
+func TestLocalInit_AppGateway(t *testing.T) {
+	all := []string{"sharkfin", "hive", "flow", "combine"}
+	for _, flag := range []string{"--app-gateway", "--arcade"} {
+		t.Run(flag, func(t *testing.T) {
+			dir, output, err := runLocalInit(t, all, flag)
+			if err != nil {
+				t.Fatalf("local-init: %v\n%s", err, output)
+			}
+			if got := strings.Contains(output, "deprecated"); got != (flag == "--arcade") {
+				t.Errorf("printed a deprecation: %v", got)
+			}
+			combine, _ := readSeed(t, dir, "combine")
+			if len(combine.Identities) != 2 {
+				t.Fatalf("combine: %d identities, want 2", len(combine.Identities))
+			}
+			id := combine.Identities[1]
+			if id.Username != "pylon" || id.Type != "service" || id.Role != "app-gateway" || len(id.Keys) != 1 || !strings.HasPrefix(id.Keys[0], "cbk_") {
+				t.Fatalf("combine: identity = %s, %s, %s with %d keys", id.Username, id.Type, id.Role, len(id.Keys))
+			}
+			for _, c := range []string{"sharkfin", "hive", "flow", "scope"} {
+				if _, raw := readSeed(t, dir, c); strings.Contains(raw, id.Keys[0]) {
+					t.Errorf("%s: seed holds the key", c)
+				}
+			}
+			if strings.Contains(output, id.Keys[0]) {
+				t.Error("local-init printed the key")
+			}
+		})
+	}
+
+	t.Run("update", func(t *testing.T) {
+		dir, output, err := runLocalInit(t, all)
+		if err != nil {
+			t.Fatalf("local-init: %v\n%s", err, output)
+		}
+		db, updated := filepath.Join(dir, "data", "pylon.db"), t.TempDir()
+		var key string
+		for range 2 {
+			out, err := exec.Command(pylonBin, append(localInitArgs(t, db, filepath.Join(updated, "seed"), all), "--app-gateway")...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("update: %v\n%s", err, out)
+			}
+			if entries, err := os.ReadDir(filepath.Join(updated, "seed")); err != nil || len(entries) != 1 {
+				t.Fatalf("seeds = %v, %v; want only combine", entries, err)
+			}
+			seed, raw := readSeed(t, updated, "combine")
+			if !strings.Contains(raw, `"update": true`) || len(seed.Identities) != 1 || len(seed.Identities[0].Keys) != 1 {
+				t.Fatal("combine: want an update with one identity and one key")
+			}
+			if key != "" && seed.Identities[0].Keys[0] != key {
+				t.Error("the second run wrote another key")
+			}
+			key = seed.Identities[0].Keys[0]
+			if strings.Contains(string(out), key) {
+				t.Error("local-init printed the key")
+			}
+		}
+	})
+}

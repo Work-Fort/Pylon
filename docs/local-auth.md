@@ -118,7 +118,8 @@ operating system users. It does not protect against
 
 - programs that can read the app's copy of the secret, usually everything that runs as the same operating system user,
 - anyone who can read Scope's seed volume before it is deleted, or a `--secret-out` file,
-- anyone who can read or write Pylon's database, which also holds the signing key, or who controls the container engine,
+- anyone who can read or write Pylon's database, which also holds the signing key and,
+  with `--app-gateway`, Pylon's key for Combine, or who controls the container engine,
 - containers that can intercept traffic on Pylon's network, because the secret crosses it unencrypted. Run untrusted
   containers without the `NET_RAW` and `NET_ADMIN` capabilities. Docker grants `NET_RAW` by default.
 

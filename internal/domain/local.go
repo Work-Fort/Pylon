@@ -23,6 +23,15 @@ type LocalAuth struct {
 	User             LocalUser
 }
 
+// LocalGatewayKey is how Pylon signs in to Combine on a single-host install,
+// where it has no client certificate.
+type LocalGatewayKey struct {
+	// BaseURL is Combine's address on the container network.
+	BaseURL string
+	// Key is the plaintext API key. Never log it or return it from an API.
+	Key string
+}
+
 // LocalRefreshToken is an issued refresh token. Only its hash is ever stored.
 type LocalRefreshToken struct {
 	Hash string
