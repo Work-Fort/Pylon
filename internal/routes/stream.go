@@ -74,7 +74,7 @@ func (l *streamListener) handle(c net.Conn) {
 	)
 	if table[0].target.route.GetListener().GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP {
 		run = table[0]
-		if !allows(run.target.networks, c.RemoteAddr()) {
+		if !run.conns.allows(c.RemoteAddr()) {
 			c.Close() //nolint:errcheck // denied
 			return
 		}
@@ -92,7 +92,7 @@ func (l *streamListener) handle(c net.Conn) {
 				break
 			}
 		}
-		if run == nil || !allows(run.target.networks, c.RemoteAddr()) {
+		if run == nil || !run.conns.allows(c.RemoteAddr()) {
 			c.Close() //nolint:errcheck // no route or denied
 			return
 		}
@@ -108,8 +108,8 @@ func (l *streamListener) handle(c net.Conn) {
 		c.SetReadDeadline(time.Time{}) //nolint:errcheck // best effort
 	}
 
-	if !run.conns.add(client) {
-		client.Close() //nolint:errcheck // retired
+	if !run.conns.add(client, c.RemoteAddr()) {
+		client.Close() //nolint:errcheck // retired or denied
 		return
 	}
 	defer run.conns.remove(client)
@@ -119,9 +119,9 @@ func (l *streamListener) handle(c net.Conn) {
 		client.Close() //nolint:errcheck // nowhere to send it
 		return
 	}
-	if !run.conns.add(up) {
-		up.Close()     //nolint:errcheck // retired
-		client.Close() //nolint:errcheck // retired
+	if !run.conns.add(up, c.RemoteAddr()) {
+		up.Close()     //nolint:errcheck // retired or denied
+		client.Close() //nolint:errcheck // retired or denied
 		return
 	}
 	defer run.conns.remove(up)

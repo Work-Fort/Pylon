@@ -25,6 +25,8 @@ const (
 	CodeOpenAccessDenied    = "open_access_denied"
 	CodeStaleRevision       = "stale_revision"
 	CodeUpstreamUnreachable = "upstream_unreachable"
+	CodeInvalidPolicy       = "invalid_policy"
+	CodePolicyExists        = "policy_exists"
 )
 
 // Error is a refused route request.

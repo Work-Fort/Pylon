@@ -14,7 +14,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -26,9 +25,12 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-var loopbackPolicy = NetworkPolicies{
-	"local": {netip.MustParsePrefix("127.0.0.0/8")},
-	"none":  {netip.MustParsePrefix("10.255.0.0/16")},
+// addPolicies stores the policies "local" (loopback) and "none" (nobody here).
+func addPolicies(t *testing.T, store domain.Store) {
+	t.Helper()
+	if _, err := ImportNetworkPolicies(context.Background(), store, "local=127.0.0.0/8,none=10.255.0.0/16"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func rawRoute(p pylonv1.RouteProtocol, port uint32, endpoint, policy string, edit ...func(*pylonv1.Route)) *pylonv1.Route {
@@ -103,7 +105,8 @@ func tcpBackend(t *testing.T, accepted *atomic.Int32) string {
 func newRawRegistry(t *testing.T) (*Registry, domain.Store) {
 	t.Helper()
 	store := openStore(t)
-	g := New(Config{Store: store, Policies: loopbackPolicy})
+	addPolicies(t, store)
+	g := New(Config{Store: store})
 	t.Cleanup(g.Close)
 	return g, store
 }
@@ -431,8 +434,9 @@ func TestTLSPassthroughBySNI(t *testing.T) {
 func TestTLSTerminate(t *testing.T) {
 	var accepted atomic.Int32
 	store := openStore(t)
+	addPolicies(t, store)
 	cert := selfSigned(t, "t.test")
-	g := New(Config{Store: store, Policies: loopbackPolicy, Certificates: func(host string) (*tls.Certificate, error) {
+	g := New(Config{Store: store, Certificates: func(host string) (*tls.Certificate, error) {
 		if host != "t.test" {
 			return nil, fmt.Errorf("no certificate")
 		}
@@ -502,24 +506,6 @@ func TestRemovedTCPRouteClosesConnections(t *testing.T) {
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
 			t.Fatal("removing the route left its connection open")
-		}
-	}
-}
-
-func TestParseNetworkPolicies(t *testing.T) {
-	p, err := ParseNetworkPolicies("lab=10.1.0.0/16|127.0.0.1, office = 192.168.1.0/24")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p["lab"]) != 2 || len(p["office"]) != 1 {
-		t.Fatalf("parsed %v", p)
-	}
-	if !allows(p["lab"], &net.TCPAddr{IP: net.ParseIP("127.0.0.1")}) || allows(p["lab"], &net.TCPAddr{IP: net.ParseIP("127.0.0.2")}) {
-		t.Fatal("bare address isn't a /32")
-	}
-	for _, bad := range []string{"lab", "=10.0.0.0/8", "lab=nope", "lab=", "a=1.2.3.4,a=1.2.3.4"} {
-		if _, err := ParseNetworkPolicies(bad); err == nil {
-			t.Errorf("%q parsed", bad)
 		}
 	}
 }

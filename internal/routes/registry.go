@@ -30,12 +30,11 @@ const (
 // Registry stores routes and endpoints and keeps the listeners serving the
 // active routes.
 type Registry struct {
-	store    domain.RouteStore
-	binds    Binds
-	policies NetworkPolicies
-	certs    func(host string) (*tls.Certificate, error)
-	plane    *plane
-	now      func() time.Time
+	store domain.RouteStore
+	binds Binds
+	certs func(host string) (*tls.Certificate, error)
+	plane *plane
+	now   func() time.Time
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 
@@ -55,9 +54,6 @@ type Config struct {
 	Tickets *Tickets
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
-	// Policies are the network access policies tcp, tls and udp routes may
-	// name. A route naming an unknown policy isn't served.
-	Policies NetworkPolicies
 	// Certificates returns the certificate a tls terminate route serves for
 	// its SNI host. It is called at every handshake, so it should answer from
 	// memory. A route it has no certificate for stays pending. Nil leaves all
@@ -94,7 +90,6 @@ func New(cfg Config) *Registry {
 		reserved: reserved,
 		store:    cfg.Store,
 		binds:    cfg.Binds,
-		policies: cfg.Policies,
 		certs:    cfg.Certificates,
 		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets),
 		now:      func() time.Time { return time.Now().UTC() },
@@ -432,6 +427,10 @@ func (g *Registry) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	policies, err := g.networkPolicies(ctx)
+	if err != nil {
+		return err
+	}
 	status := map[string]*pylonv1.RouteStatus{}
 	var targets []target
 	for _, r := range all {
@@ -449,7 +448,7 @@ func (g *Registry) reload(ctx context.Context) error {
 		}
 		t := target{route: r}
 		if !isHTTP(l.GetProtocol()) {
-			networks, ok := g.policies[r.GetAccess().GetPolicyRef()]
+			networks, ok := policies[r.GetAccess().GetPolicyRef()]
 			if !ok {
 				status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED,
 					Message: "Network policy " + r.GetAccess().GetPolicyRef() + " isn't configured on this Pylon."}

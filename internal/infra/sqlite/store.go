@@ -109,6 +109,13 @@ CREATE TABLE IF NOT EXISTS route_endpoints (
 	url        TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS route_network_policies (
+	name       TEXT PRIMARY KEY,
+	networks   TEXT NOT NULL, -- JSON array of CIDRs
+	revision   INTEGER NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS route_tickets (
 	ticket_hash TEXT PRIMARY KEY,
 	route_id    TEXT NOT NULL,

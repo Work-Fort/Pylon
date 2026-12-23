@@ -133,4 +133,19 @@ type RouteStore interface {
 	// DeleteEndpoint returns ErrNotFound for an unknown ID and ErrConflict
 	// while a route names it.
 	DeleteEndpoint(ctx context.Context, id string) error
+
+	// ListNetworkPolicies returns every network policy by name.
+	ListNetworkPolicies(ctx context.Context) ([]NetworkPolicy, error)
+	// GetNetworkPolicy returns ErrNotFound for an unknown name.
+	GetNetworkPolicy(ctx context.Context, name string) (NetworkPolicy, error)
+	// CreateNetworkPolicy returns ErrConflict when the name is taken.
+	CreateNetworkPolicy(ctx context.Context, p NetworkPolicy) error
+	// UpdateNetworkPolicy returns ErrNotFound for an unknown name.
+	UpdateNetworkPolicy(ctx context.Context, p NetworkPolicy) error
+	// DeleteNetworkPolicy returns ErrNotFound for an unknown name.
+	DeleteNetworkPolicy(ctx context.Context, name string) error
+	// ImportNetworkPolicies stores policies if the store never held any. It
+	// reports false, changing nothing, once a policy was created or imported,
+	// even if all were deleted since.
+	ImportNetworkPolicies(ctx context.Context, policies []NetworkPolicy) (bool, error)
 }

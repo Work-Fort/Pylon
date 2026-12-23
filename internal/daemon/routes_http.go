@@ -214,6 +214,8 @@ var routeStatus = map[string]int{
 	routes.CodeOpenAccessDenied:    http.StatusForbidden,
 	routes.CodeStaleRevision:       http.StatusConflict,
 	routes.CodeUpstreamUnreachable: http.StatusBadGateway,
+	routes.CodeInvalidPolicy:       http.StatusUnprocessableEntity,
+	routes.CodePolicyExists:        http.StatusConflict,
 }
 
 func writeRouteErr(w http.ResponseWriter, err error) {

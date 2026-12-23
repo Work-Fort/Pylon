@@ -48,7 +48,8 @@ func TestTLSTerminateServesRenewedCertificate(t *testing.T) {
 	const host = "t.test"
 	var accepted atomic.Int32
 	store, dir := openStore(t), t.TempDir()
-	g := New(Config{Store: store, Policies: loopbackPolicy, Certificates: CertDir(dir)})
+	addPolicies(t, store)
+	g := New(Config{Store: store, Certificates: CertDir(dir)})
 	t.Cleanup(g.Close)
 	addEndpoint(t, store, "ep_t", "prj", "tcp://"+tcpBackend(t, &accepted))
 	port := freePort(t)
