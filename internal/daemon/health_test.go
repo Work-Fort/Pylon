@@ -150,3 +150,53 @@ func TestHealth_ServiceDownDoesNotCascade(t *testing.T) {
 		t.Errorf("services = %+v, want total 2 connected 0", r.Services)
 	}
 }
+
+type stubTeams domain.SyncStatus
+
+func (s stubTeams) SyncStatus() domain.SyncStatus { return domain.SyncStatus(s) }
+
+type stubCalls domain.CallStatus
+
+func (s stubCalls) LastCall() domain.CallStatus { return domain.CallStatus(s) }
+
+func TestHealth_HiveDirectoryAndCombine(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	for _, tt := range []struct {
+		name     string
+		teams    TeamSync
+		combine  CallReporter
+		want     CheckResult
+		wantCode int
+	}{
+		{"synced", stubTeams{LastSync: ago(12 * time.Second), Fresh: true, Failures: 3}, nil,
+			CheckResult{"hive_directory", SeverityOK, "last sync 12s ago"}, http.StatusOK},
+		{"failing, fresh copy", stubTeams{LastSync: ago(2 * time.Minute), Fresh: true, Failure: "timeout"}, nil,
+			CheckResult{"hive_directory", SeverityWarning, "sync failing: timeout; last copy is 2m0s old"}, StatusDegraded},
+		{"before the first sync", stubTeams{}, nil,
+			CheckResult{"hive_directory", SeverityError, "not synced yet"}, http.StatusServiceUnavailable},
+		{"first sync failed", stubTeams{Failure: "status 403"}, nil,
+			CheckResult{"hive_directory", SeverityError, "sync failing: status 403; not synced yet"}, http.StatusServiceUnavailable},
+		{"stale copy", stubTeams{LastSync: ago(25 * time.Hour), Failure: "unreachable"}, nil,
+			CheckResult{"hive_directory", SeverityError, "sync failing: unreachable; last copy is stale (25h0m0s old)"}, http.StatusServiceUnavailable},
+		{"not called", nil, stubCalls{},
+			CheckResult{"combine", SeverityOK, "not called yet"}, http.StatusOK},
+		{"call succeeded", nil, stubCalls{At: ago(5 * time.Second)},
+			CheckResult{"combine", SeverityOK, "last call succeeded 5s ago"}, http.StatusOK},
+		{"call failed", nil, stubCalls{At: ago(time.Minute), Failure: "status 502"},
+			CheckResult{"combine", SeverityError, "last call failed 1m0s ago: status 502"}, http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewHealth("", nil, nil)
+			h.teams, h.combine, h.now = tt.teams, tt.combine, func() time.Time { return now }
+			code, r := getHealth(t, h)
+			if code != tt.wantCode {
+				t.Errorf("status = %d, want %d", code, tt.wantCode)
+			}
+			// The check of the service that isn't configured is absent.
+			if len(r.Checks) != 1 || r.Checks[0] != tt.want {
+				t.Errorf("checks = %+v, want only %+v", r.Checks, tt.want)
+			}
+		})
+	}
+}

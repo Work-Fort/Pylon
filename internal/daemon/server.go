@@ -39,6 +39,10 @@ type ServerConfig struct {
 	// Projects says whose projects a caller may manage routes of. Without it
 	// only operators can. Optional.
 	Projects domain.ProjectAccess
+	// Teams is reported by the GET /v1/health hive_directory check. Optional.
+	Teams TeamSync
+	// Combine is reported by the GET /v1/health combine check. Optional.
+	Combine CallReporter
 }
 
 // NewServer creates and configures the HTTP server.
@@ -73,7 +77,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	}
 
 	// Unauthenticated on the public listener
-	mux.Handle("GET /v1/health", NewHealth(cfg.Version, cfg.DB, cfg.Registry))
+	health := NewHealth(cfg.Version, cfg.DB, cfg.Registry)
+	health.teams, health.combine = cfg.Teams, cfg.Combine
+	mux.Handle("GET /v1/health", health)
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal

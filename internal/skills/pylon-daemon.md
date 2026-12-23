@@ -91,7 +91,9 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
   "version": "v0.12.0",
   "checks": [
     {"name": "database", "severity": "ok"},
-    {"name": "prober", "severity": "ok", "message": "last poll 3s ago"}
+    {"name": "prober", "severity": "ok", "message": "last poll 3s ago"},
+    {"name": "hive_directory", "severity": "ok", "message": "last sync 12s ago"},
+    {"name": "combine", "severity": "ok", "message": "not called yet"}
   ],
   "services": {"total": 4, "connected": 4}
 }
@@ -99,6 +101,10 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 
 - `database`: SQLite ping within 2s; failure is `error` (message `ping failed`, detail only in the log).
 - `prober`: `warning` when no poll completed for longer than `2 x poll_interval + probe_timeout`.
+- `hive_directory` (only with `--hive-url`): `warning` while the team sync fails but the last copy is under 24h old;
+  `error` before the first successful sync (so `503` right after the start) or once the copy is stale.
+- `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
+  before any. A failed call is `error` until a later one succeeds. The check itself never calls Combine.
 - `services` is informational: registered services being down **never** affects Pylon's own status.
 
 Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.
@@ -111,6 +117,8 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | `pylon_service_up` | gauge | `service` | Last probe connected (1) or not (0). |
 | `pylon_database_up` | gauge | | Database answered a ping (1) or not (0). |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
+| `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
+| `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
 | `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
 

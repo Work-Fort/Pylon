@@ -161,3 +161,21 @@ func TestRegistry_PollStatus(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestMetrics_TeamSync(t *testing.T) {
+	m := NewMetrics("", nil, nil)
+	if strings.Contains(scrape(t, m), "pylon_hive_directory") {
+		t.Error("team sync metrics reported without a team sync")
+	}
+	m.ObserveTeamSync(stubTeams{Failures: 2})
+	wantLines(t, scrape(t, m),
+		`pylon_hive_directory_last_sync_timestamp_seconds 0`,
+		`pylon_hive_directory_sync_errors_total 2`,
+	)
+	m = NewMetrics("", nil, nil)
+	m.ObserveTeamSync(stubTeams{LastSync: time.Unix(1000, 0)})
+	wantLines(t, scrape(t, m),
+		`pylon_hive_directory_last_sync_timestamp_seconds 1000`,
+		`pylon_hive_directory_sync_errors_total 0`,
+	)
+}

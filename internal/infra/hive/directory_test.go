@@ -187,3 +187,53 @@ func TestSingleUserAccess(t *testing.T) {
 		t.Error("an empty subject was allowed")
 	}
 }
+
+func TestSyncStatus(t *testing.T) {
+	status := http.StatusBadGateway
+	d := syncedFrom(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			w.Write([]byte(teams)) //nolint:errcheck // test
+		}
+	})
+	start := time.Now()
+	now := start
+	d.now = func() time.Time { return now }
+	sync := func(ctx context.Context) {
+		d.Sync(ctx) //nolint:errcheck // the status is what counts
+	}
+	want := func(when string, w domain.SyncStatus) {
+		t.Helper()
+		if got := d.SyncStatus(); got != w {
+			t.Errorf("%s: %+v, want %+v", when, got, w)
+		}
+	}
+	ctx := context.Background()
+
+	want("before the first sync", domain.SyncStatus{})
+	sync(ctx)
+	want("first sync failed", domain.SyncStatus{Failure: "status 502", Failures: 1})
+	status = http.StatusOK
+	sync(ctx)
+	want("synced", domain.SyncStatus{LastSync: start, Fresh: true, Failures: 1})
+
+	now = start.Add(staleAfter - time.Second)
+	status = http.StatusForbidden
+	sync(ctx)
+	want("failing with a fresh copy", domain.SyncStatus{LastSync: start, Fresh: true, Failure: "status 403", Failures: 2})
+	now = start.Add(staleAfter)
+	want("stale", domain.SyncStatus{LastSync: start, Failure: "status 403", Failures: 2})
+
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	sync(stopped)
+	want("shutting down", domain.SyncStatus{LastSync: start, Failure: "status 403", Failures: 2})
+
+	status = http.StatusNotModified
+	sync(ctx)
+	want("confirmed", domain.SyncStatus{LastSync: now, Fresh: true, Failures: 2})
+
+	d.cfg.CertFile = "/nonexistent"
+	sync(ctx)
+	want("no certificate", domain.SyncStatus{LastSync: now, Fresh: true, Failure: "certificate files unusable", Failures: 3})
+}

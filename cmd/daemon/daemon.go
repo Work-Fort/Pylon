@@ -705,6 +705,13 @@ func run(opts runOptions) error {
 		Routes:    routeRegistry,
 		Projects:  projects,
 	}
+	if teams, ok := projects.(*hive.Directory); ok {
+		serverConfig.Teams = teams
+		metrics.ObserveTeamSync(teams)
+	}
+	if opts.combineURL != "" {
+		serverConfig.Combine = builds
+	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
 		return fmt.Errorf("create server: %w", err)
