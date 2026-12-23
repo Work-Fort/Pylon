@@ -98,8 +98,7 @@ func (l *streamListener) handle(c net.Conn) {
 		}
 		client = &prefixConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), c)}
 		if run.target.route.GetListener().GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE {
-			cert := run.target.cert
-			tc := tls.Server(client, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*cert}})
+			tc := tls.Server(client, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: run.target.cert.get})
 			if err := tc.Handshake(); err != nil {
 				c.Close() //nolint:errcheck // handshake failed
 				return

@@ -2,9 +2,7 @@
 package routes
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -135,11 +133,12 @@ type target struct {
 	// networks may connect to a tcp, tls or udp route (its network policy).
 	networks []netip.Prefix
 	// cert ends tls on a tls terminate route.
-	cert *tls.Certificate
+	cert *routeCert
 }
 
 // sameServing reports whether both targets take and send traffic alike, so
-// that open connections can stay.
+// that open connections can stay. Certificates don't count: a running route
+// picks up a renewed one by itself.
 func sameServing(a, b target) bool {
 	return proto.Equal(a.route.GetListener(), b.route.GetListener()) &&
 		proto.Equal(a.route.GetUpstream(), b.route.GetUpstream()) &&
@@ -149,16 +148,7 @@ func sameServing(a, b target) bool {
 		slices.Equal(a.addresses, b.addresses) &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
 		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String()) &&
-		slices.Equal(a.networks, b.networks) && sameCert(a.cert, b.cert)
-}
-
-// sameCert compares certificates by their leaf, since every reload loads
-// them anew.
-func sameCert(a, b *tls.Certificate) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return len(a.Certificate) > 0 && len(b.Certificate) > 0 && bytes.Equal(a.Certificate[0], b.Certificate[0])
+		slices.Equal(a.networks, b.networks)
 }
 
 // apply makes the running listeners serve exactly targets. It returns the

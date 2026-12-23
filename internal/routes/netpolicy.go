@@ -2,11 +2,9 @@
 package routes
 
 import (
-	"crypto/tls"
 	"fmt"
 	"net"
 	"net/netip"
-	"path/filepath"
 	"strings"
 )
 
@@ -75,23 +73,4 @@ func allows(networks []netip.Prefix, addr net.Addr) bool {
 		}
 	}
 	return false
-}
-
-// CertDir returns a certificate source reading <host>.crt and <host>.key
-// from dir, or nil when dir is empty.
-func CertDir(dir string) func(host string) (*tls.Certificate, error) {
-	if dir == "" {
-		return nil
-	}
-	return func(host string) (*tls.Certificate, error) {
-		// Hosts are validated lowercase names: no separators.
-		if strings.ContainsAny(host, `/\`) || strings.Contains(host, "..") {
-			return nil, fmt.Errorf("bad host %q", host)
-		}
-		c, err := tls.LoadX509KeyPair(filepath.Join(dir, host+".crt"), filepath.Join(dir, host+".key"))
-		if err != nil {
-			return nil, err
-		}
-		return &c, nil
-	}
 }
