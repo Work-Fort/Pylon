@@ -12,8 +12,9 @@ func TestCheckDomain(t *testing.T) {
 	fort := []string{"https://id.fort.example/realms/x", "http://APP.fort.example.:8080", "http://127.0.0.1:9000", "http://internal:17000/v1/health"}
 	for domain, ok := range map[string]bool{
 		"apps.example":                        true,
-		"play.fort.example":                   true, // a sibling
-		"evilid.fort.example":                 true, // same ending, different label
+		"play.fort.example":                   false, // a sibling is the same site
+		"evilid.fort.example":                 false,
+		"evilfort.example":                    true, // same ending, different label
 		"id.fort.example":                     false,
 		"app.fort.example":                    false,
 		"fort.example":                        false,
@@ -35,6 +36,28 @@ func TestCheckDomain(t *testing.T) {
 	} {
 		if err := applaunch.CheckDomain(domain, fort); (err == nil) != ok {
 			t.Errorf("CheckDomain(%q) = %v, want ok = %v", domain, err, ok)
+		}
+	}
+}
+
+func TestCheckDomainSameSite(t *testing.T) {
+	for _, tc := range []struct {
+		domain, fort string
+		ok           bool
+	}{
+		{"apps.example.com", "https://fort.example.com", false},
+		{"apps.example.com", "https://a.b.example.com:8443", false},
+		{"apps.example.com", "https://example.org", true},
+		{"apps.example.co.uk", "https://fort.example.co.uk", false},
+		{"apps.co.uk", "https://fort.co.uk", true},            // co.uk is a public suffix
+		{"apps.github.io", "https://fort.github.io", true},    // so is github.io
+		{"apps.example.com", "http://192.0.2.7:8080", true},   // no site
+		{"apps.example.com", "http://[2001:db8::1]:80", true}, // no site
+		{"apps.example.com", "http://internal:17000", true},   // no site
+		{"apps.example.com", "https://FORT.example.com", false},
+	} {
+		if err := applaunch.CheckDomain(tc.domain, []string{tc.fort}); (err == nil) != tc.ok {
+			t.Errorf("CheckDomain(%q, %q) = %v, want ok = %v", tc.domain, tc.fort, err, tc.ok)
 		}
 	}
 }

@@ -157,14 +157,17 @@ access check that must run before a ticket is issued is not included yet.
 
 The domain holds the origins of all apps, for example `apps.example`. Apps run
 code that Pylon does not trust, so it must not equal, contain or be under the
-host of the OIDC issuer or of any service `url` or `probe_url`; otherwise
-startup fails. A service added later is checked at the next start.
+host of the OIDC issuer or of any service `url` or `probe_url`, nor be on the
+same site as one (the same registrable domain by the public suffix list, such as
+`apps.example.com` and `fort.example.com`); otherwise startup fails. A service
+added later is checked at the next start. Pylon's own listeners (API, mutual TLS
+and metrics) answer `404` for every host under the domain.
 
 `POST /api/apps/launch` takes `CreateAppLaunchRequest` and answers `200` with
 `CreateAppLaunchResponse` (`workfort.pylon.v1`, `app_access.proto`). The user is
 the subject of the sign-in; a user named in the body is ignored. Name the app
 with `project_id` and `app_id`; `digest` is optional. A `route_id` gets
-`no_access`, because this version has no routes with `ticket` access. Each
+`no_access`, because this path doesn't open `ticket` routes yet. Each
 combination of user, project, app and digest has its own random address, which
 stays the same when it is opened again. The launch URL carries a ticket in its
 fragment that works once, on that address, for 60 seconds. Pylon stores only its
@@ -191,6 +194,42 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 | 429 | `rate_limited` | More than 10 launches by this user within a minute |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | A service Pylon needs can't be reached |
+
+## Opening apps on ticket routes: browser → Pylon
+
+A route with access mode `ticket` has its own origin, `https://<label>.<domain>`,
+under the domain above. Without the domain such routes are refused. On that
+origin Pylon itself serves, and never forwards:
+
+| Request | Answer |
+|---------|--------|
+| `GET /.well-known/workfort/app-launch/` | The launch page. It takes the ticket out of the URL fragment, redeems it, then shows the app in a frame |
+| `POST /.well-known/workfort/app-launch/redeem` | `RedeemAppTicketRequest` → `200` `RedeemAppTicketResponse` (`workfort.pylon.v1`, `app_access.proto`). With an empty ticket (`{}`, a reload) it gives the same answer for the live session |
+
+Redeeming sets the session cookie `__Host-pylon-app` (Secure, HttpOnly,
+SameSite=Strict, no Domain), valid on that host and route for
+`--app-session-ttl` (12 hours). Pylon stores only its hash. Every other path goes
+to the app, needs a live session, and reaches the app without that cookie.
+
+Errors on the origin are `AppAccessError`:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 400, 413 | `invalid_request` | Malformed or oversized body, or more than one session cookie (another app under the domain may have planted one) |
+| 401 | `session_expired` | No live session: open the app again |
+| 403 | `ticket_invalid` | The ticket is unknown, expired, used, or for another host; never says which |
+| 403 | `invalid_request` | A service worker script, or a write or WebSocket upgrade whose `Origin` isn't exactly this host |
+| 404 | `no_access` | No access, or no such app |
+| 405 | `invalid_request` | Wrong method on a path of Pylon's own |
+| 409 | `build_not_available` | The build can't be served any more |
+| 500 | `internal` | Unexpected failure; the detail is logged |
+| 502 | `upstream_unreachable` | A service Pylon needs can't be reached; the ticket stays usable |
+
+Every answer has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer` and a content security policy that allows
+WebAssembly and connections only to the app's own origin. The launch page can't
+be framed at all; the app can be framed only by its own origin, because the
+launch page shows it in a frame. A policy the app sends itself applies as well.
 
 ## Pylon health
 

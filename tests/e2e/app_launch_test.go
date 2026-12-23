@@ -13,6 +13,7 @@ func TestAppOriginDomainRefusedAtStartup(t *testing.T) {
 	for name, tc := range map[string]struct{ flag, domain, want string }{
 		"above a service": {"--app-origin-domain", "fort.example", "must not equal, contain or be under"},
 		"under a service": {"--app-origin-domain", "apps.app.fort.example", "must not equal, contain or be under"},
+		"same site":       {"--app-origin-domain", "apps.fort.example", "must not be on the same site"},
 		"not a domain":    {"--app-origin-domain", "https://apps.example", "must be a lowercase host name"},
 		"no access check": {"--app-origin-domain", "apps.example", "needs an access check"},
 		"deprecated flag": {"--games-domain", "https://apps.example", "must be a lowercase host name"},

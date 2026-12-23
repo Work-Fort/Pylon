@@ -60,6 +60,7 @@ type runOptions struct {
 	mtlsCACert      string
 	mtlsSANSuffix   string
 	appOriginDomain string
+	appSessionTTL   string
 	routeAddrs      string
 	bundleDir       string
 	routePolicies   string
@@ -160,6 +161,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
 			opts.appOriginDomain = resolveAppOriginDomain(cmd.Flags())
+			fromViper(&opts.appSessionTTL, "app-session-ttl")
 			fromViper(&opts.routeAddrs, "route-private-addrs")
 			fromViper(&opts.bundleDir, "bundle-dir")
 			fromViper(&opts.routePolicies, "route-network-policies")
@@ -229,6 +231,7 @@ func NewCmd() *cobra.Command {
 	if err := cmd.Flags().MarkHidden(deprecatedOriginFlag); err != nil {
 		panic(err) // the flag is defined above
 	}
+	cmd.Flags().StringVar(&opts.appSessionTTL, "app-session-ttl", "12h", "How long a browser may use an app opened through a ticket route before it has to be opened again")
 
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
 		switch name {
@@ -383,6 +386,21 @@ func newLauncher(ctx context.Context, store domain.Store, services []config.Serv
 	return launcher, nil
 }
 
+// newTickets returns nil, which refuses ticket routes, when appDomain is
+// empty. newLauncher has checked the domain.
+func newTickets(store domain.RouteTicketStore, appDomain, sessionTTL string) (*routes.Tickets, error) {
+	if appDomain == "" {
+		return nil, nil
+	}
+	ttl, err := time.ParseDuration(sessionTTL)
+	if err != nil || ttl < time.Second {
+		return nil, fmt.Errorf("--app-session-ttl %q must be a duration of at least 1s, such as 12h", sessionTTL)
+	}
+	// Arrives together with the one in newLauncher.
+	var access routes.AppAccess
+	return routes.NewTickets(routes.TicketConfig{Domain: appDomain, Store: store, Access: access, SessionTTL: ttl})
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -446,6 +464,10 @@ func run(opts runOptions) error {
 	if err != nil {
 		return err
 	}
+	tickets, err := newTickets(store, opts.appOriginDomain, opts.appSessionTTL)
+	if err != nil {
+		return err
+	}
 	if err := seedStore(daemonCtx, store, services, opts); err != nil {
 		return err
 	}
@@ -499,6 +521,7 @@ func run(opts runOptions) error {
 		Bundles:   routes.NewBundles(opts.bundleDir),
 		Validator: auth.validator,
 		Projects:  projects,
+		Tickets:   tickets,
 		Policies:  policies,
 
 		Certificates: routes.CertDir(opts.routeCertDir),
@@ -559,6 +582,12 @@ func run(opts runOptions) error {
 		}
 		servers = append(servers, metricsSrv)
 		serve = append(serve, func(s *http.Server) error { return pylonDaemon.ServeMetrics(s, metricsLn) })
+	}
+
+	if opts.appOriginDomain != "" {
+		for _, s := range servers {
+			s.Handler = pylonDaemon.RefuseAppHosts(opts.appOriginDomain, s.Handler)
+		}
 	}
 
 	go registry.Start(daemonCtx, pollInterval)

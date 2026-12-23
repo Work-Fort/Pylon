@@ -119,6 +119,22 @@ CREATE TABLE IF NOT EXISTS route_endpoints (
 	url        TEXT NOT NULL,
 	created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS route_tickets (
+	ticket_hash TEXT PRIMARY KEY,
+	route_id    TEXT NOT NULL,
+	host        TEXT NOT NULL,
+	subject     TEXT NOT NULL,
+	expires_at  INTEGER NOT NULL -- Unix milliseconds
+);
+CREATE INDEX IF NOT EXISTS route_tickets_expires_at ON route_tickets (expires_at);
+CREATE TABLE IF NOT EXISTS route_sessions (
+	session_hash TEXT PRIMARY KEY,
+	route_id     TEXT NOT NULL,
+	host         TEXT NOT NULL,
+	subject      TEXT NOT NULL,
+	expires_at   INTEGER NOT NULL -- Unix milliseconds
+);
+CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
 `
 

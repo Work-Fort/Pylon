@@ -58,6 +58,10 @@ func isHTTP(p pylonv1.RouteProtocol) bool {
 	return p == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP || p == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS
 }
 
+func isTicket(r *pylonv1.Route) bool {
+	return r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET
+}
+
 // Normalize fills the defaults the contract defines, so that stored routes
 // compare simply: an unset bind scope is loopback, a zero http(s) port is the
 // default port and an empty path prefix is "/".
@@ -188,9 +192,9 @@ func Validate(r *pylonv1.Route) *Error {
 		if a.GetPolicyRef() != "" {
 			return invalid("route.access.policy_ref", "policy_ref must be empty for this access mode.")
 		}
-		if a.GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET {
-			// Not built yet; refused rather than served without the check.
-			return invalid("route.access.mode", "This Pylon doesn't support ticket access yet.")
+		if isTicket(r) && l.GetMatch().GetPathPrefix() != "/" {
+			// The launch page and the session cookie cover the whole host.
+			return invalid("route.listener.match.path_prefix", "A ticket route takes its whole host; path_prefix must be \"/\".")
 		}
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN:
 		if !isHTTP(p) {

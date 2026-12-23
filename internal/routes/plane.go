@@ -110,6 +110,7 @@ type plane struct {
 	validator domain.TokenValidator
 	projects  domain.ProjectAccess // nil lets nobody through
 	bundles   *Bundles
+	tickets   *Tickets // nil refuses ticket routes
 	grace     time.Duration
 	udpIdle   time.Duration
 
@@ -119,9 +120,9 @@ type plane struct {
 	draining  sync.WaitGroup
 }
 
-func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles) *plane {
+func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles, t *Tickets) *plane {
 	return &plane{
-		validator: v, projects: a, bundles: b, grace: shutdownGrace, udpIdle: udpIdle,
+		validator: v, projects: a, bundles: b, tickets: t, grace: shutdownGrace, udpIdle: udpIdle,
 		listeners: map[string]routeListener{}, running: map[string]*running{},
 	}
 }
@@ -143,6 +144,8 @@ func sameServing(a, b target) bool {
 	return proto.Equal(a.route.GetListener(), b.route.GetListener()) &&
 		proto.Equal(a.route.GetUpstream(), b.route.GetUpstream()) &&
 		proto.Equal(a.route.GetAccess(), b.route.GetAccess()) &&
+		// The launch page of a ticket route shows its name.
+		(!isTicket(a.route) || a.route.GetDisplayName() == b.route.GetDisplayName()) &&
 		slices.Equal(a.addresses, b.addresses) &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
 		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String()) &&
@@ -390,6 +393,8 @@ func (p *plane) routeHandler(t target) http.Handler {
 		return next
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED:
 		return p.requireMember(t.route.GetProjectId(), next)
+	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET:
+		return p.tickets.handler(t.route, next)
 	default:
 		// Never open by default.
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
