@@ -2,9 +2,11 @@
 package e2e
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
@@ -57,24 +59,25 @@ func TestLaunchOffByDefault(t *testing.T) {
 }
 
 func TestLaunchWithCombineDown(t *testing.T) {
-	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", harness.WithArgs(
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", harness.WithArgs("--bootstrap-admin", "root",
 		"--app-origin-domain", "apps.example", "--combine-url", "https://127.0.0.1:1", "--combine-cert", "none.crt", "--combine-key", "none.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.StopFatal(t)
-	body := `{"project_id":"prj","app_id":"app","digest":"` + strings.Repeat("a", 64) + `"}`
-	req, err := http.NewRequest("POST", "http://"+d.Addr()+"/api/apps/launch", strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+d.SignJWT("user-1", "alice", "Alice"))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadGateway {
-		t.Errorf("status %d, want 502", resp.StatusCode)
+	hc := &http.Client{Timeout: 10 * time.Second}
+	base := "http://" + d.Addr()
+	root, alice := d.SignJWT("1", "root", "Root"), d.SignJWT("2", "alice", "Alice")
+	_, port, _ := net.SplitHostPort(freeAddr(t))
+	digest := strings.Repeat("a", 64)
+	call(t, hc, root, "POST", base+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+
+		`,"match":{"host":"one.apps.example"}},"upstream":{"static_bundle":{"app_id":"app","digest":"`+digest+`"}},`+
+		`"access":{"mode":"ROUTE_ACCESS_MODE_TICKET"}}}`, http.StatusCreated)
+
+	// Only an app with a ticket route gets as far as the access check.
+	for app, want := range map[string]int{"app": http.StatusBadGateway, "other": http.StatusNotFound} {
+		call(t, hc, alice, "POST", base+"/api/apps/launch", `{"project_id":"prj","app_id":"`+app+`"}`, want)
+		call(t, hc, alice, "POST", base+"/api/arcade/launch",
+			`{"project_id":"prj","game_id":"`+app+`","bundle_digest":"`+digest+`","slot_id":"slot"}`, want)
 	}
 }

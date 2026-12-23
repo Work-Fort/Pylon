@@ -14,22 +14,19 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 const (
 	maxLaunchBody = 16 << 10 // 16 KiB
 	maxLaunchID   = 256      // bytes in each ID of a launch request
-
-	// launchPagePath is the path pylon.v1 reserves on every app origin.
-	launchPagePath = "/.well-known/workfort/app-launch/"
 )
 
 var bundleDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// handleAppLaunch issues a launch ticket to a signed-in person.
-func handleAppLaunch(apps *applaunch.Launcher) http.HandlerFunc {
+// handleAppLaunch issues a signed-in person a ticket for an app's ticket route.
+func handleAppLaunch(apps *routes.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req pylonv1.CreateAppLaunchRequest
 		user, ok := readLaunch(w, r, &req)
@@ -46,22 +43,20 @@ func handleAppLaunch(apps *applaunch.Launcher) http.HandlerFunc {
 			writeLaunchError(w, http.StatusBadRequest, "invalid_request", "digest must be empty or 64 lowercase hex characters.")
 			return
 		}
-		if byRoute {
-			// The route registry refuses ticket routes, so none can be launched.
-			writeLaunchFailure(w, domain.ErrNoAppAccess)
-			return
-		}
 
-		launch, err := apps.Launch(r.Context(), domain.AppSession{
-			User:  user,
-			Build: domain.AppBuild{ProjectID: req.GetProjectId(), AppID: req.GetAppId(), Digest: req.GetDigest()},
-		})
+		var launch routes.Launch
+		var err error
+		if byRoute {
+			launch, err = apps.Launch(r.Context(), user, req.GetRouteId(), req.GetDigest())
+		} else {
+			launch, err = apps.LaunchApp(r.Context(), user, req.GetProjectId(), req.GetAppId(), req.GetDigest())
+		}
 		if err != nil {
 			writeLaunchFailure(w, err)
 			return
 		}
 		writeProto(w, http.StatusOK, &pylonv1.CreateAppLaunchResponse{
-			LaunchUrl:       launch.URL(launchPagePath),
+			LaunchUrl:       launch.URL,
 			AppDomain:       launch.Domain,
 			TicketExpiresAt: timestamppb.New(launch.ExpiresAt),
 		})
@@ -107,14 +102,18 @@ func validLaunchIDs(ids ...string) bool {
 	return true
 }
 
-// writeLaunchFailure answers with the error of Launcher.Launch.
+// writeLaunchFailure answers with the error of Registry.Launch or LaunchApp.
 func writeLaunchFailure(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, applaunch.ErrRateLimited):
+	case errors.Is(err, routes.ErrLaunchRateLimited):
 		writeLaunchError(w, http.StatusTooManyRequests, "rate_limited", "Too many apps launched. Try again in a minute.")
-	case errors.Is(err, domain.ErrNoAppAccess):
+	case errors.Is(err, routes.ErrNoAppAccess):
 		writeLaunchError(w, http.StatusNotFound, "no_access", "This app doesn't exist, or you don't have access to it.")
-	case errors.Is(err, domain.ErrBuildNotAvailable):
+	case errors.Is(err, routes.ErrNotLaunchable):
+		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "This route can't be launched, because its access mode isn't ticket.")
+	case errors.Is(err, routes.ErrUnexpectedDigest):
+		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "digest must be empty for a route to a service endpoint.")
+	case errors.Is(err, routes.ErrBuildGone):
 		writeLaunchError(w, http.StatusConflict, "build_not_available", "This build can't be opened any more.")
 	case errors.Is(err, domain.ErrUnreachable):
 		log.Warn("app launch failed", "err", err)

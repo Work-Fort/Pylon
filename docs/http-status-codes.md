@@ -152,7 +152,7 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 ## Launching apps: Scope → Pylon
 
 Off unless `--app-origin-domain` (environment `PYLON_APP_ORIGIN_DOMAIN`) is set;
-the route is then `404`. It needs `--combine-url` with `--combine-cert` and
+the path is then `404`. It needs `--combine-url` with `--combine-cert` and
 `--combine-key`, or startup fails: Combine decides who may open an app, and Pylon
 asks it before it issues a ticket.
 
@@ -167,12 +167,16 @@ and metrics) answer `404` for every host under the domain.
 `POST /api/apps/launch` takes `CreateAppLaunchRequest` and answers `200` with
 `CreateAppLaunchResponse` (`workfort.pylon.v1`, `app_access.proto`). The user is
 the subject of the sign-in; a user named in the body is ignored. Name the app
-with `project_id` and `app_id`; `digest` is optional. A `route_id` gets
-`no_access`, because this path doesn't open `ticket` routes yet. Each
-combination of user, project, app and digest has its own random address, which
-stays the same when it is opened again. The launch URL carries a ticket in its
-fragment that works once, on that address, for 60 seconds. Pylon stores only its
-hash. Never log the URL.
+either with `route_id` alone, or with `project_id` and `app_id`, which stand for
+the project's `ticket` route to that static bundle app. Without such a route the
+answer is `no_access`. `digest` is optional; if set, it must be the digest of the
+route's bundle.
+
+The launch URL is `/.well-known/workfort/app-launch/` on the route's own fixed
+host, the same for every user and every build, with a ticket in its fragment.
+The ticket works once, on that host, for 60 seconds. Pylon stores only its hash.
+Never log the URL. All users of an app who share a browser share the app's
+storage there.
 
 Deprecated names keep working and log one warning:
 
@@ -181,6 +185,10 @@ Deprecated names keep working and log one warning:
 | `--games-domain`, `PYLON_GAMES_DOMAIN`, config key `games-domain` | `--app-origin-domain`, `PYLON_APP_ORIGIN_DOMAIN`, `app-origin-domain` |
 | `POST /api/arcade/launch` with the bodies of `game_launch.proto` | `POST /api/apps/launch` |
 
+The deprecated path opens the same launch page on the same host as the current
+one. `bundle_digest` must be the digest of the route's bundle. `slot_id` is still
+required but has no effect.
+
 If both names of the setting are given, a flag wins over the environment and the
 config file, and then the current name over the deprecated one.
 
@@ -188,10 +196,10 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
-| 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, or invalid digest |
+| 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, a digest for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
 | 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
-| 404 | `no_access` | No access, or no such project, app, route or build |
-| 409 | `build_not_available` | The build can't be opened any more |
+| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served |
+| 409 | `build_not_available` | The build can't be opened any more, or `digest` isn't the one of the route's bundle |
 | 429 | `rate_limited` | More than 10 launches by this user within a minute |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | A service Pylon needs can't be reached |

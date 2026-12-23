@@ -16,6 +16,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -39,6 +40,10 @@ const (
 	routeTicketTTL    = 60 * time.Second
 	defaultSessionTTL = 12 * time.Hour
 	maxRedeemBody     = 16 << 10
+
+	// A user may launch launchLimit apps per launchWindow.
+	launchLimit  = 10
+	launchWindow = time.Minute
 )
 
 // Policies of a ticket route's origin. The app may be a WebAssembly export
@@ -69,6 +74,14 @@ var (
 	// ErrBuildGone means that the user may open the app, but its build can't
 	// be served.
 	ErrBuildGone = errors.New("the app's build is not available")
+	// ErrNotLaunchable means that the route has no launch page, because its
+	// access mode isn't ticket.
+	ErrNotLaunchable = errors.New("not a ticket route")
+	// ErrUnexpectedDigest means that a launch named a build of a route to a
+	// service endpoint, which has none.
+	ErrUnexpectedDigest = errors.New("the route has no builds")
+	// ErrLaunchRateLimited means that the user launches too many apps.
+	ErrLaunchRateLimited = errors.New("too many launches")
 )
 
 // AppAccess decides who may open the app behind a ticket route.
@@ -102,6 +115,10 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+
+	mu       sync.Mutex
+	launches map[string][]time.Time // by user, oldest first, within launchWindow
+	pruned   time.Time
 }
 
 // NewTickets refuses to work without an access check and a source of files.
@@ -118,7 +135,10 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tickets{cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now)}, nil
+	return &Tickets{
+		cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now),
+		launches: map[string][]time.Time{},
+	}, nil
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
@@ -154,10 +174,18 @@ func WithAppState(slotID string) LaunchOption {
 	return func(t *domain.RouteTicket) { t.State.SlotID = slotID }
 }
 
+// LaunchEnabled reports whether this Pylon can open ticket routes at all.
+func (g *Registry) LaunchEnabled() bool { return g.plane.tickets != nil }
+
 // Launch issues a ticket that opens the ticket route with this ID for user, a
-// verified OIDC subject. It returns ErrNoAppAccess for a route that doesn't
-// exist or isn't served, and the errors of AppAccess.
-func (g *Registry) Launch(ctx context.Context, user, routeID string, opts ...LaunchOption) (Launch, error) {
+// verified OIDC subject. digest is empty or the build the caller expects. It
+// returns ErrNoAppAccess for a route that doesn't exist or isn't served,
+// ErrNotLaunchable for one the user may see that isn't a ticket route,
+// ErrLaunchRateLimited, ErrUnexpectedDigest, and the errors of AppAccess.
+func (g *Registry) Launch(ctx context.Context, user, routeID, digest string, opts ...LaunchOption) (Launch, error) {
+	if err := g.plane.tickets.admit(user); err != nil {
+		return Launch{}, err
+	}
 	rec, err := g.store.GetRoute(ctx, routeID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return Launch{}, ErrNoAppAccess
@@ -169,12 +197,18 @@ func (g *Registry) Launch(ctx context.Context, user, routeID string, opts ...Lau
 	if err != nil {
 		return Launch{}, err
 	}
-	return g.launch(ctx, user, r, opts)
+	if !isTicket(r) && g.sees(user, r) {
+		return Launch{}, ErrNotLaunchable
+	}
+	return g.launch(ctx, user, r, digest, opts)
 }
 
 // LaunchApp is Launch for the ticket route of a project's static bundle app,
 // of which there is at most one. Without one it returns ErrNoAppAccess.
-func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string, opts ...LaunchOption) (Launch, error) {
+func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID, digest string, opts ...LaunchOption) (Launch, error) {
+	if err := g.plane.tickets.admit(user); err != nil {
+		return Launch{}, err
+	}
 	if projectID == "" || appID == "" {
 		return Launch{}, ErrNoAppAccess
 	}
@@ -184,17 +218,21 @@ func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string,
 	}
 	for _, r := range all {
 		if isTicket(r) && r.GetProjectId() == projectID && r.GetUpstream().GetStaticBundle().GetAppId() == appID {
-			return g.launch(ctx, user, r, opts)
+			return g.launch(ctx, user, r, digest, opts)
 		}
 	}
 	return Launch{}, ErrNoAppAccess
 }
 
-func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, opts []LaunchOption) (Launch, error) {
+// sees reports whether user may know that the route r exists because they
+// belong to its project.
+func (g *Registry) sees(user string, r *pylonv1.Route) bool {
+	return g.plane.projects != nil &&
+		g.plane.projects.AllowsProject(domain.Claims{Subject: user, AuthMethod: domain.AuthOIDC}, r.GetProjectId())
+}
+
+func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, digest string, opts []LaunchOption) (Launch, error) {
 	t := g.plane.tickets
-	if t == nil || user == "" {
-		return Launch{}, ErrNoAppAccess
-	}
 	g.mu.Lock()
 	active := g.status[r.GetId()].GetState() == pylonv1.RouteState_ROUTE_STATE_ACTIVE
 	g.mu.Unlock()
@@ -203,6 +241,16 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, op
 	}
 	if _, err := t.cfg.Access.CheckApp(ctx, user, r); err != nil {
 		return Launch{}, fmt.Errorf("check access: %w", err)
+	}
+	// After the access check, so that a digest can't be used to probe routes.
+	if digest != "" {
+		bundle := r.GetUpstream().GetStaticBundle()
+		if bundle == nil {
+			return Launch{}, ErrUnexpectedDigest
+		}
+		if bundle.GetDigest() != digest {
+			return Launch{}, ErrBuildGone
+		}
 	}
 	host := r.GetListener().GetMatch().GetHost()
 	ticket, now := newToken(), t.cfg.Now()
@@ -222,6 +270,35 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, op
 		host = net.JoinHostPort(host, strconv.Itoa(int(l.GetPort())))
 	}
 	return Launch{URL: "https://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
+}
+
+// admit counts a launch by user and returns ErrLaunchRateLimited above the
+// limit. Refused launches don't count.
+func (t *Tickets) admit(user string) error {
+	if t == nil || user == "" {
+		return ErrNoAppAccess
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.cfg.Now()
+	cutoff := now.Add(-launchWindow)
+	if !t.pruned.After(cutoff) {
+		for u, times := range t.launches {
+			if !times[len(times)-1].After(cutoff) {
+				delete(t.launches, u)
+			}
+		}
+		t.pruned = now
+	}
+	times := t.launches[user]
+	for len(times) > 0 && !times[0].After(cutoff) {
+		times = times[1:]
+	}
+	if len(times) >= launchLimit {
+		return ErrLaunchRateLimited
+	}
+	t.launches[user] = append(times, now)
+	return nil
 }
 
 // EndSessions ends every session of user at once, on all ticket routes.

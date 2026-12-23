@@ -191,3 +191,29 @@ func TestUpgradeAddsAppState(t *testing.T) {
 		t.Fatalf("session = %+v, %v", got, err)
 	}
 }
+
+func TestUpgradeDropsPerUserAppAddresses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		CREATE TABLE game_hosts (label TEXT PRIMARY KEY);
+		CREATE TABLE game_tickets (ticket_hash TEXT PRIMARY KEY, expires_at INTEGER);
+		CREATE INDEX game_tickets_expires_at ON game_tickets (expires_at);
+		CREATE TABLE app_launch_origins (label TEXT PRIMARY KEY);
+		CREATE TABLE app_launch_tickets (ticket_hash TEXT PRIMARY KEY, expires_at INTEGER);
+		CREATE INDEX app_launch_tickets_expires_at ON app_launch_tickets (expires_at);`); err != nil {
+		t.Fatal(err)
+	}
+	open(t, path)
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'game_%' OR name LIKE 'app_launch_%'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d tables and indexes of the old launcher are left", n)
+	}
+}

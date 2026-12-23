@@ -203,7 +203,7 @@ func (f *ticketFixture) redeem(host, ticket string, edit ...func(*http.Request))
 
 func (f *ticketFixture) launch(user string, r *pylonv1.Route) string {
 	f.t.Helper()
-	l, err := f.g.Launch(context.Background(), user, r.GetId())
+	l, err := f.g.Launch(context.Background(), user, r.GetId(), "")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -534,14 +534,14 @@ func TestReservedPathNotShadowed(t *testing.T) {
 	if b := f.do("GET", "bundle.apps.example", "/index.html", "", cookie(a.session())); b.body != "bundle page" {
 		t.Errorf("bundle = %d %q", b.StatusCode, b.body)
 	}
-	byApp, err := f.g.LaunchApp(context.Background(), "ann", "prj", "app")
+	byApp, err := f.g.LaunchApp(context.Background(), "ann", "prj", "app", "")
 	if err != nil || !strings.HasPrefix(byApp.URL, "https://bundle.apps.example"+launchPrefix+"#") {
 		t.Fatalf("launch by app: %v, or on the wrong host", err)
 	}
 	_, ticket, _ := strings.Cut(byApp.URL, "#")
 	f.want("redeem of a launch by app", f.redeem("bundle.apps.example", ticket), 200, "")
 	for _, id := range [][2]string{{"other", "app"}, {"prj", "other"}, {"prj", ""}, {"", "app"}} {
-		if _, err := f.g.LaunchApp(context.Background(), "ann", id[0], id[1]); !errors.Is(err, ErrNoAppAccess) {
+		if _, err := f.g.LaunchApp(context.Background(), "ann", id[0], id[1], ""); !errors.Is(err, ErrNoAppAccess) {
 			t.Errorf("launch of project %q, app %q = %v, want ErrNoAppAccess", id[0], id[1], err)
 		}
 	}
@@ -565,7 +565,7 @@ func TestTicketAccessCheck(t *testing.T) {
 		{errors.New("secret detail"), 500, "internal"},
 	} {
 		f.access.fail(tc.err)
-		if l, err := f.g.Launch(ctx, "ann", f.route.GetId()); !errors.Is(err, tc.err) || l != (Launch{}) {
+		if l, err := f.g.Launch(ctx, "ann", f.route.GetId(), ""); !errors.Is(err, tc.err) || l != (Launch{}) {
 			t.Errorf("%s: launch = %v, want no launch", tc.code, err)
 		}
 		a := f.redeem(appHost, ticket)
@@ -590,7 +590,7 @@ func TestTicketAccessCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, id := range map[string]string{"unknown": "rte_0", "another access mode": member.GetId(), "disabled": off.GetId()} {
-		if _, err := f.g.Launch(ctx, "ann", id); !errors.Is(err, ErrNoAppAccess) {
+		if _, err := f.g.Launch(ctx, "ann", id, ""); !errors.Is(err, ErrNoAppAccess) {
 			t.Errorf("launch of a route that is %s = %v", name, err)
 		}
 	}
@@ -659,7 +659,26 @@ func TestTicketRouteRules(t *testing.T) {
 	if _, err := g.Create(ctx, ticketRoute(freePort(t), "four.apps.example"), operator); !hasCode(err, CodeInvalidRoute) {
 		t.Errorf("ticket route created without an app domain: %v", err)
 	}
-	if _, err := g.Launch(ctx, "ann", f.route.GetId()); !errors.Is(err, ErrNoAppAccess) {
+	if _, err := g.Launch(ctx, "ann", f.route.GetId(), ""); !errors.Is(err, ErrNoAppAccess) {
 		t.Errorf("launch without an app domain: %v", err)
+	}
+}
+
+func TestLaunchRateLimit(t *testing.T) {
+	f := newTicketFixture(t)
+	ctx := context.Background()
+	for range launchLimit {
+		f.launch("ann", f.route)
+	}
+	for range 2 {
+		if _, err := f.g.Launch(ctx, "ann", f.route.GetId(), ""); !errors.Is(err, ErrLaunchRateLimited) {
+			t.Fatalf("launch above the limit = %v, want ErrLaunchRateLimited", err)
+		}
+	}
+	f.launch("bob", f.route)
+	f.clock.add(launchWindow)
+	f.launch("ann", f.route)
+	if n := len(f.tickets.launches); n != 1 {
+		t.Errorf("%d users are remembered after the window, want 1", n)
 	}
 }

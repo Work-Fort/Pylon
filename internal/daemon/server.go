@@ -11,7 +11,6 @@ import (
 
 	"github.com/charmbracelet/log"
 
-	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
@@ -32,10 +31,8 @@ type ServerConfig struct {
 	Version string
 	// DB is pinged by the GET /v1/health database check. Optional.
 	DB Pinger
-	// Apps enables launching apps on origins of their own. Optional.
-	Apps *applaunch.Launcher
-	// Routes enables the route API (pylon.v1 route.proto). Needs Admin.
-	// Optional.
+	// Routes enables the route API (pylon.v1 route.proto), which needs Admin,
+	// and launching apps when it serves ticket routes. Optional.
 	Routes *routes.Registry
 	// Projects says whose projects a caller may manage routes of. Without it
 	// only operators can. Optional.
@@ -79,9 +76,9 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 
 	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
-	if cfg.Apps != nil {
-		mux.HandleFunc("POST /api/apps/launch", handleAppLaunch(cfg.Apps))
-		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Apps))
+	if cfg.Routes != nil && cfg.Routes.LaunchEnabled() {
+		mux.HandleFunc("POST /api/apps/launch", handleAppLaunch(cfg.Routes))
+		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Routes))
 	}
 
 	return mux
