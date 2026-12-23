@@ -171,8 +171,8 @@ and metrics) answer `404` for every host under the domain.
 the subject of the sign-in; a user named in the body is ignored. Name the app
 either with `route_id` alone, or with `project_id` and `app_id`, which stand for
 the project's `ticket` route to that static bundle app. Without such a route the
-answer is `no_access`. `digest` is optional; if set, it must be the digest of the
-route's bundle.
+answer is `no_access`. `digest` is optional: empty, or the digest of the route's
+bundle, opens the live build. Any other digest opens a [test build](#test-builds).
 
 The launch URL is `/.well-known/workfort/app-launch/` on the route's own fixed
 host, the same for every user and every build, with a ticket in its fragment.
@@ -188,7 +188,7 @@ Deprecated names keep working and log one warning:
 | `POST /api/arcade/launch` with the bodies of `game_launch.proto` | `POST /api/apps/launch` |
 
 The deprecated path opens the same launch page on the same host as the current
-one. `bundle_digest` must be the digest of the route's bundle. `slot_id` is still
+one, and treats `bundle_digest` as that path treats `digest`. `slot_id` is still
 required but has no effect.
 
 If both names of the setting are given, a flag wins over the environment and the
@@ -200,11 +200,33 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 |--------|--------|---------|
 | 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, a digest for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
 | 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
-| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served |
-| 409 | `build_not_available` | The build can't be opened any more, or `digest` isn't the one of the route's bundle |
+| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served. Also any `digest` but the route's from a user who isn't a member of the project's team, whether that build exists or not |
+| 409 | `build_not_available` | The build can't be opened any more. For a member of the project's team, also a `digest` that names no build of the app |
 | 429 | `rate_limited` | More than 10 launches by this user within a minute |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | A service Pylon needs can't be reached |
+
+### Test builds
+
+`digest` can name any build of the route's app that is in Combine, to try it on
+the app's address before it is live. Nothing changes for anyone else.
+
+- **Who:** members of the Hive team that owns the project, as of the last team
+  sync. Operators get no exception, and neither do users whom Combine lets open
+  the build for another reason. On a single computer it is the local user. For
+  everyone else Pylon answers `no_access` without asking Combine, so the answer
+  never shows whether a build exists.
+- **Pin:** the build is pinned to the session that the ticket opens. The launch
+  page, reloads, every file and the app state of that session use it, also after
+  the route gets a new digest. Sessions without a pin follow the route.
+- **End:** the pin ends with the session. Opening the app again in the same
+  browser replaces the session for all of its tabs, so a launch without `digest`
+  goes back to the live build.
+- **No fallback:** Pylon checks the team membership on every request, and Combine
+  its own rules. Once the user has left the team, or the build is removed, the
+  session's requests are refused. It never moves to another build by itself.
+- **Shared storage:** test builds and the live build share one origin, so each
+  sees the browser storage and cookies the other left there.
 
 ## Opening apps on ticket routes: browser → Pylon
 
@@ -229,8 +251,9 @@ SameSite=Strict, no Domain), valid on that host and route for
 to the app, needs a live session, and reaches the app without that cookie.
 
 For a static bundle, `GET` and `HEAD` of any other path stream that file of the
-route's build from Combine (`/` is the route's `index_path`, by default
-`index.html`). Project, app and digest come from the route and the user from the
+route's build, or of the session's [test build](#test-builds), from Combine (`/`
+is the route's `index_path`, by default `index.html`). Project and app come from
+the route, the digest from the route or the session's pin, and the user from the
 session, never from the request. Combine checks the user's access on every
 request; it learns of a removed team member at its next team sync, by default
 within 30 seconds. Combine gets only the user's subject, the path and `Range`,
@@ -248,9 +271,9 @@ Errors on the origin are `AppAccessError`:
 | 401 | `session_expired` | No live session: open the app again |
 | 403 | `ticket_invalid` | The ticket is unknown, expired, used, or for another host; never says which |
 | 403 | `invalid_request` | A service worker script, or a write or WebSocket upgrade whose `Origin` isn't exactly this host |
-| 404 | `no_access` | No access, or no such app, build or file. Paths with dot segments, encoded separators or backslashes get a plain 404 |
+| 404 | `no_access` | No access, or no such app, build or file. Also every request of a test build's session once its user has left the project's team. Paths with dot segments, encoded separators or backslashes get a plain 404 |
 | 405 | `invalid_request` | Wrong method on a path of Pylon's own or on a file |
-| 409 | `build_not_available` | The build can't be served any more |
+| 409 | `build_not_available` | The build can't be served any more. Only redeeming and reloading answer this; files of a removed build answer `no_access` |
 | 416 | `invalid_request` | The file doesn't have the requested range |
 | 428 | `browser_check_required` | Single computer only: the browser must pass the check at `Location` first; the ticket stays usable |
 | 500 | `internal` | Unexpected failure; the detail is logged |

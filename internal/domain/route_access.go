@@ -13,6 +13,7 @@ type RouteTicket struct {
 	RouteID   string
 	Host      string // the only host that may redeem it
 	User      string // verified subject of the sign-in
+	Pin       string // digest of the test build to serve, or empty for the route's build
 	State     AppStateRef
 	ExpiresAt time.Time
 }
@@ -31,6 +32,7 @@ type RouteSession struct {
 	RouteID   string
 	Host      string // the only host it is valid on
 	User      string
+	Pin       string // see RouteTicket
 	State     AppStateRef
 	ExpiresAt time.Time
 }

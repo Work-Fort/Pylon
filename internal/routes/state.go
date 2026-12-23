@@ -102,6 +102,11 @@ func (t *Tickets) serveState(w http.ResponseWriter, req *http.Request, r *pylonv
 	if !ok {
 		return
 	}
+	r, err := t.pinned(s.User, r, s.Pin)
+	if err != nil {
+		writeStateNotFound(w)
+		return
+	}
 	sb := r.GetUpstream().GetStaticBundle()
 	// A slot belongs to one build: after an update of the route, sessions of
 	// the build before it have no state.

@@ -52,6 +52,7 @@ type mockCombine struct {
 
 	mu     sync.Mutex
 	users  map[string]bool // who may open the app
+	gone   string          // digest of a removed build
 	status int             // answers everything when set
 	seen   []*http.Request
 	ended  chan struct{} // gets a value when a large download ends
@@ -73,6 +74,9 @@ func (m *mockCombine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.seen = append(m.seen, r)
 	status, allowed := m.status, m.users[r.Header.Get("X-WorkFort-User-Subject")]
+	if m.gone != "" && strings.Contains(r.URL.Path, m.gone) {
+		allowed = false
+	}
 	m.mu.Unlock()
 	if status != 0 {
 		w.Header().Set("Location", m.srv.URL+"/elsewhere")
@@ -153,12 +157,12 @@ func newBundleFixture(t *testing.T) (*ticketFixture, *mockCombine) {
 		t.Fatal(err)
 	}
 
-	f := &ticketFixture{t: t, clock: &clock{t: time.Now()}, port: freePort(t)}
+	f := &ticketFixture{t: t, clock: &clock{t: time.Now()}, port: freePort(t), team: newTeam("ann")}
 	store := openStore(t)
 	if f.tickets, err = NewTickets(TicketConfig{Domain: appDomain, Store: store, Access: BuildAccess{Apps: c}, Files: c, Now: f.clock.now}); err != nil {
 		t.Fatal(err)
 	}
-	f.g = New(Config{Store: store, Tickets: f.tickets})
+	f.g = New(Config{Store: store, Tickets: f.tickets, Projects: f.team})
 	t.Cleanup(f.g.Close)
 	r := ticketRoute(f.port, bundleHost)
 	r.Upstream = &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: buildA}}}

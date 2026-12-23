@@ -203,20 +203,20 @@ func TestUpgradeAddsAppState(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := open(t, path)
-	if s, err := store.GetRouteSession(ctx, "old", "r", "h", now); err != nil || s.User != "ann" || s.State != (domain.AppStateRef{}) {
+	if s, err := store.GetRouteSession(ctx, "old", "r", "h", now); err != nil || s.User != "ann" || s.Pin != "" || s.State != (domain.AppStateRef{}) {
 		t.Fatalf("old session = %+v, %v", s, err)
 	}
 	ref, expires := domain.AppStateRef{Digest: "d", SlotID: "s"}, now.Add(time.Hour)
-	if err := store.AddRouteTicket(ctx, domain.RouteTicket{Hash: "t", RouteID: "r", Host: "h", User: "ann", State: ref, ExpiresAt: expires}, now); err != nil {
+	if err := store.AddRouteTicket(ctx, domain.RouteTicket{Hash: "t", RouteID: "r", Host: "h", User: "ann", Pin: "p", State: ref, ExpiresAt: expires}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.GetRouteTicket(ctx, "t", "r", "h", now); err != nil || got.State != ref {
+	if got, err := store.GetRouteTicket(ctx, "t", "r", "h", now); err != nil || got.Pin != "p" || got.State != ref {
 		t.Fatalf("ticket = %+v, %v", got, err)
 	}
-	if err := store.RedeemRouteTicket(ctx, "t", domain.RouteSession{Hash: "n", RouteID: "r", Host: "h", User: "ann", State: ref, ExpiresAt: expires}, "", now); err != nil {
+	if err := store.RedeemRouteTicket(ctx, "t", domain.RouteSession{Hash: "n", RouteID: "r", Host: "h", User: "ann", Pin: "p", State: ref, ExpiresAt: expires}, "", now); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.GetRouteSession(ctx, "n", "r", "h", now); err != nil || got.State != ref {
+	if got, err := store.GetRouteSession(ctx, "n", "r", "h", now); err != nil || got.Pin != "p" || got.State != ref {
 		t.Fatalf("session = %+v, %v", got, err)
 	}
 }
