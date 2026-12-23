@@ -305,10 +305,7 @@ func (p *plane) close() {
 func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 	// Paths that could step out of a route's prefix after matching never
 	// reach a route: dot segments, encoded slashes and backslashes.
-	if !cleanPath(r) {
-		http.Error(w, "bad request path", http.StatusBadRequest)
-		return
-	}
+	clean := cleanPath(r)
 	host := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -316,6 +313,17 @@ func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 	host = strings.TrimSuffix(host, ".")
 	var best *served
 	table := *l.routes.Load()
+	if !clean {
+		// No app has a file with such a path.
+		if slices.ContainsFunc(table, func(s served) bool {
+			return isTicket(s.route) && s.route.GetListener().GetMatch().GetHost() == host
+		}) {
+			http.NotFound(&originWriter{ResponseWriter: w, policy: launchPolicy}, r)
+			return
+		}
+		http.Error(w, "bad request path", http.StatusBadRequest)
+		return
+	}
 	for i, s := range table {
 		m := s.route.GetListener().GetMatch()
 		if m.GetHost() != host || !pathUnder(r.URL.Path, m.GetPathPrefix()) {

@@ -25,6 +25,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/combine"
 	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
@@ -69,6 +70,10 @@ type runOptions struct {
 	hiveCert        string
 	hiveKey         string
 	hiveCACert      string
+	combineURL      string
+	combineCert     string
+	combineKey      string
+	combineCACert   string
 }
 
 const (
@@ -170,6 +175,10 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.hiveCert, "hive-cert")
 			fromViper(&opts.hiveKey, "hive-key")
 			fromViper(&opts.hiveCACert, "hive-ca-cert")
+			fromViper(&opts.combineURL, "combine-url")
+			fromViper(&opts.combineCert, "combine-cert")
+			fromViper(&opts.combineKey, "combine-key")
+			fromViper(&opts.combineCACert, "combine-ca-cert")
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
@@ -211,11 +220,15 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Network access policies tcp, tls and udp routes may name, as ref=cidr|cidr,ref2=cidr (empty serves no raw socket route)")
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates for tls terminate routes, as <host>.crt and <host>.key (empty leaves them pending)")
-	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes)")
+	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes, except ticket routes, which use --combine-url)")
 	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveKey, "hive-key", "", "PEM client key presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveCACert, "hive-ca-cert", "", "Optional PEM CA certificate bundle for Hive")
+	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app and serves the files of apps on ticket routes (required with --app-origin-domain)")
+	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
+	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
+	cmd.Flags().StringVar(&opts.combineCACert, "combine-ca-cert", "", "Optional PEM CA certificate bundle for Combine")
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
@@ -354,10 +367,29 @@ func projectAccess(ctx context.Context, opts runOptions, admins []domain.Princip
 	return nil, nil
 }
 
+// newBuilds returns the client that asks Combine about app builds, or nil
+// without --combine-url.
+func newBuilds(opts runOptions) (*combine.Client, error) {
+	if opts.combineURL == "" {
+		if opts.combineCert+opts.combineKey+opts.combineCACert != "" {
+			log.Warn("Combine certificate options are set but --combine-url is not; apps can't be opened")
+		}
+		return nil, nil
+	}
+	c, err := combine.New(combine.Config{
+		URL: opts.combineURL, CACertFile: opts.combineCACert,
+		Auth: combine.ClientCert{CertFile: opts.combineCert, KeyFile: opts.combineKey},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--combine-url: %w", err)
+	}
+	return c, nil
+}
+
 // newLauncher returns nil when originDomain is empty. Otherwise it checks the
 // domain against every URL the fort is configured with, including the startup
 // services, which a seeded database ignores.
-func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, originDomain, issuerURL string) (*applaunch.Launcher, error) {
+func newLauncher(ctx context.Context, store domain.Store, services []config.ServiceConfig, builds *combine.Client, originDomain, issuerURL string) (*applaunch.Launcher, error) {
 	if originDomain == "" {
 		return nil, nil
 	}
@@ -376,10 +408,10 @@ func newLauncher(ctx context.Context, store domain.Store, services []config.Serv
 	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
 		return nil, fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
 	}
-	// The access check arrives with serving app files. Until then New refuses,
-	// so apps can't be switched on without one.
-	var access domain.AppAccess
-	launcher, err := applaunch.New(originDomain, store, access, nil)
+	if builds == nil {
+		return nil, errors.New("--app-origin-domain needs an access check for apps: set --combine-url")
+	}
+	launcher, err := applaunch.New(originDomain, store, builds, nil)
 	if err != nil {
 		return nil, fmt.Errorf("--app-origin-domain: %w", err)
 	}
@@ -387,8 +419,8 @@ func newLauncher(ctx context.Context, store domain.Store, services []config.Serv
 }
 
 // newTickets returns nil, which refuses ticket routes, when appDomain is
-// empty. newLauncher has checked the domain.
-func newTickets(store domain.RouteTicketStore, appDomain, sessionTTL string) (*routes.Tickets, error) {
+// empty. newLauncher has checked the domain and builds.
+func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain, sessionTTL string) (*routes.Tickets, error) {
 	if appDomain == "" {
 		return nil, nil
 	}
@@ -396,9 +428,9 @@ func newTickets(store domain.RouteTicketStore, appDomain, sessionTTL string) (*r
 	if err != nil || ttl < time.Second {
 		return nil, fmt.Errorf("--app-session-ttl %q must be a duration of at least 1s, such as 12h", sessionTTL)
 	}
-	// Arrives together with the one in newLauncher.
-	var access routes.AppAccess
-	return routes.NewTickets(routes.TicketConfig{Domain: appDomain, Store: store, Access: access, SessionTTL: ttl})
+	return routes.NewTickets(routes.TicketConfig{
+		Domain: appDomain, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, SessionTTL: ttl,
+	})
 }
 
 func run(opts runOptions) error {
@@ -431,6 +463,11 @@ func run(opts runOptions) error {
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
 
+	builds, err := newBuilds(opts)
+	if err != nil {
+		return err
+	}
+
 	probeCA := opts.probeCACert
 	if probeCA == "" {
 		probeCA = opts.oidcCACert
@@ -460,11 +497,11 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
-	apps, err := newLauncher(daemonCtx, store, services, opts.appOriginDomain, auth.discovery.IssuerURL)
+	apps, err := newLauncher(daemonCtx, store, services, builds, opts.appOriginDomain, auth.discovery.IssuerURL)
 	if err != nil {
 		return err
 	}
-	tickets, err := newTickets(store, opts.appOriginDomain, opts.appSessionTTL)
+	tickets, err := newTickets(store, builds, opts.appOriginDomain, opts.appSessionTTL)
 	if err != nil {
 		return err
 	}

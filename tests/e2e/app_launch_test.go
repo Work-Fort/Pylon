@@ -55,3 +55,26 @@ func TestLaunchOffByDefault(t *testing.T) {
 		t.Errorf("status %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestLaunchWithCombineDown(t *testing.T) {
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", harness.WithArgs(
+		"--app-origin-domain", "apps.example", "--combine-url", "https://127.0.0.1:1", "--combine-cert", "none.crt", "--combine-key", "none.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+	body := `{"project_id":"prj","app_id":"app","digest":"` + strings.Repeat("a", 64) + `"}`
+	req, err := http.NewRequest("POST", "http://"+d.Addr()+"/api/apps/launch", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+d.SignJWT("user-1", "alice", "Alice"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status %d, want 502", resp.StatusCode)
+	}
+}

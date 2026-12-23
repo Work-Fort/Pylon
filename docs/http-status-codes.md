@@ -152,8 +152,9 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 ## Launching apps: Scope → Pylon
 
 Off unless `--app-origin-domain` (environment `PYLON_APP_ORIGIN_DOMAIN`) is set;
-the route is then `404`. **This version refuses to start with it**, because the
-access check that must run before a ticket is issued is not included yet.
+the route is then `404`. It needs `--combine-url` with `--combine-cert` and
+`--combine-key`, or startup fails: Combine decides who may open an app, and Pylon
+asks it before it issues a ticket.
 
 The domain holds the origins of all apps, for example `apps.example`. Apps run
 code that Pylon does not trust, so it must not equal, contain or be under the
@@ -211,6 +212,18 @@ SameSite=Strict, no Domain), valid on that host and route for
 `--app-session-ttl` (12 hours). Pylon stores only its hash. Every other path goes
 to the app, needs a live session, and reaches the app without that cookie.
 
+For a static bundle, `GET` and `HEAD` of any other path stream that file of the
+route's build from Combine (`/` is the route's `index_path`, by default
+`index.html`). Project, app and digest come from the route and the user from the
+session, never from the request. Combine checks the user's access on every
+request; it learns of a removed team member at its next team sync, by default
+within 30 seconds. Combine gets only the user's subject, the path and `Range`,
+`If-Range` and `If-None-Match`; the browser gets only the content headers and
+`ETag` back, with `200`, `206`, `304` or `416`. A download may take as long as it
+needs, but ends when either side stalls for 60 seconds. `--bundle-dir` isn't used
+for `ticket` routes. Nothing decides yet who may open a service endpoint, so
+launching such a route gives `no_access`.
+
 Errors on the origin are `AppAccessError`:
 
 | Status | `code` | Meaning |
@@ -219,11 +232,12 @@ Errors on the origin are `AppAccessError`:
 | 401 | `session_expired` | No live session: open the app again |
 | 403 | `ticket_invalid` | The ticket is unknown, expired, used, or for another host; never says which |
 | 403 | `invalid_request` | A service worker script, or a write or WebSocket upgrade whose `Origin` isn't exactly this host |
-| 404 | `no_access` | No access, or no such app |
-| 405 | `invalid_request` | Wrong method on a path of Pylon's own |
+| 404 | `no_access` | No access, or no such app, build or file. Paths with dot segments, encoded separators or backslashes get a plain 404 |
+| 405 | `invalid_request` | Wrong method on a path of Pylon's own or on a file |
 | 409 | `build_not_available` | The build can't be served any more |
+| 416 | `invalid_request` | The file doesn't have the requested range |
 | 500 | `internal` | Unexpected failure; the detail is logged |
-| 502 | `upstream_unreachable` | A service Pylon needs can't be reached; the ticket stays usable |
+| 502 | `upstream_unreachable` | Combine can't be reached or refuses Pylon itself; the ticket stays usable, and the detail is logged |
 
 Every answer has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer` and a content security policy that allows

@@ -43,6 +43,13 @@ func (f *fakeAccess) CheckApp(context.Context, string, *pylonv1.Route) (*pylonv1
 	return f.app, f.err
 }
 
+// fakeFiles has the same page at every path.
+type fakeFiles struct{}
+
+func (fakeFiles) OpenAppFile(context.Context, domain.AppFileRequest) (*domain.AppFile, error) {
+	return &domain.AppFile{Status: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("bundle page"))}, nil
+}
+
 func (f *fakeAccess) fail(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -73,7 +80,6 @@ type ticketFixture struct {
 	tickets *Tickets
 	access  *fakeAccess
 	clock   *clock
-	bundles *Bundles
 	port    uint32
 	route   *pylonv1.Route
 
@@ -90,7 +96,7 @@ func ticketRoute(port uint32, host string) *pylonv1.Route {
 
 func newTicketFixture(t *testing.T) *ticketFixture {
 	t.Helper()
-	f := &ticketFixture{t: t, access: &fakeAccess{}, clock: &clock{t: time.Now()}, port: freePort(t), bundles: NewBundles(t.TempDir())}
+	f := &ticketFixture{t: t, access: &fakeAccess{}, clock: &clock{t: time.Now()}, port: freePort(t)}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.seen = append(f.seen, r)
@@ -105,11 +111,11 @@ func newTicketFixture(t *testing.T) *ticketFixture {
 	store := openStore(t)
 	addEndpoint(t, store, "ep_1", "prj", up.URL)
 	var err error
-	f.tickets, err = NewTickets(TicketConfig{Domain: appDomain, Store: store, Access: f.access, Now: f.clock.now})
+	f.tickets, err = NewTickets(TicketConfig{Domain: appDomain, Store: store, Access: f.access, Files: fakeFiles{}, Now: f.clock.now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.g = New(Config{Store: store, Tickets: f.tickets, Bundles: f.bundles})
+	f.g = New(Config{Store: store, Tickets: f.tickets})
 	t.Cleanup(f.g.Close)
 	f.route = f.create(ticketRoute(f.port, appHost))
 	return f
@@ -234,8 +240,11 @@ func (f *ticketFixture) want(what string, a answer, status int, code string) {
 }
 
 func TestNewTicketsNeedsAccessCheck(t *testing.T) {
-	if _, err := NewTickets(TicketConfig{Domain: appDomain}); err == nil {
-		t.Fatal("tickets without an access check")
+	if _, err := NewTickets(TicketConfig{Domain: appDomain, Files: fakeFiles{}}); err == nil {
+		t.Error("tickets without an access check")
+	}
+	if _, err := NewTickets(TicketConfig{Domain: appDomain, Access: &fakeAccess{}}); err == nil {
+		t.Error("tickets without a source of files")
 	}
 }
 
@@ -513,10 +522,8 @@ func TestReservedPathNotShadowed(t *testing.T) {
 		t.Errorf("%d requests below the reserved path reached the service", n)
 	}
 
-	raw, digest := bundleTar(t, "bundle page")
 	r := ticketRoute(f.port, "bundle.apps.example")
-	r.Upstream = &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: digest}}}
-	putBundle(t, f.bundles, r, raw)
+	r.Upstream = &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: strings.Repeat("a", 64)}}}
 	r = f.create(r)
 	f.access.app = &pylonv1.RedeemAppTicketResponse{EntryPoint: "index.html", Title: "Bundle", Controls: []*pylonv1.AppControl{{Input: "A", Action: "Jump"}}}
 	a := f.redeem("bundle.apps.example", f.launch("ann", r))

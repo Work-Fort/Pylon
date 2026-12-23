@@ -87,6 +87,8 @@ type TicketConfig struct {
 	Domain string
 	Store  domain.RouteTicketStore
 	Access AppAccess
+	// Files serves the static bundles of ticket routes.
+	Files domain.AppFiles
 	// SessionTTL is how long a session lasts; 0 means 12 hours.
 	SessionTTL time.Duration
 	Now        func() time.Time // time.Now when nil
@@ -94,12 +96,15 @@ type TicketConfig struct {
 
 // Tickets opens ticket routes: it issues single-use tickets, serves the launch
 // page and swaps a ticket for a session. A nil *Tickets refuses all of it.
-type Tickets struct{ cfg TicketConfig }
+type Tickets struct {
+	cfg   TicketConfig
+	stall time.Duration
+}
 
-// NewTickets refuses to work without an access check.
+// NewTickets refuses to work without an access check and a source of files.
 func NewTickets(cfg TicketConfig) (*Tickets, error) {
-	if cfg.Access == nil {
-		return nil, errors.New("opening apps needs an access check, and this version of Pylon has none yet")
+	if cfg.Access == nil || cfg.Files == nil {
+		return nil, errors.New("opening apps needs an access check and a source of app files")
 	}
 	if cfg.SessionTTL < 0 {
 		return nil, errors.New("the session lifetime must not be negative")
@@ -110,7 +115,7 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tickets{cfg: cfg}, nil
+	return &Tickets{cfg: cfg, stall: stallTimeout}, nil
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
@@ -206,7 +211,8 @@ func (t *Tickets) EndSessions(ctx context.Context, user string) error {
 	return t.cfg.Store.EndRouteSessions(ctx, user)
 }
 
-// handler serves the origin of the ticket route r, with next as its app.
+// handler serves the origin of the ticket route r. Its app is the static bundle
+// that r names, or else next.
 func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 	if t == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -239,7 +245,12 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 			return
 		}
 		w.policy = appPolicy
-		if _, ok := t.session(w, req, r, host); !ok {
+		s, ok := t.session(w, req, r, host)
+		if !ok {
+			return
+		}
+		if r.GetUpstream().GetStaticBundle() != nil {
+			t.serveFile(w, req, r, s.User)
 			return
 		}
 		next.ServeHTTP(w, withoutSessionCookie(req))
