@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package combine reads web bundle builds from Combine on behalf of signed-in
-// users. Combine decides on every request whether the user may open the build.
+// Package combine reads web bundle builds from Combine, and loads and writes
+// app state there, on behalf of signed-in users. Combine decides on every
+// request whether the user may open the build.
 package combine
 
 import (
@@ -29,6 +30,9 @@ const (
 	// bundlePath is the base path of the workfort.combine.v1.web-bundle
 	// capability.
 	bundlePath = "/api/v1/bundles"
+	// statePath is the base path of RuntimeAppStateService in
+	// workfort/combine/v1/app_state_runtime.proto.
+	statePath = "/combine/v1/app-state/runtime/"
 	// subjectHeader names the user a build is read for.
 	subjectHeader = "X-WorkFort-User-Subject"
 
@@ -55,11 +59,12 @@ type Config struct {
 	CACertFile string
 }
 
-// Client reads builds from Combine.
+// Client reads builds and passes app state requests on.
 type Client struct {
-	base string
-	auth Auth
-	rt   http.RoundTripper
+	base  string // of bundles
+	state string // of app state
+	auth  Auth
+	rt    http.RoundTripper
 }
 
 var (
@@ -102,7 +107,8 @@ func New(cfg Config) (*Client, error) {
 	tr.DisableCompression = true
 	// Notice a dead connection that many downloads share.
 	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingTimeout, PingTimeout: pingTimeout}
-	return &Client{base: strings.TrimRight(cfg.URL, "/") + bundlePath, auth: cfg.Auth, rt: tr}, nil
+	root := strings.TrimRight(cfg.URL, "/")
+	return &Client{base: root + bundlePath, state: root + statePath, auth: cfg.Auth, rt: tr}, nil
 }
 
 // CheckApp implements domain.AppAccess: it asks for the build's manifest with
@@ -208,6 +214,36 @@ func (c *Client) get(ctx context.Context, method, kind, user string, b domain.Ap
 	resp, err := c.rt.RoundTrip(req)
 	if err != nil {
 		return nil, unreachable("request combine: %v", err)
+	}
+	return resp, nil
+}
+
+// SendAppState sends one app state request with the given headers, which carry
+// or accompany the grant. path is below statePath and already checked. length
+// is the size of body, or -1 when unknown. The caller closes the answer,
+// whatever its status is.
+func (c *Client) SendAppState(ctx context.Context, method, path string, header http.Header, body io.Reader, length int64) (*http.Response, error) {
+	if length == 0 {
+		body = nil
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.state+path, body)
+	if err != nil {
+		return nil, errors.New("build combine request")
+	}
+	req.ContentLength = length
+	// With it, the transport could send a body a second time on a new
+	// connection. Only the app may repeat a write.
+	req.GetBody = nil
+	for name, v := range header {
+		req.Header[name] = v
+	}
+	req.Header.Set("User-Agent", "pylon")
+	if err := c.auth.Authorize(req); err != nil {
+		return nil, fmt.Errorf("sign in to combine: %w", err)
+	}
+	resp, err := c.rt.RoundTrip(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: request combine: %w", domain.ErrUnreachable, err)
 	}
 	return resp, nil
 }

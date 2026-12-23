@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -93,5 +95,45 @@ func TestCheckApp(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Errorf("%d bad requests reached Combine", calls)
+	}
+}
+
+func TestSendAppState(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.URL.Path != statePath+"load" || string(body) != "hello" || r.ContentLength != 5 ||
+			r.Header.Get("One") != "1" || r.Header.Get("Authorization") != "Bearer key" {
+			t.Errorf("got %s %s %q %v", r.Method, r.URL.Path, body, err)
+		}
+		if calls.Add(1) > 1 {
+			panic(http.ErrAbortHandler)
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{state: srv.URL + statePath, auth: keyAuth{}, rt: http.DefaultTransport.(*http.Transport).Clone()}
+	send := func() (*http.Response, error) {
+		return c.SendAppState(context.Background(), "POST", "load", http.Header{"One": {"1"}}, strings.NewReader("hello"), 5)
+	}
+	resp, err := send()
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body) //nolint:errcheck // leaves a connection to reuse
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("status %d", resp.StatusCode)
+	}
+	// The connection ends after the request arrived: the write may have been
+	// done, so it must not be sent again.
+	if resp, err := send(); !errors.Is(err, domain.ErrUnreachable) {
+		if err == nil {
+			resp.Body.Close()
+		}
+		t.Errorf("broken connection: %v", err)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Errorf("%d requests arrived, want 2", n)
 	}
 }

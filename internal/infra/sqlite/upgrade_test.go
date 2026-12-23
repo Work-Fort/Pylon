@@ -149,3 +149,45 @@ func TestUpgradeAddsServiceCommandsPath(t *testing.T) {
 		t.Errorf("after reopening: %+v, %v", got, err)
 	}
 }
+
+// v0280 is the route access of v0.28.0, which had no app state.
+const v0280 = `
+CREATE TABLE route_tickets (
+	ticket_hash TEXT PRIMARY KEY, route_id TEXT NOT NULL, host TEXT NOT NULL, subject TEXT NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE TABLE route_sessions (
+	session_hash TEXT PRIMARY KEY, route_id TEXT NOT NULL, host TEXT NOT NULL, subject TEXT NOT NULL, expires_at INTEGER NOT NULL
+);
+INSERT INTO route_sessions VALUES ('old', 'r', 'h', 'ann', 4102444800000);
+`
+
+func TestUpgradeAddsAppState(t *testing.T) {
+	ctx, path, now := context.Background(), filepath.Join(t.TempDir(), "pylon.db"), time.Now()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v0280); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := open(t, path)
+	if s, err := store.GetRouteSession(ctx, "old", "r", "h", now); err != nil || s.User != "ann" || s.State != (domain.AppStateRef{}) {
+		t.Fatalf("old session = %+v, %v", s, err)
+	}
+	ref, expires := domain.AppStateRef{Digest: "d", SlotID: "s"}, now.Add(time.Hour)
+	if err := store.AddRouteTicket(ctx, domain.RouteTicket{Hash: "t", RouteID: "r", Host: "h", User: "ann", State: ref, ExpiresAt: expires}, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRouteTicket(ctx, "t", "r", "h", now); err != nil || got.State != ref {
+		t.Fatalf("ticket = %+v, %v", got, err)
+	}
+	if err := store.RedeemRouteTicket(ctx, "t", domain.RouteSession{Hash: "n", RouteID: "r", Host: "h", User: "ann", State: ref, ExpiresAt: expires}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetRouteSession(ctx, "n", "r", "h", now); err != nil || got.State != ref {
+		t.Fatalf("session = %+v, %v", got, err)
+	}
+}

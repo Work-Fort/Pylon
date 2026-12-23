@@ -13,7 +13,15 @@ type RouteTicket struct {
 	RouteID   string
 	Host      string // the only host that may redeem it
 	User      string // verified subject of the sign-in
+	State     AppStateRef
 	ExpiresAt time.Time
+}
+
+// AppStateRef names the stored app state that a launch may load and write. It
+// is recorded at launch, never taken from what the app sends.
+type AppStateRef struct {
+	Digest string // build that was launched, or empty for a service
+	SlotID string // empty: the launch has no app state
 }
 
 // RouteSession lets one user's browser use a ticket route. Only the hash of
@@ -23,6 +31,7 @@ type RouteSession struct {
 	RouteID   string
 	Host      string // the only host it is valid on
 	User      string
+	State     AppStateRef
 	ExpiresAt time.Time
 }
 

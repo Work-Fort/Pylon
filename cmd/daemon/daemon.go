@@ -225,7 +225,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveKey, "hive-key", "", "PEM client key presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveCACert, "hive-ca-cert", "", "Optional PEM CA certificate bundle for Hive")
-	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app and serves the files of apps on ticket routes (required with --app-origin-domain)")
+	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app, serves the files of apps on ticket routes and keeps their app state (required with --app-origin-domain)")
 	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineCACert, "combine-ca-cert", "", "Optional PEM CA certificate bundle for Combine")
@@ -429,7 +429,7 @@ func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain
 		return nil, fmt.Errorf("--app-session-ttl %q must be a duration of at least 1s, such as 12h", sessionTTL)
 	}
 	return routes.NewTickets(routes.TicketConfig{
-		Domain: appDomain, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, SessionTTL: ttl,
+		Domain: appDomain, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, State: builds, SessionTTL: ttl,
 	})
 }
 

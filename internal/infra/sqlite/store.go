@@ -124,7 +124,9 @@ CREATE TABLE IF NOT EXISTS route_tickets (
 	route_id    TEXT NOT NULL,
 	host        TEXT NOT NULL,
 	subject     TEXT NOT NULL,
-	expires_at  INTEGER NOT NULL -- Unix milliseconds
+	expires_at  INTEGER NOT NULL, -- Unix milliseconds
+	state_digest  TEXT NOT NULL DEFAULT '', -- see upgrade
+	state_slot_id TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_tickets_expires_at ON route_tickets (expires_at);
 CREATE TABLE IF NOT EXISTS route_sessions (
@@ -132,7 +134,9 @@ CREATE TABLE IF NOT EXISTS route_sessions (
 	route_id     TEXT NOT NULL,
 	host         TEXT NOT NULL,
 	subject      TEXT NOT NULL,
-	expires_at   INTEGER NOT NULL -- Unix milliseconds
+	expires_at   INTEGER NOT NULL, -- Unix milliseconds
+	state_digest  TEXT NOT NULL DEFAULT '', -- see upgrade
+	state_slot_id TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
 INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
@@ -205,6 +209,10 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 	for _, c := range []struct{ table, column, ddl string }{
 		{"local_auth", "client_secret_hash", `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`},
 		{"services", "commands_path", `ALTER TABLE services ADD COLUMN commands_path TEXT NOT NULL DEFAULT ''`},
+		{"route_tickets", "state_digest", `ALTER TABLE route_tickets ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
+		{"route_tickets", "state_slot_id", `ALTER TABLE route_tickets ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
+		{"route_sessions", "state_digest", `ALTER TABLE route_sessions ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
+		{"route_sessions", "state_slot_id", `ALTER TABLE route_sessions ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
 		if err := tx.QueryRowContext(ctx,

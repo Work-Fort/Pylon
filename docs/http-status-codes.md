@@ -245,6 +245,50 @@ WebAssembly and connections only to the app's own origin. The launch page can't
 be framed at all; the app can be framed only by its own origin, because the
 launch page shows it in a frame. A policy the app sends itself applies as well.
 
+### App state: browser → Pylon → Combine
+
+`/.well-known/workfort/app-state/` is reserved on every ticket route's origin and
+never reaches the app. For static bundles, Pylon passes the calls of
+`RuntimeAppStateService` (`workfort.combine.v1`, `app_state_runtime.proto`) on to
+Combine (`--combine-url`), and no others:
+
+| Request below the prefix | Body → answer |
+|--------------------------|---------------|
+| `POST load` | `LoadAppStateRequest` → `LoadAppStateResponse` |
+| `GET snapshots/{snapshot_id}/files/{sha256}` | → the raw bytes |
+| `POST writes` | `BeginAppStateWriteRequest` → `BeginAppStateWriteResponse` |
+| `PUT writes/{write_id}/files/{sha256}` | the raw bytes → `UploadAppStateFileResponse` |
+| `POST writes/{write_id}/complete` | `CompleteAppStateWriteRequest` → `CompleteAppStateWriteResponse` |
+
+Pylon fills in `grant` from what it stored at launch: user, project, app, build,
+slot and host. Leave it out, or send parts of it to be sure of them: a value that
+differs gets `404 not_found`. Name the `slot_id` of the loaded snapshot in every
+write, because another tab may have opened another slot since, and the session
+cookie is shared by all tabs.
+
+Every request needs a live session and an `Origin` of exactly this host. Browsers
+send no `Origin` with a `GET` to the same origin; `Sec-Fetch-Site: same-origin`
+is accepted instead.
+
+Combine's answers and `AppStateError` refusals (such as `409 stale_revision` with
+the kept snapshot, `507 over_quota` and `429 too_many_requests`) arrive unchanged,
+with `Retry-After`. Pylon never repeats a request; to retry, send it again with
+the same `idempotency_key`. Pylon itself answers:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 400 | `invalid_request` | Malformed body, or more than one session cookie |
+| 401 | `session_expired` | No live session: open the app again |
+| 403 | `invalid_request` | The request isn't from exactly this origin |
+| 404 | `not_found` | The app was opened without a slot or is a service, app state is off in Combine, the route serves another build now, the request names another grant, or there is no such call |
+| 405 | `invalid_request` | Wrong method |
+| 413 | `too_large` | More than 256 files or 32 MiB in one write |
+| 429 | `too_many_requests` | More than 600 requests at once, or 10 a second after that, for one user, slot and build; see `retry_after_seconds` |
+| 500 | `internal` | Unexpected failure; the detail is logged |
+| 502 | `upstream_unreachable` | Combine can't be reached, refuses Pylon itself, or gave an answer Pylon doesn't know; the detail is logged |
+
+The launch API can't name a slot yet: `CreateAppLaunchRequest` has no field for it.
+
 ## Pylon health
 
 Scope (or any monitoring tool) can check Pylon itself at
