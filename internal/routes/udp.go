@@ -39,6 +39,8 @@ func newUDPListener(pc *net.UDPConn, idle time.Duration) *udpListener {
 	return &udpListener{pc: pc, idle: idle, flows: map[netip.AddrPort]*udpFlow{}}
 }
 
+func (l *udpListener) start() { go l.serve() }
+
 func (l *udpListener) update(runs []*running) { l.routes.Store(&runs) }
 
 func (l *udpListener) stop() {

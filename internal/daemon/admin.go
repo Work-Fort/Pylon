@@ -17,6 +17,10 @@ type Admin struct {
 	registry  *Registry
 	permanent []domain.PrincipalRef
 
+	// CheckServiceURLs, if set, reports why a service can't have these URLs on
+	// this Pylon. Set it before serving.
+	CheckServiceURLs func(urls []string) error
+
 	// writeMu serialises mutations with the reload that follows them, so an
 	// older snapshot can never overwrite a newer one.
 	writeMu sync.Mutex

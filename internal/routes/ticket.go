@@ -97,6 +97,9 @@ type TicketConfig struct {
 	// Domain is the parent of every ticket route's host. It must have passed
 	// applaunch.CheckDomain.
 	Domain string
+	// Local serves the ticket routes of a single computer under LocalDomain,
+	// which replaces Domain. Nil elsewhere.
+	Local  *LocalOrigins
 	Store  domain.RouteTicketStore
 	Access AppAccess
 	// Files serves the static bundles of ticket routes.
@@ -125,6 +128,9 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Access == nil || cfg.Files == nil {
 		return nil, errors.New("opening apps needs an access check and a source of app files")
 	}
+	if cfg.Local != nil {
+		cfg.Domain = LocalDomain
+	}
 	if cfg.SessionTTL < 0 {
 		return nil, errors.New("the session lifetime must not be negative")
 	}
@@ -141,8 +147,13 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
-// another access mode always pass.
+// another access mode pass, unless they get in the way of local origins.
 func (t *Tickets) checkRoute(r *pylonv1.Route) *Error {
+	if l := t.local(); l != nil {
+		if err := l.checkRoute(r); err != nil {
+			return err
+		}
+	}
 	if !isTicket(r) {
 		return nil
 	}
@@ -264,11 +275,14 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	if err := t.cfg.Store.AddRouteTicket(ctx, issued, now); err != nil {
 		return Launch{}, err
 	}
-	// An http listener sits behind a proxy that ends TLS on the default port.
-	if l := r.GetListener(); l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.GetPort() != 443 {
+	scheme := "https"
+	// An http listener of an app domain sits behind a proxy that ends TLS on the default port.
+	if t.cfg.Local != nil {
+		scheme, host = "http", t.cfg.Local.authority(host)
+	} else if l := r.GetListener(); l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.GetPort() != 443 {
 		host = net.JoinHostPort(host, strconv.Itoa(int(l.GetPort())))
 	}
-	return Launch{URL: "https://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
+	return Launch{URL: scheme + "://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
 }
 
 // admit counts a launch by user and returns ErrLaunchRateLimited above the
@@ -328,7 +342,7 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 		}
 		// Hosts under the app domain are one site, so SameSite alone doesn't
 		// keep another app from sending requests with this app's cookie.
-		if !safeRequest(req) && !sameOrigin(req) {
+		if !safeRequest(req) && !t.sameOrigin(req) {
 			writeAppError(w, http.StatusForbidden, "invalid_request", "The request came from another origin.")
 			return
 		}
@@ -553,9 +567,13 @@ func safeRequest(req *http.Request) bool {
 	return false
 }
 
-func sameOrigin(req *http.Request) bool {
+func (t *Tickets) sameOrigin(req *http.Request) bool {
+	scheme := "https"
+	if t.cfg.Local != nil {
+		scheme = "http" // the listener has checked the port in Host
+	}
 	origins := req.Header.Values("Origin")
-	return len(origins) == 1 && origins[0] == "https://"+strings.ToLower(req.Host)
+	return len(origins) == 1 && origins[0] == scheme+"://"+strings.ToLower(req.Host)
 }
 
 var errDuplicateCookie = errors.New("more than one session cookie")

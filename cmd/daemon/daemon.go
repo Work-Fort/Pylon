@@ -74,6 +74,9 @@ type runOptions struct {
 	combineCert     string
 	combineKey      string
 	combineCACert   string
+
+	localAppPort       int
+	localAppPublicPort int
 }
 
 const (
@@ -188,6 +191,12 @@ func NewCmd() *cobra.Command {
 			if !cmd.Flags().Changed("local-auth") {
 				opts.localAuth = viper.GetBool("local-auth")
 			}
+			if !cmd.Flags().Changed("local-app-port") {
+				opts.localAppPort = viper.GetInt("local-app-port")
+			}
+			if !cmd.Flags().Changed("local-app-public-port") {
+				opts.localAppPublicPort = viper.GetInt("local-app-public-port")
+			}
 			if opts.localAuth {
 				if opts.oidcIssuer != "" || opts.oidcClientID != "" {
 					return errors.New("--local-auth cannot be combined with --oidc-issuer or --oidc-client-id")
@@ -231,6 +240,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.combineCACert, "combine-ca-cert", "", "Optional PEM CA certificate bundle for Combine")
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
+	cmd.Flags().IntVar(&opts.localAppPort, "local-app-port", 0, "With --local-auth: port that serves apps on ticket routes at http://<label>.localhost, using the Combine key of local-init --app-gateway; listens on --bind, and also on ::1 if that is 127.0.0.1 (0 disables)")
+	cmd.Flags().IntVar(&opts.localAppPublicPort, "local-app-public-port", 0, "Port at which browsers reach --local-app-port, if something forwards it (default: the same port)")
 	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
 	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "One-time bootstrap: comma-separated super admins to import into the database on the first start, ignored afterwards: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
 	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
@@ -412,11 +423,83 @@ func newBuilds(opts runOptions) (*combine.Client, error) {
 	return c, nil
 }
 
-// checkOriginDomain checks originDomain, unless it is empty, against every URL
-// the fort is configured with, including the startup services, which a seeded
-// database ignores.
-func checkOriginDomain(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain, issuerURL string) error {
-	if originDomain == "" {
+// localOrigins returns where a single computer serves apps, or nil without
+// --local-app-port.
+func localOrigins(opts runOptions) (*routes.LocalOrigins, error) {
+	if opts.localAppPort == 0 {
+		if opts.localAppPublicPort != 0 {
+			return nil, errors.New("--local-app-public-port needs --local-app-port")
+		}
+		return nil, nil
+	}
+	public := opts.localAppPublicPort
+	if public == 0 {
+		public = opts.localAppPort
+	}
+	switch {
+	case !opts.localAuth:
+		return nil, errors.New("--local-app-port needs --local-auth")
+	case opts.appOriginDomain != "":
+		return nil, errors.New("--local-app-port cannot be combined with --app-origin-domain")
+	case opts.combineURL+opts.combineCert+opts.combineKey+opts.combineCACert != "":
+		return nil, errors.New("--local-app-port cannot be combined with the --combine-* flags: it uses the address and key that local-init --app-gateway stored")
+	case opts.localAppPort < 1 || opts.localAppPort > 65535:
+		return nil, errors.New("--local-app-port must be between 1 and 65535")
+	case public < 1 || public > 65535:
+		return nil, errors.New("--local-app-public-port must be between 1 and 65535")
+	case slices.Contains(ownPorts(opts), uint32(opts.localAppPort)):
+		return nil, fmt.Errorf("--local-app-port %d is already the port of another listener of Pylon", opts.localAppPort)
+	}
+	return &routes.LocalOrigins{
+		Port: uint32(opts.localAppPort), Addresses: routes.LocalAddresses(opts.bind), PublicPort: uint32(public),
+	}, nil
+}
+
+// newLocalBuilds returns a client that signs in to Combine with the key of
+// local-init --app-gateway, or nil when the install has none.
+func newLocalBuilds(ctx context.Context, store domain.LocalStore) (*combine.Client, error) {
+	k, err := store.GetLocalGatewayKey(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The stored address is the base of Combine's key API, below /api.
+	root := strings.TrimSuffix(strings.TrimRight(k.BaseURL, "/"), "/api")
+	c, err := combine.New(combine.Config{URL: root, Auth: combine.APIKey(k.Key)})
+	if err != nil {
+		return nil, fmt.Errorf("stored address and key for Combine: %w", err)
+	}
+	return c, nil
+}
+
+// mtlsAddr is the address of the mTLS listener, or "" without one.
+func mtlsAddr(opts runOptions) string {
+	if opts.mtlsAddr == "" && opts.mtlsPort > 0 {
+		return net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
+	}
+	return opts.mtlsAddr
+}
+
+// ownPorts are the ports of Pylon's own listeners.
+func ownPorts(opts runOptions) []uint32 {
+	ports := []uint32{uint32(opts.port)}
+	for _, a := range []string{mtlsAddr(opts), opts.metricsAddr} {
+		if _, p, err := net.SplitHostPort(a); err == nil {
+			if n, err := strconv.ParseUint(p, 10, 16); err == nil {
+				ports = append(ports, uint32(n))
+			}
+		}
+	}
+	return ports
+}
+
+// checkAppOrigins checks the origins of apps, if there are any, against every
+// URL the fort is configured with, including the startup services, which a
+// seeded database ignores.
+func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain string, local bool, issuerURL string) error {
+	if originDomain == "" && !local {
 		return nil
 	}
 	urls := []string{issuerURL}
@@ -430,17 +513,33 @@ func checkOriginDomain(ctx context.Context, store domain.ServiceStore, services 
 	for _, svc := range records {
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
-	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
+	if local {
+		return checkLocalURLs(urls)
+	}
+	urls = withoutBlank(urls)
 	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
 		return fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
 	}
 	return nil
 }
 
+// checkLocalURLs reports why the fort can't have these URLs, of which some may
+// be blank, together with --local-app-port.
+func checkLocalURLs(urls []string) error {
+	if err := applaunch.CheckLocal(withoutBlank(urls)); err != nil {
+		return fmt.Errorf("--local-app-port %w", err)
+	}
+	return nil
+}
+
+func withoutBlank(urls []string) []string {
+	return slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
+}
+
 // newTickets returns nil, which refuses ticket routes, when appDomain is
-// empty. checkOriginDomain has checked the domain.
-func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain, sessionTTL string) (*routes.Tickets, error) {
-	if appDomain == "" {
+// empty and local is nil. checkAppOrigins has checked them.
+func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain string, local *routes.LocalOrigins, sessionTTL string) (*routes.Tickets, error) {
+	if appDomain == "" && local == nil {
 		return nil, nil
 	}
 	ttl, err := time.ParseDuration(sessionTTL)
@@ -451,7 +550,7 @@ func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain
 		return nil, errors.New("--app-origin-domain needs an access check for apps: set --combine-url")
 	}
 	return routes.NewTickets(routes.TicketConfig{
-		Domain: appDomain, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, State: builds, SessionTTL: ttl,
+		Domain: appDomain, Local: local, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, State: builds, SessionTTL: ttl,
 	})
 }
 
@@ -485,6 +584,10 @@ func run(opts runOptions) error {
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
 
+	local, err := localOrigins(opts)
+	if err != nil {
+		return err
+	}
 	builds, err := newBuilds(opts)
 	if err != nil {
 		return err
@@ -519,10 +622,19 @@ func run(opts runOptions) error {
 		}
 		log.Info("local sign-in enabled", "issuer", auth.discovery.IssuerURL)
 	}
-	if err := checkOriginDomain(daemonCtx, store, services, opts.appOriginDomain, auth.discovery.IssuerURL); err != nil {
+	if local != nil {
+		if builds, err = newLocalBuilds(daemonCtx, store); err != nil {
+			return err
+		}
+		if builds == nil {
+			log.Warn("--local-app-port is set but Pylon has no key for Combine, so apps can't be opened; run pylon local-init --app-gateway")
+			local = nil
+		}
+	}
+	if err := checkAppOrigins(daemonCtx, store, services, opts.appOriginDomain, local != nil, auth.discovery.IssuerURL); err != nil {
 		return err
 	}
-	tickets, err := newTickets(store, builds, opts.appOriginDomain, opts.appSessionTTL)
+	tickets, err := newTickets(store, builds, opts.appOriginDomain, local, opts.appSessionTTL)
 	if err != nil {
 		return err
 	}
@@ -538,6 +650,10 @@ func run(opts runOptions) error {
 	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
 	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
+	if opts.localAppPort != 0 {
+		// Also while the key is missing: with it, the next start would fail.
+		admin.CheckServiceURLs = checkLocalURLs
+	}
 	if err := admin.Load(daemonCtx); err != nil {
 		return err
 	}
@@ -555,24 +671,12 @@ func run(opts runOptions) error {
 	if err != nil {
 		return fmt.Errorf("--route-network-policies: %w", err)
 	}
-	mtlsAddr := opts.mtlsAddr
-	if mtlsAddr == "" && opts.mtlsPort > 0 {
-		mtlsAddr = net.JoinHostPort(opts.bind, strconv.Itoa(opts.mtlsPort))
-	}
-	reserved := []uint32{uint32(opts.port)}
-	for _, a := range []string{mtlsAddr, opts.metricsAddr} {
-		if _, p, err := net.SplitHostPort(a); err == nil {
-			if n, err := strconv.ParseUint(p, 10, 16); err == nil {
-				reserved = append(reserved, uint32(n))
-			}
-		}
-	}
 	projects, err := projectAccess(daemonCtx, opts, auth.admins)
 	if err != nil {
 		return err
 	}
 	routeRegistry := routes.New(routes.Config{
-		Reserved:  reserved,
+		Reserved:  ownPorts(opts),
 		Store:     store,
 		Binds:     binds,
 		Bundles:   routes.NewBundles(opts.bundleDir),
@@ -608,6 +712,7 @@ func run(opts runOptions) error {
 	servers := []*http.Server{srv}
 	serve := []func(*http.Server) error{pylonDaemon.ListenAndServe}
 
+	mtlsAddr := mtlsAddr(opts)
 	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert != "" {
 		log.Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
 	}
@@ -643,6 +748,12 @@ func run(opts runOptions) error {
 	if opts.appOriginDomain != "" {
 		for _, s := range servers {
 			s.Handler = pylonDaemon.RefuseAppHosts(opts.appOriginDomain, s.Handler)
+		}
+	}
+
+	if local != nil {
+		for _, s := range servers {
+			s.Handler = pylonDaemon.RefuseLocalApps(local.PublicPort, s.Handler)
 		}
 	}
 

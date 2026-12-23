@@ -53,6 +53,8 @@ var (
 
 // Config locates Combine.
 type Config struct {
+	// URL is https, or with an APIKey also http: a single-host install reaches
+	// Combine over its container network, without certificates.
 	URL  string
 	Auth Auth
 	// CACertFile is optional and adds to the system roots.
@@ -75,7 +77,8 @@ var (
 // New validates cfg. It doesn't contact Combine.
 func New(cfg Config) (*Client, error) {
 	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	_, byKey := cfg.Auth.(APIKey)
+	if err != nil || (u.Scheme != "https" && (u.Scheme != "http" || !byKey)) || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("combine URL must be a plain https:// URL")
 	}
 	if cfg.Auth == nil {
@@ -101,6 +104,10 @@ func New(cfg Config) (*Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
+	if byKey {
+		// Never hand the key to a proxy of the environment.
+		tr.Proxy = nil
+	}
 	tr.ResponseHeaderTimeout = headerTimeout
 	tr.MaxIdleConnsPerHost = 32
 	// Compressed answers would break ranges, lengths and ETags.
