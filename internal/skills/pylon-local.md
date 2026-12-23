@@ -18,7 +18,7 @@ On a single host, Pylon is both the service registry and the OIDC provider. Thre
 Writes Pylon's database (signing key, local user, admin grant, service registry) and one seed file per consumer at
 `<seed-out>/<consumer>/seed.json` (schema `workfort.local-seed/v1`) for each of `--services` and for `scope`.
 `--auth-keeper` and `--login-keeper` add one for `auth-keeper` and `login-keeper`.
-Re-running on an initialized database changes nothing. Seeds are mode `0400` in `0500` directories owned by
+Re-running on an initialized database changes nothing, except with `--app-gateway` (see below). Seeds are mode `0400` in `0500` directories owned by
 the consumer's UID/GID.
 
 | Flag | Required | Meaning |
@@ -38,6 +38,7 @@ the consumer's UID/GID.
 | `--owner` | per consumer | `<consumer>=<uid>:<gid>` for `pylon`, `scope` and each service; also `auth-keeper` with `--auth-keeper`, and `login-keeper` with `--login-keeper`. |
 | `--auth-keeper` | no | Boolean. Seeds one `hvk_` key as Hive's `auth-keeper` identity (role `auth-keeper`, limited by Hive to `account:keep`) and as `peers.hive` in `auth-keeper/seed.json`. Needs `hive` in `--services` and `--owner auth-keeper=<uid>:<gid>`. |
 | `--login-keeper` | no | Boolean, independent of `--auth-keeper`. Seeds a second `hvk_` key, different from the auth keeper's, as Hive's `login-keeper` identity (role `auth-keeper`) and as `peers.hive` in `login-keeper/seed.json`. Needs `hive` in `--services` and `--owner login-keeper=<uid>:<gid>`. The orchestrator sets `HIVE_DEFAULT_LOGIN_KEEPER=login-keeper` on Hive (`v0.70.0` and older ignore it). |
+| `--app-gateway` | no | Boolean. Gives Pylon a `cbk_` key of its own for Combine, so that it can serve hosted web apps: saved in Pylon's database with the URL of `--peer-url combine=`, and seeded as Combine's `pylon` identity (role `app-gateway`, limited by Combine to `bundle:read` and `bundle:act-for-user`). Needs `combine` in `--services` and Combine `v0.54.0` or later. `--arcade` is a deprecated alias. |
 
 Paired flags must name every expected service exactly once (only `--peer-url flow=` is optional); unknown or duplicate entries are rejected.
 
@@ -45,6 +46,22 @@ Give `--auth-keeper` or `--login-keeper` only with Hive `v0.60.0` or later: `v0.
 seed and don't start. A keeper doesn't import its seed. The orchestrator copies each key once into that keeper's
 private state volume (`0600`, readable by the keeper's user, passed as `HIVE_TOKEN_FILE`), never into the share that
 agents mount, and then deletes the seed volume as usual.
+
+### Adding `--app-gateway` to an existing install
+
+1. Stop Pylon and Combine. Run `pylon local-init` as root with the usual flags, `--app-gateway` and an **empty**
+   `--seed-out`.
+2. Start Combine with `<seed-out>/combine` mounted at `/seed`, and delete it once Combine is healthy.
+
+This adds the key to Pylon's database only if it is missing, and changes nothing else there. It writes only
+`combine/seed.json`, with `"update": true` and just the `pylon` identity. An initialized Combine adds that identity or
+replaces the key that a seed gave it, and ignores the rest. It applies each key once, so a key that the owner removed
+stays removed. An uninitialized Combine refuses an update seed.
+
+Every run writes the saved key again, so repeat an interrupted run. A first-setup seed that is still in `--seed-out` is
+never replaced: the run changes nothing if that seed has the key already, and fails otherwise.
+
+Combine `v0.53.0` and older don't start with this role on a new install, and ignore an update seed.
 
 Seed import rules for consumers (first start only, version gate, `service` must match, refuse to start without
 policy) are documented in the repository's `docs/local-seed-schema.md`.

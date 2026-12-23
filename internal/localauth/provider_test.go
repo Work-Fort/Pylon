@@ -83,7 +83,7 @@ func openStore(t *testing.T, path string) domain.Store {
 func initStore(t *testing.T, path string, auth domain.LocalAuth) domain.Store {
 	t.Helper()
 	store := openStore(t, path)
-	if _, err := store.InitLocal(context.Background(), domain.Seed{}, auth, func() error { return nil }); err != nil {
+	if _, err := store.InitLocal(context.Background(), domain.Seed{}, auth, nil, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	return store

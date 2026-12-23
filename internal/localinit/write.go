@@ -29,8 +29,45 @@ func writeSeeds(out string, seeds []seedFile, owners map[string]owner) error {
 	return syncDir(out)
 }
 
-func writeSeed(dir string, s seedFile, own owner) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+// writeUpdate writes <out>/combine/seed.json and no other file.
+func writeUpdate(out string, u updateFile, own owner) error {
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return fmt.Errorf("create seed directory: %w", err)
+	}
+	if err := writeSeed(filepath.Join(out, combine), u, own); err != nil {
+		return fmt.Errorf("write %s seed update: %w", combine, err)
+	}
+	return syncDir(out)
+}
+
+// firstSeed reads the seed that Combine needs for its first start. It returns
+// nil if there is none in out, or an update instead.
+func firstSeed(out string) (*seedFile, error) {
+	path := filepath.Join(out, combine, seedName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s struct {
+		seedFile
+		Update bool `json:"update"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		// The decoder's own message may quote the file.
+		return nil, fmt.Errorf("%s is not a seed", path)
+	}
+	if s.Update {
+		return nil, nil
+	}
+	return &s.seedFile, nil
+}
+
+// writeSeed writes seed, a seedFile or an updateFile, to dir.
+func writeSeed(dir string, seed any, own owner) error {
+	data, err := json.MarshalIndent(seed, "", "  ")
 	if err != nil {
 		return err
 	}

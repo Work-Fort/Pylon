@@ -64,8 +64,13 @@ type LocalStore interface {
 	// while other writers are locked out; its error rolls everything back.
 	// InitLocal reports false, changing nothing and not calling beforeCommit,
 	// when it has completed before, and returns ErrNotLocal when the store was
-	// seeded by Seed.
-	InitLocal(ctx context.Context, seed Seed, auth LocalAuth, beforeCommit func() error) (bool, error)
+	// seeded by Seed. gateway is optional.
+	InitLocal(ctx context.Context, seed Seed, auth LocalAuth, gateway *LocalGatewayKey, beforeCommit func() error) (bool, error)
+	// AddLocalGatewayKey stores k unless there is a key already, and returns the
+	// stored one. It reports whether that is k.
+	AddLocalGatewayKey(ctx context.Context, k LocalGatewayKey) (LocalGatewayKey, bool, error)
+	// GetLocalGatewayKey returns ErrNotFound when the install has no key.
+	GetLocalGatewayKey(ctx context.Context) (LocalGatewayKey, error)
 	// ResetClientSecret replaces the hash of the client secret and deletes all
 	// refresh tokens in one transaction, with beforeCommit as in InitLocal. It
 	// returns ErrNotFound, not calling beforeCommit, when InitLocal never

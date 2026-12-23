@@ -82,6 +82,12 @@ CREATE TABLE IF NOT EXISTS local_user (
 	display_name TEXT NOT NULL,
 	created_at   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS local_gateway_key (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	base_url   TEXT NOT NULL,
+	api_key    TEXT NOT NULL, -- plaintext: Pylon sends it to Combine
+	created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_refresh_tokens (
 	token_hash TEXT PRIMARY KEY,
 	family     TEXT NOT NULL,
