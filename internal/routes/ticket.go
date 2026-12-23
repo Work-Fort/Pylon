@@ -89,6 +89,8 @@ type TicketConfig struct {
 	Access AppAccess
 	// Files serves the static bundles of ticket routes.
 	Files domain.AppFiles
+	// State keeps the app state of static bundles. Without it there is none.
+	State AppStateService
 	// SessionTTL is how long a session lasts; 0 means 12 hours.
 	SessionTTL time.Duration
 	Now        func() time.Time // time.Now when nil
@@ -99,6 +101,7 @@ type TicketConfig struct {
 type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
+	state *stateGateway
 }
 
 // NewTickets refuses to work without an access check and a source of files.
@@ -115,7 +118,7 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tickets{cfg: cfg, stall: stallTimeout}, nil
+	return &Tickets{cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now)}, nil
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
@@ -141,10 +144,20 @@ type Launch struct {
 	ExpiresAt time.Time
 }
 
+// LaunchOption changes what a launch may do.
+type LaunchOption func(*domain.RouteTicket)
+
+// WithAppState lets the launched app load and write the app state slot with
+// this ID, and no other. Whether the slot is the user's and of the route's
+// build is checked by the app state service on every request, not here.
+func WithAppState(slotID string) LaunchOption {
+	return func(t *domain.RouteTicket) { t.State.SlotID = slotID }
+}
+
 // Launch issues a ticket that opens the ticket route with this ID for user, a
 // verified OIDC subject. It returns ErrNoAppAccess for a route that doesn't
 // exist or isn't served, and the errors of AppAccess.
-func (g *Registry) Launch(ctx context.Context, user, routeID string) (Launch, error) {
+func (g *Registry) Launch(ctx context.Context, user, routeID string, opts ...LaunchOption) (Launch, error) {
 	rec, err := g.store.GetRoute(ctx, routeID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return Launch{}, ErrNoAppAccess
@@ -156,12 +169,12 @@ func (g *Registry) Launch(ctx context.Context, user, routeID string) (Launch, er
 	if err != nil {
 		return Launch{}, err
 	}
-	return g.launch(ctx, user, r)
+	return g.launch(ctx, user, r, opts)
 }
 
 // LaunchApp is Launch for the ticket route of a project's static bundle app,
 // of which there is at most one. Without one it returns ErrNoAppAccess.
-func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string) (Launch, error) {
+func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string, opts ...LaunchOption) (Launch, error) {
 	if projectID == "" || appID == "" {
 		return Launch{}, ErrNoAppAccess
 	}
@@ -171,13 +184,13 @@ func (g *Registry) LaunchApp(ctx context.Context, user, projectID, appID string)
 	}
 	for _, r := range all {
 		if isTicket(r) && r.GetProjectId() == projectID && r.GetUpstream().GetStaticBundle().GetAppId() == appID {
-			return g.launch(ctx, user, r)
+			return g.launch(ctx, user, r, opts)
 		}
 	}
 	return Launch{}, ErrNoAppAccess
 }
 
-func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route) (Launch, error) {
+func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, opts []LaunchOption) (Launch, error) {
 	t := g.plane.tickets
 	if t == nil || user == "" {
 		return Launch{}, ErrNoAppAccess
@@ -194,9 +207,14 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route) (L
 	host := r.GetListener().GetMatch().GetHost()
 	ticket, now := newToken(), t.cfg.Now()
 	expires := now.Add(routeTicketTTL)
-	if err := t.cfg.Store.AddRouteTicket(ctx, domain.RouteTicket{
+	issued := domain.RouteTicket{
 		Hash: hashToken(ticket), RouteID: r.GetId(), Host: host, User: user, ExpiresAt: expires,
-	}, now); err != nil {
+		State: domain.AppStateRef{Digest: r.GetUpstream().GetStaticBundle().GetDigest()},
+	}
+	for _, opt := range opts {
+		opt(&issued)
+	}
+	if err := t.cfg.Store.AddRouteTicket(ctx, issued, now); err != nil {
 		return Launch{}, err
 	}
 	// An http listener sits behind a proxy that ends TLS on the default port.
@@ -242,6 +260,10 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 		p := path.Clean(req.URL.Path)
 		if p+"/" == launchPrefix || strings.HasPrefix(p, launchPrefix) {
 			t.serveLaunch(w, req, r, host)
+			return
+		}
+		if p+"/" == statePrefix || strings.HasPrefix(p, statePrefix) {
+			t.serveState(w, req, r, host)
 			return
 		}
 		w.policy = appPolicy
@@ -344,7 +366,8 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		replaces = hashToken(old)
 	}
 	if err := t.cfg.Store.RedeemRouteTicket(req.Context(), hash, domain.RouteSession{
-		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, ExpiresAt: now.Add(t.cfg.SessionTTL),
+		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, State: ticket.State,
+		ExpiresAt: now.Add(t.cfg.SessionTTL),
 	}, replaces, now); err != nil {
 		writeRedeemError(w, err)
 		return

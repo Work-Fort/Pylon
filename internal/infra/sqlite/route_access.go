@@ -22,8 +22,8 @@ func (s *Store) AddRouteTicket(ctx context.Context, t domain.RouteTicket, now ti
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO route_tickets (ticket_hash, route_id, host, subject, expires_at) VALUES (?, ?, ?, ?, ?)`,
-			t.Hash, t.RouteID, t.Host, t.User, t.ExpiresAt.UnixMilli()); err != nil {
+			`INSERT INTO route_tickets (ticket_hash, route_id, host, subject, state_digest, state_slot_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			t.Hash, t.RouteID, t.Host, t.User, t.State.Digest, t.State.SlotID, t.ExpiresAt.UnixMilli()); err != nil {
 			return fmt.Errorf("store route ticket: %w", err)
 		}
 		return nil
@@ -35,8 +35,8 @@ func (s *Store) GetRouteTicket(ctx context.Context, hash, routeID, host string, 
 	t := domain.RouteTicket{Hash: hash, RouteID: routeID, Host: host}
 	var expires int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, expires_at FROM route_tickets WHERE ticket_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
-		hash, routeID, host, now.UnixMilli()).Scan(&t.User, &expires)
+		`SELECT subject, state_digest, state_slot_id, expires_at FROM route_tickets WHERE ticket_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
+		hash, routeID, host, now.UnixMilli()).Scan(&t.User, &t.State.Digest, &t.State.SlotID, &expires)
 	if isNoRows(err) {
 		return domain.RouteTicket{}, domain.ErrNotFound
 	}
@@ -62,8 +62,8 @@ func (s *Store) RedeemRouteTicket(ctx context.Context, ticketHash string, r doma
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO route_sessions (session_hash, route_id, host, subject, expires_at) VALUES (?, ?, ?, ?, ?)`,
-			r.Hash, r.RouteID, r.Host, r.User, r.ExpiresAt.UnixMilli()); err != nil {
+			`INSERT INTO route_sessions (session_hash, route_id, host, subject, state_digest, state_slot_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			r.Hash, r.RouteID, r.Host, r.User, r.State.Digest, r.State.SlotID, r.ExpiresAt.UnixMilli()); err != nil {
 			return fmt.Errorf("store route session: %w", err)
 		}
 		return nil
@@ -75,8 +75,8 @@ func (s *Store) GetRouteSession(ctx context.Context, hash, routeID, host string,
 	r := domain.RouteSession{Hash: hash, RouteID: routeID, Host: host}
 	var expires int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, expires_at FROM route_sessions WHERE session_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
-		hash, routeID, host, now.UnixMilli()).Scan(&r.User, &expires)
+		`SELECT subject, state_digest, state_slot_id, expires_at FROM route_sessions WHERE session_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
+		hash, routeID, host, now.UnixMilli()).Scan(&r.User, &r.State.Digest, &r.State.SlotID, &expires)
 	if isNoRows(err) {
 		return domain.RouteSession{}, domain.ErrNotFound
 	}
