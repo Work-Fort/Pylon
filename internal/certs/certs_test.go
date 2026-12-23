@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -543,6 +544,39 @@ func TestOneOrderAcrossInstances(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if n := strings.Count(f.logs.String(), "route certificate issued"); n != 1 {
 		t.Errorf("%d certificates issued, want 1\n%s", n, f.logs)
+	}
+}
+
+// countingStore counts the tries to lock a host.
+type countingStore struct {
+	domain.CertificateStore
+	locks atomic.Int32
+}
+
+func (s *countingStore) LockRouteCertificate(ctx context.Context, host, holder string, now, until time.Time) (domain.RouteCertificate, bool, error) {
+	s.locks.Add(1)
+	return s.CertificateStore.LockRouteCertificate(ctx, host, holder, now, until)
+}
+
+// While another instance orders for a host, this one waits.
+func TestLockedHostIsLeftAlone(t *testing.T) {
+	f := newFixture(t)
+	const host = "locked.internal.test"
+	if _, ok, err := f.store.LockRouteCertificate(context.Background(), host, "another", time.Now(), time.Now().Add(time.Hour)); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	store := &countingStore{CertificateStore: f.store}
+	m, err := certs.New(context.Background(), certs.Config{Store: store, Secrets: f.secrets, HTTPClient: f.ca.client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Want([]domain.CertificateName{{Host: host, Source: "internal"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	m.Run(ctx, func() {})
+	// Once from the start and once from Want.
+	if n := store.locks.Load(); n < 1 || n > 2 {
+		t.Errorf("tried the lock %d times", n)
 	}
 }
 

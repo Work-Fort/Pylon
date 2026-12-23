@@ -194,15 +194,22 @@ func (m *Manager) Run(ctx context.Context, changed func()) {
 		}
 		for _, n := range m.due() {
 			orders.Go(func() {
-				defer m.kick()
-				defer m.done(n.Host)
+				stored := false
+				defer func() {
+					m.done(n.Host)
+					// Otherwise the host is still due: look again at the next
+					// tick, not at once and over and over.
+					if stored {
+						m.kick()
+					}
+				}()
 				select {
 				case slots <- struct{}{}:
 					defer func() { <-slots }()
 				case <-ctx.Done():
 					return
 				}
-				m.renew(ctx, n)
+				stored = m.renew(ctx, n)
 			})
 		}
 		select {
@@ -331,18 +338,19 @@ func (m *Manager) done(host string) {
 	delete(m.busy, host)
 }
 
-// renew orders a certificate for a host and stores how that went.
-func (m *Manager) renew(ctx context.Context, n domain.CertificateName) {
+// renew orders a certificate for a host and stores how that went. It reports
+// whether the store has news about the host.
+func (m *Manager) renew(ctx context.Context, n domain.CertificateName) bool {
 	now := m.cfg.Now()
 	rec, ok, err := m.cfg.Store.LockRouteCertificate(ctx, n.Host, m.holder, now, now.Add(lockTimeout))
 	if err != nil {
 		if ctx.Err() == nil {
 			m.log.Error("lock route certificate", "host", n.Host, "err", err)
 		}
-		return
+		return false
 	}
 	if !ok {
-		return // another instance is at it
+		return false // another instance is at it
 	}
 	// Writes after this must happen also while Pylon stops.
 	free := context.WithoutCancel(ctx)
@@ -354,8 +362,9 @@ func (m *Manager) renew(ctx context.Context, n domain.CertificateName) {
 	if !m.wants(n) || !h.needsOrder(n.Source, now) {
 		if err := m.cfg.Store.UnlockRouteCertificate(free, n.Host, m.holder); err != nil {
 			m.log.Error("unlock route certificate", "host", n.Host, "err", err)
+			return false
 		}
-		return
+		return true
 	}
 
 	octx, cancel := context.WithTimeout(ctx, orderTimeout)
@@ -365,7 +374,7 @@ func (m *Manager) renew(ctx context.Context, n domain.CertificateName) {
 		if err := m.cfg.Store.UnlockRouteCertificate(free, n.Host, m.holder); err != nil {
 			m.log.Error("unlock route certificate", "host", n.Host, "err", err)
 		}
-		return
+		return false
 	}
 	if err == nil {
 		err = m.fill(&rec, c)
@@ -382,7 +391,9 @@ func (m *Manager) renew(ctx context.Context, n domain.CertificateName) {
 	}
 	if err := m.cfg.Store.FinishRouteCertificate(free, rec, m.holder); err != nil {
 		m.log.Error("store route certificate", "host", n.Host, "err", err)
+		return false
 	}
+	return true
 }
 
 // wants reports whether the host still needs a certificate from that source.
