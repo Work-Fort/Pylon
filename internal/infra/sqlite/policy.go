@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -40,6 +41,48 @@ func (s *Store) CreateGrant(ctx context.Context, g domain.Grant) (domain.Grant, 
 		return domain.Grant{}, err
 	}
 	return g, nil
+}
+
+// ensureGrant inserts a grant unless the principal has the role already.
+func ensureGrant(ctx context.Context, tx *sql.Tx, principalType, principal, role string) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO policy_grants (id, principal_type, principal, role, created_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT (principal_type, principal, role) DO NOTHING`,
+		newID("grt_"), principalType, principal, role, formatTime(now()))
+	return err
+}
+
+// ImportBootstrapAdmins grants super_admin to admins once. The meta key
+// bootstrap_admins_imported_at records that it is done. Databases of versions
+// where these admins were permanent lack it, so their admins become grants on
+// the first start after the upgrade.
+func (s *Store) ImportBootstrapAdmins(ctx context.Context, admins []domain.PrincipalRef) (bool, error) {
+	imported := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var done, managed bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'bootstrap_admins_imported_at'),
+				EXISTS (SELECT 1 FROM policy_grants WHERE role = ?)`,
+			domain.RoleNameSuperAdmin).Scan(&done, &managed); err != nil {
+			return err
+		}
+		if done || (len(admins) == 0 && !managed) {
+			return nil
+		}
+		for _, a := range admins {
+			if err := ensureGrant(ctx, tx, a.Type, a.Principal, domain.RoleNameSuperAdmin); err != nil {
+				return fmt.Errorf("import bootstrap admin %q: %w", a.Principal, err)
+			}
+		}
+		imported = len(admins) > 0
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO meta (key, value) VALUES ('bootstrap_admins_imported_at', ?)`, formatTime(now()))
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return imported, nil
 }
 
 func conflictIfUnchanged(res sql.Result, err error) error {

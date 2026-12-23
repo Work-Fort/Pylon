@@ -34,7 +34,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
 | `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. |
-| `--bootstrap-admin` | | CSV of permanent super admins: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. |
+| `--bootstrap-admin` | | One-time bootstrap: CSV of super admins that the first start imports as grants: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. Ignored with a warning afterwards; see `pylon skills show pylon-admin`. |
 | `--mtls-port` | `0` | mTLS listener port on `--bind` (0 disables). |
 | `--mtls-addr` | | mTLS listen address, overriding `--bind`/`--mtls-port`. |
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
