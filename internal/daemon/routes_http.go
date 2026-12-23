@@ -11,8 +11,8 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -197,7 +197,7 @@ func readProto(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
 		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "The request could not be read."})
 		return false
 	}
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, m); err != nil {
+	if err := wire.Unmarshal(body, m); err != nil {
 		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "The request is not valid JSON for this call."})
 		return false
 	}
