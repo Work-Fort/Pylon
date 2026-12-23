@@ -9,18 +9,20 @@ import (
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
 
-func TestGamesDomainRefusedAtStartup(t *testing.T) {
-	for name, tc := range map[string]struct{ domain, want string }{
-		"above a service": {"fort.example", "must not equal, contain or be under"},
-		"under a service": {"games.app.fort.example", "must not equal, contain or be under"},
-		"not a domain":    {"https://games.example", "must be a lowercase host name"},
-		"no access check": {"games.example", "needs an access check"},
+func TestAppOriginDomainRefusedAtStartup(t *testing.T) {
+	for name, tc := range map[string]struct{ flag, domain, want string }{
+		"above a service": {"--app-origin-domain", "fort.example", "must not equal, contain or be under"},
+		"under a service": {"--app-origin-domain", "apps.app.fort.example", "must not equal, contain or be under"},
+		"not a domain":    {"--app-origin-domain", "https://apps.example", "must be a lowercase host name"},
+		"no access check": {"--app-origin-domain", "apps.example", "needs an access check"},
+		"deprecated flag": {"--games-domain", "https://apps.example", "must be a lowercase host name"},
+		"deprecation":     {"--games-domain", "apps.example", "is deprecated; use --app-origin-domain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
 				harness.WithServices([]string{"https://app.fort.example"}),
-				harness.WithArgs("--games-domain", tc.domain, "--log-stderr"))
+				harness.WithArgs(tc.flag, tc.domain, "--log-stderr", "--log-level", "warn"))
 			if err == nil {
 				d.StopFatal(t)
 				t.Fatal("daemon started")
@@ -38,7 +40,7 @@ func TestLaunchOffByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.StopFatal(t)
-	req, err := http.NewRequest("POST", "http://"+d.Addr()+"/api/arcade/launch", strings.NewReader("{}"))
+	req, err := http.NewRequest("POST", "http://"+d.Addr()+"/api/apps/launch", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}

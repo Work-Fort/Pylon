@@ -97,7 +97,7 @@ type Store interface {
 	PolicyStore
 	LocalStore
 	LocalAuthStore
-	GameStore
+	AppLaunchStore
 	RouteStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.

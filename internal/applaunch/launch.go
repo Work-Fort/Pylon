@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package arcade
+package applaunch
 
 import (
 	"context"
@@ -23,69 +23,75 @@ const (
 	labelBytes  = 20 // 160 bits
 	labelLength = 32 // of labelBytes in base32
 
-	// A player may start rateLimit games per rateWindow.
+	// A user may start rateLimit apps per rateWindow.
 	rateLimit  = 10
 	rateWindow = time.Minute
 )
 
-// ErrRateLimited is returned when a player starts too many games.
+// ErrRateLimited is returned when a user starts too many apps.
 var ErrRateLimited = errors.New("too many launches")
 
 // Launcher issues and redeems launch tickets.
 type Launcher struct {
 	domain string
-	store  domain.GameStore
-	access domain.GameAccess
+	store  domain.AppLaunchStore
+	access domain.AppAccess
 	now    func() time.Time
 
 	mu       sync.Mutex
-	launches map[string][]time.Time // by player, oldest first, within rateWindow
+	launches map[string][]time.Time // by user, oldest first, within rateWindow
 	pruned   time.Time
 }
 
-// Launch says where to open a game. URL carries the ticket: never log it.
+// Launch says where to open an app. Never log its ticket or a URL with it.
 type Launch struct {
-	URL       string
+	Origin    string // https://<label>.<Domain>
+	Ticket    string
 	Domain    string
 	ExpiresAt time.Time
 }
 
-// New returns a Launcher for game addresses under gamesDomain, which must have
+// URL returns the address of the launch page at path, with the ticket in the
+// fragment.
+func (l Launch) URL(path string) string { return l.Origin + path + "#" + l.Ticket }
+
+// New returns a Launcher for app addresses under originDomain, which must have
 // passed CheckDomain. It refuses to work without an access check. now is
 // time.Now when nil.
-func New(gamesDomain string, store domain.GameStore, access domain.GameAccess, now func() time.Time) (*Launcher, error) {
+func New(originDomain string, store domain.AppLaunchStore, access domain.AppAccess, now func() time.Time) (*Launcher, error) {
 	if access == nil {
-		return nil, errors.New("starting games needs an access check, and this version of Pylon has none yet")
+		return nil, errors.New("starting apps needs an access check, and this version of Pylon has none yet")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return &Launcher{
-		domain: gamesDomain, store: store, access: access, now: now,
+		domain: originDomain, store: store, access: access, now: now,
 		launches: map[string][]time.Time{},
 	}, nil
 }
 
 // Launch issues a ticket for the session's own address, after checking that
-// the player may open the build.
-func (l *Launcher) Launch(ctx context.Context, session domain.GameSession) (Launch, error) {
-	if !l.allow(session.Player) {
+// the user may open the build.
+func (l *Launcher) Launch(ctx context.Context, session domain.AppSession) (Launch, error) {
+	if !l.allow(session.User) {
 		return Launch{}, ErrRateLimited
 	}
-	if _, err := l.access.CheckGame(ctx, session.Player, session.Build); err != nil {
+	if _, err := l.access.CheckApp(ctx, session.User, session.Build); err != nil {
 		return Launch{}, fmt.Errorf("check access: %w", err)
 	}
-	label, err := l.store.GameLabel(ctx, session, newLabel())
+	label, err := l.store.AppLabel(ctx, session, newLabel())
 	if err != nil {
 		return Launch{}, err
 	}
 	ticket, now := newTicket(), l.now()
 	expires := now.Add(ticketTTL)
-	if err := l.store.AddGameTicket(ctx, domain.GameTicket{Hash: hashTicket(ticket), Label: label, ExpiresAt: expires}, now); err != nil {
+	if err := l.store.AddAppTicket(ctx, domain.AppTicket{Hash: hashTicket(ticket), Label: label, ExpiresAt: expires}, now); err != nil {
 		return Launch{}, err
 	}
 	return Launch{
-		URL:       "https://" + label + "." + l.domain + "/#" + ticket,
+		Origin:    "https://" + label + "." + l.domain,
+		Ticket:    ticket,
 		Domain:    l.domain,
 		ExpiresAt: expires,
 	}, nil
@@ -94,37 +100,37 @@ func (l *Launcher) Launch(ctx context.Context, session domain.GameSession) (Laun
 // Redeem uses up a ticket presented on host, a host name without a port, and
 // returns the session it opens. It returns domain.ErrTicketInvalid for any
 // ticket that doesn't work there.
-func (l *Launcher) Redeem(ctx context.Context, host, ticket string) (domain.GameSession, error) {
+func (l *Launcher) Redeem(ctx context.Context, host, ticket string) (domain.AppSession, error) {
 	label, ok := strings.CutSuffix(strings.ToLower(host), "."+l.domain)
 	if !ok {
-		return domain.GameSession{}, domain.ErrTicketInvalid
+		return domain.AppSession{}, domain.ErrTicketInvalid
 	}
-	return l.store.RedeemGameTicket(ctx, hashTicket(ticket), label, l.now())
+	return l.store.RedeemAppTicket(ctx, hashTicket(ticket), label, l.now())
 }
 
-// allow counts a launch by player and reports whether it is within the limit.
+// allow counts a launch by user and reports whether it is within the limit.
 // Refused launches don't count.
-func (l *Launcher) allow(player string) bool {
+func (l *Launcher) allow(user string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	cutoff := now.Add(-rateWindow)
 	if !l.pruned.After(cutoff) {
-		for p, times := range l.launches {
+		for u, times := range l.launches {
 			if !times[len(times)-1].After(cutoff) {
-				delete(l.launches, p)
+				delete(l.launches, u)
 			}
 		}
 		l.pruned = now
 	}
-	times := l.launches[player]
+	times := l.launches[user]
 	for len(times) > 0 && !times[0].After(cutoff) {
 		times = times[1:]
 	}
 	if len(times) >= rateLimit {
 		return false
 	}
-	l.launches[player] = append(times, now)
+	l.launches[user] = append(times, now)
 	return true
 }
 

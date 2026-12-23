@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package arcade starts games: it gives every player, build and save slot its
+// Package applaunch opens apps: it gives every user, build and instance its
 // own address and issues the single-use tickets that open it.
-package arcade
+package applaunch
 
 import (
 	"errors"
@@ -20,8 +20,8 @@ var (
 	numeric  = regexp.MustCompile(`^[0-9]+$`)
 )
 
-// CheckDomain reports why domain can't be the parent of all game addresses.
-// Pages of games run code Pylon doesn't trust, so the domain must be unrelated
+// CheckDomain reports why domain can't be the parent of all app addresses.
+// Pages of apps run code Pylon doesn't trust, so the domain must be unrelated
 // to the hosts of fortURLs: neither the same, nor above, nor below.
 func CheckDomain(domain string, fortURLs []string) error {
 	labels := strings.Split(domain, ".")
