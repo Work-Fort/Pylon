@@ -26,6 +26,7 @@ type localFixture struct {
 	store domain.Store
 	g     *Registry
 	port  uint32
+	now   func() time.Time // time.Now when nil
 }
 
 func newLocalFixture(t *testing.T) *localFixture {
@@ -41,7 +42,7 @@ func (f *localFixture) start() {
 	f.t.Helper()
 	tickets, err := NewTickets(TicketConfig{
 		Local: &LocalOrigins{Port: f.port, Addresses: LocalAddresses("127.0.0.1"), PublicPort: localPublic},
-		Store: f.store, Access: &fakeAccess{app: &pylonv1.RedeemAppTicketResponse{EntryPoint: "index.html"}}, Files: fakeFiles{},
+		Store: f.store, Access: &fakeAccess{app: &pylonv1.RedeemAppTicketResponse{EntryPoint: "index.html"}}, Files: fakeFiles{}, Now: f.now,
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -113,7 +114,11 @@ func (f *localFixture) do(ip, method, host, path, body string, edit ...func(*htt
 
 func (f *localFixture) redeem(origin, ticket string) string {
 	f.t.Helper()
-	a := f.do("127.0.0.1", "POST", strings.TrimPrefix(origin, "http://"), redeemURL, `{"ticket":"`+ticket+`"}`, header("Origin", origin))
+	page, pending := f.beginCheck(origin, ticket)
+	if back := f.passCheck(page); back != origin+launchPrefix {
+		f.t.Fatalf("the check returns to %q", back)
+	}
+	a := f.do("127.0.0.1", "POST", strings.TrimPrefix(origin, "http://"), redeemURL, "{}", header("Origin", origin), pending)
 	if a.StatusCode != 200 || a.session() == "" {
 		f.t.Fatalf("redeem = %d %s", a.StatusCode, a.body)
 	}

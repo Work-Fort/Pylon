@@ -121,6 +121,10 @@ otherwise). Other Pylon listeners answer `404` for `localhost` and hosts under i
 checks, and `403` to requests from app pages. The daemon refuses to start if the issuer or a service URL is on
 `localhost`, and the admin API answers `400` to such service URLs. Safari can't open these apps, because it drops their cookie.
 
+Before a browser opens its first app, Pylon checks it at a random `pylon-check-<random>.localhost` address, and doesn't open
+the app if it fails. To check a browser without opening an app, open `/.well-known/workfort/browser-check/` on Pylon's
+main address (`127.0.0.1`); at least one app must have a route. See `docs/browser-check.md` in the repository.
+
 ## 3. `pylon local-secret reset`
 
 The client secret is 32 random bytes; only Scope's seed holds the plaintext (`oidc.client_secret`), Pylon stores its

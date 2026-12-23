@@ -60,10 +60,10 @@ const (
 var launchFiles embed.FS
 
 // launchAssets are the files of the launch page by name below launchPrefix.
-var launchAssets = map[string]struct{ file, contentType string }{
-	"":           {"launch/index.html", "text/html; charset=utf-8"},
-	"launch.js":  {"launch/launch.js", "text/javascript; charset=utf-8"},
-	"launch.css": {"launch/launch.css", "text/css; charset=utf-8"},
+var launchAssets = map[string]pageAsset{
+	"":           {launchFiles, "launch/index.html", "text/html; charset=utf-8"},
+	"launch.js":  {launchFiles, "launch/launch.js", "text/javascript; charset=utf-8"},
+	"launch.css": {launchFiles, "launch/launch.css", "text/css; charset=utf-8"},
 }
 
 var (
@@ -117,6 +117,8 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+	// checks is nil unless apps are at local origins.
+	checks *browserChecks
 
 	mu       sync.Mutex
 	launches map[string][]time.Time // by user, oldest first, within launchWindow
@@ -140,10 +142,14 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Tickets{
+	t := &Tickets{
 		cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now),
 		launches: map[string][]time.Time{},
-	}, nil
+	}
+	if cfg.Local != nil {
+		t.checks = newBrowserChecks(cfg.Local, cfg.Now)
+	}
+	return t, nil
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
@@ -380,31 +386,16 @@ func (t *Tickets) serveLaunch(w http.ResponseWriter, req *http.Request, r *pylon
 		t.redeem(w, req, r, host)
 		return
 	}
-	asset, known := launchAssets[name]
-	if !ok || !known {
+	if !ok {
 		http.NotFound(w, req)
 		return
 	}
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeAppError(w, http.StatusMethodNotAllowed, "invalid_request", "Use GET.")
-		return
-	}
-	body, err := launchFiles.ReadFile(asset.file)
-	if err != nil {
-		log.Error("read launch page", "err", err)
-		writeAppError(w, http.StatusInternalServerError, "internal", "The app could not be opened.")
-		return
-	}
-	w.Header().Set("Content-Type", asset.contentType)
-	w.WriteHeader(http.StatusOK)
-	if req.Method == http.MethodGet {
-		w.Write(body) //nolint:errcheck // client went away
-	}
+	serveAsset(w, req, launchAssets, name)
 }
 
 // redeem swaps a ticket for a session, or without a ticket answers for the
-// session the browser has.
+// session the browser has. On a single computer the browser must pass a check
+// first; see browsercheck.go.
 func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Route, host string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxRedeemBody))
 	if err != nil {
@@ -422,7 +413,12 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		writeAppError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON.")
 		return
 	}
-	if in.GetTicket() == "" {
+	hash, checked := "", false
+	if in.GetTicket() != "" {
+		hash = hashToken(in.GetTicket())
+	} else if hash = t.withCheck(req); hash != "" {
+		checked = true
+	} else {
 		s, ok := t.session(w, req, r, host)
 		if !ok {
 			return
@@ -439,10 +435,13 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		return
 	}
 	now := t.cfg.Now()
-	hash := hashToken(in.GetTicket())
 	ticket, err := t.cfg.Store.GetRouteTicket(req.Context(), hash, r.GetId(), host, now)
 	if err != nil {
 		writeRedeemError(w, err)
+		return
+	}
+	if !checked && t.needsCheck(req, r, host, old) {
+		t.beginCheck(w, hash, host, ticket.ExpiresAt)
 		return
 	}
 	// Before the ticket is used up, so that the page can try again when the
@@ -462,10 +461,10 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 		writeRedeemError(w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(t.cfg.SessionTTL / time.Second),
-		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
-	})
+	setHostCookie(w, sessionCookie, token, int(t.cfg.SessionTTL/time.Second))
+	if checked {
+		setHostCookie(w, pendingCookie, "", -1)
+	}
 	writeAppProto(w, http.StatusOK, app)
 }
 
@@ -582,11 +581,14 @@ var errDuplicateCookie = errors.New("more than one session cookie")
 // Another app under the same domain may plant cookies, so a second cookie of
 // that name is an error. It reads the header itself because net/http skips
 // cookies it finds malformed.
-func sessionToken(req *http.Request) (string, error) {
+func sessionToken(req *http.Request) (string, error) { return cookieToken(req, sessionCookie) }
+
+// cookieToken is sessionToken for the cookie with this name.
+func cookieToken(req *http.Request, cookie string) (string, error) {
 	token, n := "", 0
 	for _, line := range req.Header.Values("Cookie") {
 		for _, part := range strings.Split(line, ";") {
-			if v, ok := sessionCookieValue(part); ok {
+			if name, v := cookiePair(part); name == cookie {
 				token = v
 				n++
 			}
@@ -598,12 +600,19 @@ func sessionToken(req *http.Request) (string, error) {
 	return token, nil
 }
 
-func sessionCookieValue(part string) (string, bool) {
-	name, value, _ := strings.Cut(part, "=")
-	return strings.TrimSpace(value), strings.TrimSpace(name) == sessionCookie
+func cookiePair(part string) (name, value string) {
+	name, value, _ = strings.Cut(part, "=")
+	return strings.TrimSpace(name), strings.TrimSpace(value)
 }
 
-// withoutSessionCookie returns req without the session cookie, for the
+// ownCookie reports whether part, of a Cookie or Set-Cookie header, is a cookie
+// that only Pylon may set and see.
+func ownCookie(part string) bool {
+	name, _ := cookiePair(part)
+	return name == sessionCookie || name == pendingCookie
+}
+
+// withoutSessionCookie returns req without Pylon's own cookies, for the
 // upstream.
 func withoutSessionCookie(req *http.Request) *http.Request {
 	out := req.Clone(req.Context())
@@ -611,7 +620,7 @@ func withoutSessionCookie(req *http.Request) *http.Request {
 	for _, line := range req.Header.Values("Cookie") {
 		var keep []string
 		for _, part := range strings.Split(line, ";") {
-			if _, ok := sessionCookieValue(part); !ok && strings.TrimSpace(part) != "" {
+			if !ownCookie(part) && strings.TrimSpace(part) != "" {
 				keep = append(keep, strings.TrimSpace(part))
 			}
 		}
@@ -658,7 +667,7 @@ func (w *originWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// dropSessionCookie keeps an upstream from replacing Pylon's session cookie.
+// dropSessionCookie keeps an upstream from replacing Pylon's own cookies.
 func dropSessionCookie(h http.Header) {
 	set := h.Values("Set-Cookie")
 	if len(set) == 0 {
@@ -666,7 +675,7 @@ func dropSessionCookie(h http.Header) {
 	}
 	h.Del("Set-Cookie")
 	for _, c := range set {
-		if _, ok := sessionCookieValue(c); !ok {
+		if !ownCookie(c) {
 			h.Add("Set-Cookie", c)
 		}
 	}

@@ -57,6 +57,13 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 		mux.Handle(path, h)
 		public[path] = true
 	}
+	if cfg.Routes != nil && cfg.Routes.ChecksBrowsers() {
+		mux.HandleFunc("GET /.well-known/workfort/browser-check/", cfg.Routes.ServeCheckStart)
+		mux.HandleFunc("POST /.well-known/workfort/browser-check/start", cfg.Routes.StartCheck)
+		for _, name := range []string{"", "start.js", "report.js", "launch.css", "start"} {
+			public["/.well-known/workfort/browser-check/"+name] = true
+		}
+	}
 
 	handler := requireBearerAuth(cfg.Validator, public)(mux)
 	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), handler), nil

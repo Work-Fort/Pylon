@@ -50,6 +50,7 @@ const (
 	noThemeType  = "theme: stored and served as opaque JSON, which common.v1 ThemePayload would restrict"
 	oauthBody    = "local sign-in: the body is defined by OAuth 2.0 and OpenID Connect"
 	notJSON      = "not JSON"
+	noBody       = "no body: errors are AppAccessError"
 	superNoMatch = "404 for unknown policy paths"
 )
 
@@ -93,6 +94,13 @@ var untypedEndpoints = map[string]string{
 	"/oauth2/token":                     oauthBody,
 
 	"stateCall.serve > download": notJSON,
+
+	// The check page and its files, and requests that have no bodies at all.
+	"GET /.well-known/workfort/browser-check/":       notJSON,
+	"POST /.well-known/workfort/browser-check/start": noBody,
+	"browserChecks.serve > setCookie":                noBody,
+	"browserChecks.serve > returnCookie":             noBody,
+	"browserChecks.serve > pass":                     noBody,
 }
 
 // dynamicRegistrations are the registrations whose pattern isn't a constant.
@@ -105,6 +113,7 @@ var dynamicRegistrations = map[string]string{
 var dispatchers = map[string][]string{
 	"Tickets.serveLaunch": nil,
 	"stateCall.serve":     {"method"},
+	"browserChecks.serve": nil,
 }
 
 // TestEndpointsHaveProtoTypes fails when an HTTP endpoint is registered that
