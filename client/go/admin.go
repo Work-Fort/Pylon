@@ -9,6 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/Work-Fort/Proto/wire"
 )
 
 // The management API below requires the operator role (services, settings, theme) or
@@ -87,7 +90,38 @@ func (c *Client) DeleteService(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/api/admin/services/"+url.PathEscape(id), nil, nil)
 }
 
-// Settings returns the runtime settings.
+// GetSettings returns all runtime settings.
+func (c *Client) GetSettings(ctx context.Context) (*pylonv1.Settings, error) {
+	return c.settings(ctx, http.MethodGet, nil)
+}
+
+// PatchSettings changes the fields that are set in patch and returns all
+// settings after the change. Absent fields are left unchanged. The address list
+// is replaced as a whole: a non-nil RoutePrivateAddresses without addresses
+// empties it.
+func (c *Client) PatchSettings(ctx context.Context, patch *pylonv1.PatchSettingsRequest) (*pylonv1.Settings, error) {
+	body, err := wire.Marshal(patch)
+	if err != nil {
+		return nil, fmt.Errorf("encode request: %w", err)
+	}
+	return c.settings(ctx, http.MethodPatch, json.RawMessage(body))
+}
+
+func (c *Client) settings(ctx context.Context, method string, in any) (*pylonv1.Settings, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, method, "/api/admin/settings", in, &raw); err != nil {
+		return nil, err
+	}
+	out := new(pylonv1.Settings)
+	if err := wire.Unmarshal(raw, out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return out, nil
+}
+
+// Settings returns the runtime settings that the Settings type has.
+//
+// Deprecated: Use GetSettings, which returns all settings.
 func (c *Client) Settings(ctx context.Context) (*Settings, error) {
 	out := new(Settings)
 	if err := c.do(ctx, http.MethodGet, "/api/admin/settings", nil, out); err != nil {
@@ -97,6 +131,8 @@ func (c *Client) Settings(ctx context.Context) (*Settings, error) {
 }
 
 // UpdateSettings changes the non-nil fields of patch.
+//
+// Deprecated: Use PatchSettings, which can change all settings.
 func (c *Client) UpdateSettings(ctx context.Context, patch SettingsPatch) (*Settings, error) {
 	out := new(Settings)
 	if err := c.do(ctx, http.MethodPatch, "/api/admin/settings", patch, out); err != nil {

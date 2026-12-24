@@ -114,8 +114,8 @@ outbound service calls. Services authenticate with a single identity.
 
 ## Dependencies
 
-- Standard library only (`net/http`, `encoding/json`)
-- No external dependencies — keep it lightweight like `service-auth`
+- Standard library (`net/http`, `encoding/json`), plus `github.com/Work-Fort/Proto` and its `google.golang.org/protobuf` for the generated `pylon.v1` types
+- No other external dependencies — keep it lightweight like `service-auth`
 
 ## Out of Scope
 

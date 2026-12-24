@@ -67,7 +67,10 @@ type ServiceRecord struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// Settings holds Pylon's runtime settings. Durations are Go duration strings.
+// Settings holds some of Pylon's runtime settings. Durations are Go duration
+// strings.
+//
+// Deprecated: Use GetSettings, which returns the generated pylon.v1 Settings.
 type Settings struct {
 	FortName     string `json:"fort_name"`
 	PollInterval string `json:"poll_interval"`
@@ -75,6 +78,9 @@ type Settings struct {
 }
 
 // SettingsPatch is a partial settings update; nil fields are left unchanged.
+//
+// Deprecated: Use PatchSettings, which takes the generated pylon.v1
+// PatchSettingsRequest.
 type SettingsPatch struct {
 	FortName     *string `json:"fort_name,omitempty"`
 	PollInterval *string `json:"poll_interval,omitempty"`
