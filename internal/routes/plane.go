@@ -466,6 +466,23 @@ func pathUnder(p, prefix string) bool {
 	return strings.HasPrefix(p, prefix)
 }
 
+// proxyURL is where an http or https route sends its requests. Pylon speaks
+// tls to the endpoint when the route's endpoint protocol is https or the
+// endpoint's URL is https://, as dialUpstream does for tls.
+func proxyURL(t target) *url.URL {
+	u := *t.endpoint
+	if t.route.GetUpstream().GetServiceEndpoint().GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS || u.Scheme == "https" {
+		return &u
+	}
+	if u.Port() == "" {
+		// The route changes the protocol, not the address: an http:// URL
+		// without a port means port 80.
+		u.Host = net.JoinHostPort(u.Hostname(), "80")
+	}
+	u.Scheme = "https"
+	return &u
+}
+
 func (p *plane) routeHandler(t target) http.Handler {
 	var next http.Handler
 	switch {
@@ -474,7 +491,7 @@ func (p *plane) routeHandler(t target) http.Handler {
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		})
 	case t.endpoint != nil:
-		u := t.endpoint
+		u := proxyURL(t)
 		next = &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(u)
