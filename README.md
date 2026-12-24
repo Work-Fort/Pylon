@@ -35,3 +35,13 @@ one-time imports. At a start, Pylon copies the value into the database only if
 that setting was never set there. After that it ignores the flag and logs a
 warning. The startup services (`PYLON_SERVICES`, or `services` in the config
 file) seed only an empty database.
+
+## TLS routes
+
+Pylon ends TLS for a route with a `tls` listener, so its service needs no
+certificate. `tls_mode` can stay unset, which means `terminate`; the client's TLS
+stream only goes through to the endpoint when the route asks for `passthrough`.
+
+Behind a terminating listener the endpoint gets the plain stream. Pylon encrypts
+it again only when the route's endpoint protocol is `tls` or the endpoint's URL
+starts with `tls://`. More in `pylon skills show pylon-daemon`.
