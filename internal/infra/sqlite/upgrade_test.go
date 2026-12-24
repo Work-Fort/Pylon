@@ -329,8 +329,9 @@ INSERT INTO meta VALUES ('seeded_at', '2026-12-14T00:00:00.2Z');
 	}
 }
 
-// Settings stored before check_http_names existed leave it off.
-func TestUpgradeAddsCheckHTTPNames(t *testing.T) {
+// Settings stored before check_http_names and the DNS provider existed leave
+// them off.
+func TestUpgradeAddsCertificateSettings(t *testing.T) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -357,6 +358,7 @@ func TestUpgradeAddsCheckHTTPNames(t *testing.T) {
 		t.Fatalf("after the upgrade: %+v, %v", got, err)
 	}
 	want.CheckHTTPNames = true
+	want.PublicDNSProvider, want.PublicDNSZoneID = domain.DNSProviderRoute53, "Z1"
 	if err := store.PutCertificateSettings(ctx, want); err != nil {
 		t.Fatal(err)
 	}

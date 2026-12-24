@@ -46,6 +46,13 @@ func TestCommands(t *testing.T) {
 		{"settings --check-http-names=false", "check-http-names:      false"},
 		{"settings --public-directory http://ca.test/dir", "!"},
 		{"settings --public-names-per-week=-1", "!"},
+		{"settings --public-dns-provider route53", "!"}, // no zone
+		{"settings --public-dns-provider other --public-dns-zone-id Z1", "!"},
+		{"settings --public-dns-zone-id /hostedzone/Z1", "!"},
+		{"settings --public-dns-provider route53 --public-dns-zone-id Z1", "public-dns-provider:   route53\npublic-dns-zone-id:    Z1\n"},
+		{"settings --public-dns-zone-id=", "!"},
+		{"settings", "public-enabled:        false"}, // a provider doesn't turn them on
+		{"settings --public-dns-provider= --public-dns-zone-id=", "public-dns-provider:   \n"},
 		{"internal add internal.test", ""},
 		{"internal add *.internal.test", "!"},
 		{"internal list", "internal.test\n"},

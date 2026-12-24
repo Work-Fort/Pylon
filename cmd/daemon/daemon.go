@@ -32,6 +32,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/nexus"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
+	"github.com/Work-Fort/Pylon/internal/infra/route53"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/localauth"
 	"github.com/Work-Fort/Pylon/internal/routes"
@@ -743,6 +744,18 @@ func importNetworkPolicies(ctx context.Context, store domain.RouteStore, flag st
 	return nil
 }
 
+// dnsProviders returns what finds the DNS provider that the certificate
+// settings name.
+func dnsProviders() func(domain.CertificateSettings) certs.DNSProvider {
+	aws := route53.New(route53.Config{}) // once, because it keeps its credentials
+	return func(s domain.CertificateSettings) certs.DNSProvider {
+		if s.PublicDNSProvider == domain.DNSProviderRoute53 && s.PublicDNSZoneID != "" {
+			return aws.Zone(s.PublicDNSZoneID)
+		}
+		return nil
+	}
+}
+
 // newIssuer returns what gets route certificates, or nil without
 // --route-secret-file, and the addresses where it answers challenges.
 func newIssuer(ctx context.Context, store domain.CertificateStore, binds routes.Binds, opts runOptions) (*certs.Manager, []string, error) {
@@ -775,7 +788,7 @@ func newIssuer(ctx context.Context, store domain.CertificateStore, binds routes.
 	if err != nil {
 		return nil, nil, fmt.Errorf("--route-acme-ca-cert: %w", err)
 	}
-	m, err := certs.New(ctx, certs.Config{Store: store, Secrets: secrets, HTTPClient: client})
+	m, err := certs.New(ctx, certs.Config{Store: store, Secrets: secrets, HTTPClient: client, DNS: dnsProviders()})
 	if err != nil {
 		return nil, nil, fmt.Errorf("route certificates: %w", err)
 	}
