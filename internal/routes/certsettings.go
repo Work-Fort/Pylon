@@ -75,6 +75,42 @@ func errSettingsOperator() *Error {
 	return &Error{Code: CodeForbidden, Message: "Only operators can manage host names and certificate settings."}
 }
 
+func errSuperAdmin(what string) *Error {
+	return &Error{Code: CodeForbidden, Message: "Only a super admin can " + what + "."}
+}
+
+// SuffixRemovalError turns an ExposedNamesError into the one callers see.
+func SuffixRemovalError(err error) error {
+	var exposed *domain.ExposedNamesError
+	if errors.As(err, &exposed) {
+		return invalid("suffix", "Project %s has a grant for %s with public certificates, which would publish names under %s. Take public away from that grant first.",
+			exposed.Grant.ProjectID, exposed.Grant.Suffix, exposed.Suffix)
+	}
+	return err
+}
+
+// loosens says what in a change of settings only a super admin may do. Empty:
+// nothing.
+func loosens(from, to domain.CertificateSettings) string {
+	switch {
+	case to.PublicEnabled && !from.PublicEnabled:
+		return "turn public certificates on"
+	case to.PublicNamesPerWeek > from.PublicNamesPerWeek:
+		return "raise the public names per week"
+	case to.PublicDirectory != from.PublicDirectory:
+		return "change the public directory"
+	case to.InternalDirectory != from.InternalDirectory:
+		return "change the internal directory"
+	case to.PublicDNSProvider != from.PublicDNSProvider:
+		return "change the public DNS provider"
+	case to.PublicDNSZoneID != from.PublicDNSZoneID:
+		return "change the public DNS zone ID"
+	case from.CheckHTTPNames && !to.CheckHTTPNames:
+		return "turn the check of plain http names off"
+	}
+	return ""
+}
+
 // ListHostGrants returns one page of the grants, only those of projectID unless
 // it is empty, and the token of the next page. Only operators may.
 func (g *Registry) ListHostGrants(ctx context.Context, projectID string, limit uint32, pageToken string, c Caller) ([]domain.HostGrant, string, error) {
@@ -97,7 +133,8 @@ func (g *Registry) ListHostGrants(ctx context.Context, projectID string, limit u
 }
 
 // PutHostGrant adds a grant or replaces its sources, and applies that to the
-// stored routes. Only operators may.
+// stored routes. Only operators may, and only a super admin may allow public
+// certificates where the stored grant doesn't.
 func (g *Registry) PutHostGrant(ctx context.Context, h domain.HostGrant, c Caller) (domain.HostGrant, error) {
 	h, err := CheckHostGrant(h)
 	if !c.Operator {
@@ -106,7 +143,18 @@ func (g *Registry) PutHostGrant(ctx context.Context, h domain.HostGrant, c Calle
 	if err != nil {
 		return domain.HostGrant{}, err
 	}
-	return h, g.changeNames(ctx, func() error { return g.store.PutHostGrant(ctx, h) })
+	err = g.changeNames(ctx, func() error {
+		return g.store.PutHostGrant(ctx, h, func(stored []string) error {
+			if !c.SuperAdmin && slices.Contains(h.Sources, domain.CertificatePublic) && !slices.Contains(stored, domain.CertificatePublic) {
+				return errSuperAdmin("allow public certificates in a grant")
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return domain.HostGrant{}, err
+	}
+	return h, nil
 }
 
 // DeleteHostGrant takes a grant away. Routes that need it fail. Only operators
@@ -152,16 +200,20 @@ func (g *Registry) AddInternalSuffix(ctx context.Context, suffix string, c Calle
 	return g.changeNames(ctx, func() error { return g.store.AddInternalSuffix(ctx, suffix) })
 }
 
-// DeleteInternalSuffix removes the mark. Only operators may.
+// DeleteInternalSuffix removes the mark, unless that lets a grant take public
+// certificates for names under it. Only a super admin may.
 func (g *Registry) DeleteInternalSuffix(ctx context.Context, suffix string, c Caller) error {
 	if !c.Operator {
 		return errSettingsOperator()
+	}
+	if !c.SuperAdmin {
+		return errSuperAdmin("remove an internal suffix")
 	}
 	err := g.changeNames(ctx, func() error { return g.store.DeleteInternalSuffix(ctx, suffix) })
 	if errors.Is(err, domain.ErrNotFound) {
 		return &Error{Code: CodeNotFound, Message: "No such internal suffix."}
 	}
-	return err
+	return SuffixRemovalError(err)
 }
 
 // CertificateSettings returns the settings. Only operators may read them.
@@ -173,7 +225,7 @@ func (g *Registry) CertificateSettings(ctx context.Context, c Caller) (domain.Ce
 }
 
 // UpdateCertificateSettings applies change to the settings at baseRevision.
-// Only operators may.
+// Only operators may, and only a super admin may loosen the rules.
 func (g *Registry) UpdateCertificateSettings(ctx context.Context, baseRevision int64, change func(*domain.CertificateSettings), c Caller) (domain.CertificateSettings, error) {
 	if !c.Operator {
 		return domain.CertificateSettings{}, errSettingsOperator()
@@ -184,7 +236,11 @@ func (g *Registry) UpdateCertificateSettings(ctx context.Context, baseRevision i
 			if baseRevision != s.Revision {
 				return &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("The settings are at revision %d.", s.Revision), Field: "base_revision"}
 			}
+			stored := *s
 			change(s)
+			if what := loosens(stored, *s); what != "" && !c.SuperAdmin {
+				return errSuperAdmin(what)
+			}
 			return CheckCertificateSettings(*s)
 		})
 		return err

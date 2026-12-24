@@ -33,7 +33,10 @@ func newPolicyAPI(t *testing.T) func(token, method, path, body string, want int,
 	t.Cleanup(func() { store.Close() })
 	if _, err := store.Seed(ctx, domain.Seed{
 		Settings: domain.Settings{PollInterval: "1h", ProbeTimeout: "1s"},
-		Grants:   []domain.Grant{{PrincipalType: "group", Principal: "agent-operations", Role: "operator"}},
+		Grants: []domain.Grant{
+			{PrincipalType: "group", Principal: "agent-operations", Role: "operator"},
+			{PrincipalType: "group", Principal: "policy-admins", Role: "super_admin"},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +52,9 @@ func newPolicyAPI(t *testing.T) func(token, method, path, body string, want int,
 		Admin:    admin,
 		Routes:   reg,
 		Validator: tokens{
-			"user": {Subject: "1", Username: "alice"},
-			"op":   {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}},
+			"user":  {Subject: "1", Username: "alice"},
+			"op":    {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}},
+			"super": {Subject: "3", Username: "sam", Groups: []string{"policy-admins"}},
 		},
 	})
 	if err != nil {

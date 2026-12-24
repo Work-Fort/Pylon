@@ -3,6 +3,7 @@ package daemon_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestHostGrantAPI(t *testing.T) {
 	put := func(project, suffix, body, want string) {
 		t.Helper()
 		var res pylonv1.GrantHostSuffixResponse
-		call("op", "PUT", hostGrantsPath+"/"+project+"/"+suffix, body, http.StatusOK, &res)
+		call("super", "PUT", hostGrantsPath+"/"+project+"/"+suffix, body, http.StatusOK, &res)
 		if g := res.GetGrant(); g.GetProjectId() != project || g.GetSuffix() != suffix || strings.Join(g.GetSources(), ",") != want {
 			t.Errorf("stored %v, want %s", g, want)
 		}
@@ -99,12 +100,12 @@ func TestHostGrantAPI(t *testing.T) {
 	fail("GET", hostGrantsPath+"?page_token=x", "", http.StatusUnprocessableEntity, "invalid_route", "page_token")
 }
 
-// refusal returns a function that expects a RouteError.
+// refusal returns a function that expects a RouteError for a super admin.
 func refusal(t *testing.T, call func(token, method, path, body string, want int, out proto.Message)) func(method, path, body string, status int, code, field string) {
 	return func(method, path, body string, status int, code, field string) {
 		t.Helper()
 		var got pylonv1.RouteError
-		call("op", method, path, body, status, &got)
+		call("super", method, path, body, status, &got)
 		if got.GetCode() != code || got.GetField() != field || got.GetMessage() == "" {
 			t.Errorf("%s %s %s: %v; want %s for %q", method, path, body, &got, code, field)
 		}
@@ -130,7 +131,7 @@ func TestInternalSuffixAPI(t *testing.T) {
 	if s := list.GetSuffixes(); len(s) != 1 || s[0].GetSuffix() != "b.test" || list.GetNextPageToken() != "" {
 		t.Errorf("second page %v", &list)
 	}
-	call("op", "DELETE", suffixesPath+"/a.test", "", http.StatusOK, &pylonv1.RemoveInternalSuffixResponse{})
+	call("super", "DELETE", suffixesPath+"/a.test", "", http.StatusOK, &pylonv1.RemoveInternalSuffixResponse{})
 
 	fail := refusal(t, call)
 	fail("DELETE", suffixesPath+"/a.test", "", http.StatusNotFound, "not_found", "")
@@ -153,7 +154,7 @@ func TestCertificateSettingsAPI(t *testing.T) {
 	patch := func(body string) *pylonv1.CertificateSettings {
 		t.Helper()
 		var res pylonv1.UpdateCertificateSettingsResponse
-		call("op", "PATCH", certSettingsPath, body, http.StatusOK, &res)
+		call("super", "PATCH", certSettingsPath, body, http.StatusOK, &res)
 		if s := get(); !proto.Equal(s, res.GetSettings()) {
 			t.Errorf("answered %v, stored %v", res.GetSettings(), s)
 		}
@@ -190,5 +191,123 @@ func TestCertificateSettingsAPI(t *testing.T) {
 	}
 	if s := get(); !proto.Equal(s, before) {
 		t.Errorf("refused updates changed %v to %v", before, s)
+	}
+}
+
+// Operators get 403 for each change that loosens the rules, and nothing in the
+// request is applied. The same request works for a super admin.
+func TestLooseningNeedsSuperAdmin(t *testing.T) {
+	const setup = `{"base_revision":"1","public_enabled":false,"public_names_per_week":3,"public_directory_url":"https://public.test/dir",
+		"internal_directory_url":"https://ca.test/dir","public_dns_provider":"route53","public_dns_zone_id":"Z1","check_http_names":true}`
+	for name, tc := range map[string]struct{ method, path, body string }{
+		"public on":          {"PATCH", certSettingsPath, `{"base_revision":"2","public_enabled":true}`},
+		"more names":         {"PATCH", certSettingsPath, `{"base_revision":"2","public_names_per_week":4}`},
+		"public directory":   {"PATCH", certSettingsPath, `{"base_revision":"2","public_directory_url":""}`},
+		"internal directory": {"PATCH", certSettingsPath, `{"base_revision":"2","internal_directory_url":"https://other.test/dir"}`},
+		"DNS provider":       {"PATCH", certSettingsPath, `{"base_revision":"2","public_dns_provider":""}`},
+		"DNS zone":           {"PATCH", certSettingsPath, `{"base_revision":"2","public_dns_zone_id":"Z2"}`},
+		"http names off":     {"PATCH", certSettingsPath, `{"base_revision":"2","check_http_names":false}`},
+		"mixed":              {"PATCH", certSettingsPath, `{"base_revision":"2","public_names_per_week":1,"internal_eab_key_id":"kid","public_enabled":true}`},
+		"suffix removed":     {"DELETE", suffixesPath + "/in.test", ""},
+		"new public grant":   {"PUT", hostGrantsPath + "/prj/new.test", `{"sources":["public"]}`},
+		"public added":       {"PUT", hostGrantsPath + "/prj/a.test", `{"sources":["internal","public"]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call := newPolicyAPI(t)
+			state := func() []proto.Message {
+				t.Helper()
+				var settings pylonv1.GetCertificateSettingsResponse
+				call("op", "GET", certSettingsPath, "", http.StatusOK, &settings)
+				var suffixes pylonv1.ListInternalSuffixesResponse
+				call("op", "GET", suffixesPath, "", http.StatusOK, &suffixes)
+				var grants pylonv1.ListHostSuffixGrantsResponse
+				call("op", "GET", hostGrantsPath, "", http.StatusOK, &grants)
+				return []proto.Message{&settings, &suffixes, &grants}
+			}
+			call("super", "PATCH", certSettingsPath, setup, http.StatusOK, nil)
+			call("op", "PUT", suffixesPath+"/in.test", "", http.StatusOK, nil)
+			call("op", "PUT", hostGrantsPath+"/prj/a.test", `{"sources":["internal"]}`, http.StatusOK, nil)
+
+			before := state()
+			var refused pylonv1.RouteError
+			call("op", tc.method, tc.path, tc.body, http.StatusForbidden, &refused)
+			if refused.GetCode() != "forbidden" || !strings.Contains(refused.GetMessage(), "super admin") {
+				t.Errorf("refused with %v", &refused)
+			}
+			if after := state(); !slices.EqualFunc(before, after, proto.Equal) {
+				t.Errorf("the refused change made %v of %v", after, before)
+			}
+			call("super", tc.method, tc.path, tc.body, http.StatusOK, nil)
+			if after := state(); slices.EqualFunc(before, after, proto.Equal) {
+				t.Error("the super admin changed nothing")
+			}
+		})
+	}
+}
+
+// Operators may tighten the rules, and repeat values that are already set.
+func TestOperatorsTightenRules(t *testing.T) {
+	call := newPolicyAPI(t)
+	call("super", "PATCH", certSettingsPath, `{"base_revision":"1","public_enabled":true,"public_names_per_week":3,"public_directory_url":"https://public.test/dir",
+		"internal_directory_url":"https://ca.test/dir","public_dns_provider":"route53","public_dns_zone_id":"Z1"}`, http.StatusOK, nil)
+	call("super", "PUT", hostGrantsPath+"/prj/a.test", `{"sources":["public"]}`, http.StatusOK, nil)
+	for _, r := range []struct{ method, path, body string }{
+		{"PATCH", certSettingsPath, `{"base_revision":"2","public_enabled":true,"public_names_per_week":3,"public_directory_url":"https://public.test/dir",
+			"internal_directory_url":"https://ca.test/dir","public_dns_provider":"route53","public_dns_zone_id":"Z1","check_http_names":false,"internal_eab_key_id":"kid"}`},
+		{"PATCH", certSettingsPath, `{"base_revision":"3","public_enabled":false,"public_names_per_week":2,"check_http_names":true}`},
+		{"PUT", hostGrantsPath + "/prj/a.test", `{"sources":["public"]}`},
+		{"PUT", hostGrantsPath + "/prj/a.test", `{"sources":["internal","public"]}`},
+		{"PUT", hostGrantsPath + "/prj/a.test", `{"sources":["internal"]}`},
+		{"DELETE", hostGrantsPath + "/prj/a.test", ""},
+		{"PUT", suffixesPath + "/in.test", ""},
+	} {
+		call("op", r.method, r.path, r.body, http.StatusOK, nil)
+	}
+	// A stale revision is reported before the missing role.
+	var stale pylonv1.RouteError
+	call("op", "PATCH", certSettingsPath, `{"base_revision":"2","public_enabled":true}`, http.StatusConflict, &stale)
+	if stale.GetCode() != "stale_revision" {
+		t.Errorf("stale update: %v", &stale)
+	}
+}
+
+// An internal suffix stays while a grant allows public certificates for names
+// that nothing else keeps internal.
+func TestInternalSuffixRemovalKeepsNamesInternal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		grant, sources string
+		others         []string // internal suffixes besides in.test
+		refused        bool
+	}{
+		"same suffix":                  {"in.test", `"public"`, nil, true},
+		"grant below":                  {"a.in.test", `"internal","public"`, nil, true},
+		"grant above":                  {"test", `"public"`, nil, true},
+		"grant below, still covered":   {"b.a.in.test", `"public"`, []string{"a.in.test"}, false},
+		"grant above, still covered":   {"test", `"public"`, []string{"test"}, false},
+		"grant below, partly covered":  {"a.in.test", `"public"`, []string{"b.a.in.test"}, true},
+		"grant above, partly covered":  {"test", `"public"`, []string{"a.in.test"}, true},
+		"grant below, sibling covered": {"a.in.test", `"public"`, []string{"b.in.test"}, true},
+		"only internal":                {"a.in.test", `"internal"`, nil, false},
+		"elsewhere":                    {"xin.test", `"public"`, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call := newPolicyAPI(t)
+			for _, s := range append(tc.others, "in.test") {
+				call("op", "PUT", suffixesPath+"/"+s, "", http.StatusOK, nil)
+			}
+			call("super", "PUT", hostGrantsPath+"/prj/"+tc.grant, `{"sources":[`+tc.sources+`]}`, http.StatusOK, nil)
+			want := len(tc.others)
+			if tc.refused {
+				refusal(t, call)("DELETE", suffixesPath+"/in.test", "", http.StatusUnprocessableEntity, "invalid_route", "suffix")
+				want++
+			} else {
+				call("super", "DELETE", suffixesPath+"/in.test", "", http.StatusOK, nil)
+			}
+			var list pylonv1.ListInternalSuffixesResponse
+			call("op", "GET", suffixesPath, "", http.StatusOK, &list)
+			if len(list.GetSuffixes()) != want {
+				t.Errorf("left %v, want %d", &list, want)
+			}
+		})
 	}
 }

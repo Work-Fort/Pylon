@@ -12,14 +12,14 @@ import (
 
 // Changes of grants and internal suffixes reach stored routes at once.
 func TestNameChangesReachStoredRoutes(t *testing.T) {
-	ctx := context.Background()
+	ctx, superAdmin := context.Background(), Caller{Operator: true, SuperAdmin: true}
 	store := openStore(t)
 	g := New(Config{Store: store})
 	defer g.Close()
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 	grant := func(sources ...string) func() error {
 		return func() error {
-			_, err := g.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: sources}, operator)
+			_, err := g.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: sources}, superAdmin)
 			return err
 		}
 	}
@@ -46,7 +46,8 @@ func TestNameChangesReachStoredRoutes(t *testing.T) {
 		{"internal again", grant("internal"), pending},
 		{"revoked", func() error { return g.DeleteHostGrant(ctx, "prj", "in.test", operator) }, failed},
 		{"both sources", grant("public", "internal"), pending},
-		{"not an internal name", func() error { return g.DeleteInternalSuffix(ctx, "in.test", operator) }, failed},
+		{"internal only", grant("internal"), pending},
+		{"not an internal name", func() error { return g.DeleteInternalSuffix(ctx, "in.test", superAdmin) }, failed},
 		{"internal name again", func() error { return g.AddInternalSuffix(ctx, "in.test", operator) }, pending},
 	} {
 		if err := step.change(); err != nil {

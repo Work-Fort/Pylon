@@ -30,10 +30,10 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 	}{
 		"grant removed": {"internal", func(s domain.Store) error { return s.DeleteHostGrant(ctx, "prj", "in.test") }},
 		"public grant removed": {"public", func(s domain.Store) error {
-			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal"}})
+			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal"}}, nil)
 		}},
 		"public only": {"internal", func(s domain.Store) error {
-			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"public"}})
+			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"public"}}, nil)
 		}},
 		"suffix now internal": {"public", func(s domain.Store) error { return s.AddInternalSuffix(ctx, "out.test") }},
 		"public turned off": {"public", func(s domain.Store) error {
@@ -51,8 +51,8 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 			for _, err := range []error{
 				putSettings(ctx, store, settings),
 				store.AddInternalSuffix(ctx, "in.test"),
-				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}),
-				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal", "public"}}),
+				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}, nil),
+				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal", "public"}}, nil),
 			} {
 				if err != nil {
 					t.Fatal(err)
@@ -284,7 +284,7 @@ func TestCheckHTTPNames(t *testing.T) {
 	// Off by default.
 	r := mustCreate(t, g, endpointRoute(port, "old.test"))
 	turn(true)
-	if err := g.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}); err != nil {
+	if err := g.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.Refresh(ctx); err != nil {

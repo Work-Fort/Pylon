@@ -56,6 +56,10 @@ func TestCommands(t *testing.T) {
 		{"internal add internal.test", ""},
 		{"internal add *.internal.test", "!"},
 		{"internal list", "internal.test\n"},
+		{"grant add prj a.internal.test --public", ""},
+		{"internal remove internal.test", "!"}, // would publish names
+		{"internal list", "internal.test\n"},
+		{"grant remove prj a.internal.test", ""},
 		{"internal remove internal.test", ""},
 		{"internal remove internal.test", "!"},
 		{"grant add prj apps.test", ""},

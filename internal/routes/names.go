@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -45,10 +44,6 @@ func IsHostSuffix(s string) bool { return hostName.MatchString(s) && len(s) <= 2
 func terminates(l *pylonv1.Listener) bool {
 	return l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS ||
 		l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE
-}
-
-func underSuffix(host, suffix string) bool {
-	return host == suffix || strings.HasSuffix(host, "."+suffix)
 }
 
 // nameRules says which host names projects may use, and with which
@@ -92,14 +87,14 @@ func (n nameRules) check(r *pylonv1.Route) *Error {
 	granted := false
 	var sources []string
 	for _, g := range n.grants {
-		if g.ProjectID == r.GetProjectId() && underSuffix(host, g.Suffix) {
+		if g.ProjectID == r.GetProjectId() && domain.UnderSuffix(host, g.Suffix) {
 			granted, sources = true, append(sources, g.Sources...)
 		}
 	}
 	if !granted {
 		return refuse(hostField, "This project may not use the host name %s.", host)
 	}
-	internal := slices.ContainsFunc(n.internal, func(s string) bool { return underSuffix(host, s) })
+	internal := slices.ContainsFunc(n.internal, func(s string) bool { return domain.UnderSuffix(host, s) })
 	switch l.GetCertificate().GetSource() {
 	case domain.CertificateInternal:
 		switch {

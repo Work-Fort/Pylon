@@ -140,10 +140,10 @@ func newFixture(t *testing.T) *fixture {
 		putSettings(ctx, f.store, domain.CertificateSettings{
 			InternalDirectory: f.ca.directory, InternalKeyID: eabKeyID, PublicNamesPerWeek: 2}),
 		f.store.AddInternalSuffix(ctx, "internal.test"),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "internal.test", Sources: []string{"internal", "public"}}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "public.test", Sources: []string{"internal", "public"}}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "plain.test", Sources: []string{"internal"}}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "other", Suffix: "app.internal.test", Sources: []string{"internal"}}),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "internal.test", Sources: []string{"internal", "public"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "public.test", Sources: []string{"internal", "public"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "plain.test", Sources: []string{"internal"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "other", Suffix: "app.internal.test", Sources: []string{"internal"}}, nil),
 		second(routes.ImportNetworkPolicies(ctx, f.store, "local=127.0.0.0/8")),
 	} {
 		if err != nil {

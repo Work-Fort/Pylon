@@ -373,7 +373,7 @@ func TestUpgradeAddsCertificateSettings(t *testing.T) {
 		t.Fatalf("grants after the upgrade: %+v, %v", got, err)
 	}
 	grants[1].Sources = []string{"public"}
-	if err := store.PutHostGrant(ctx, grants[1]); err != nil {
+	if err := store.PutHostGrant(ctx, grants[1], nil); err != nil {
 		t.Fatal(err)
 	}
 	want.CheckHTTPNames = true

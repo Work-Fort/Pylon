@@ -243,7 +243,7 @@ func TestOnlyOperatorsOpenListeners(t *testing.T) {
 	https := endpointRoute(port, "s.test")
 	https.Listener.Protocol = pHTTPS
 	https.Listener.Certificate = &pylonv1.ListenerCertificate{Source: domain.CertificateInternal}
-	if err := store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "test", Sources: []string{"internal"}}); err != nil {
+	if err := store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "test", Sources: []string{"internal"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.AddInternalSuffix(ctx, "test"); err != nil {

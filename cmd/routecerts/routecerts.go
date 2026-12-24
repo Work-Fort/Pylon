@@ -133,7 +133,7 @@ func newInternal(with opener) *cobra.Command {
 			})},
 		&cobra.Command{Use: "remove <suffix>", Short: "Remove the mark of a suffix", Args: cobra.ExactArgs(1),
 			RunE: with(func(cmd *cobra.Command, args []string, s domain.CertificateStore) error {
-				return found(s.DeleteInternalSuffix(cmd.Context(), args[0]), "no such internal suffix")
+				return message(routes.SuffixRemovalError(found(s.DeleteInternalSuffix(cmd.Context(), args[0]), "no such internal suffix")))
 			})},
 	)
 	return cmd
@@ -152,7 +152,7 @@ func newGrant(with opener) *cobra.Command {
 			if err != nil {
 				return message(err)
 			}
-			return s.PutHostGrant(cmd.Context(), g)
+			return s.PutHostGrant(cmd.Context(), g, nil)
 		})}
 	add.Flags().BoolVar(&public, "public", false, "Also allow public certificates for these names")
 	cmd.AddCommand(add,

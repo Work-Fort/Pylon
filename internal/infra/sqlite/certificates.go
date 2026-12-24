@@ -35,9 +35,13 @@ func (s *Store) GetCertificateSettings(ctx context.Context) (domain.CertificateS
 	return certificateSettings(ctx, s.db)
 }
 
-func certificateSettings(ctx context.Context, db interface {
+// querier is the database or a transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}) (domain.CertificateSettings, error) {
+}
+
+func certificateSettings(ctx context.Context, db querier) (domain.CertificateSettings, error) {
 	var c domain.CertificateSettings
 	var updated string
 	err := db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
@@ -88,7 +92,11 @@ func (s *Store) UpdateCertificateSettings(ctx context.Context, change func(*doma
 
 // ListInternalSuffixes returns the internal suffixes, sorted.
 func (s *Store) ListInternalSuffixes(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT suffix FROM route_internal_suffixes ORDER BY suffix`)
+	return internalSuffixes(ctx, s.db)
+}
+
+func internalSuffixes(ctx context.Context, db querier) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT suffix FROM route_internal_suffixes ORDER BY suffix`)
 	if err != nil {
 		return nil, fmt.Errorf("list internal suffixes: %w", err)
 	}
@@ -112,14 +120,31 @@ func (s *Store) AddInternalSuffix(ctx context.Context, suffix string) error {
 	return nil
 }
 
-// DeleteInternalSuffix removes the mark.
+// DeleteInternalSuffix removes the mark, unless that exposes names.
 func (s *Store) DeleteInternalSuffix(ctx context.Context, suffix string) error {
-	return affected(s.db.ExecContext(ctx, `DELETE FROM route_internal_suffixes WHERE suffix = ?`, suffix))
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affected(tx.ExecContext(ctx, `DELETE FROM route_internal_suffixes WHERE suffix = ?`, suffix)); err != nil {
+			return err
+		}
+		internal, err := internalSuffixes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		grants, err := hostGrants(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return domain.CheckInternalSuffixRemoval(suffix, internal, grants)
+	})
 }
 
 // ListHostGrants returns every grant by project and suffix.
 func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, suffix, internal, public FROM route_host_grants ORDER BY project_id, suffix`)
+	return hostGrants(ctx, s.db)
+}
+
+func hostGrants(ctx context.Context, db querier) ([]domain.HostGrant, error) {
+	rows, err := db.QueryContext(ctx, `SELECT project_id, suffix, internal, public FROM route_host_grants ORDER BY project_id, suffix`)
 	if err != nil {
 		return nil, fmt.Errorf("list host grants: %w", err)
 	}
@@ -131,24 +156,42 @@ func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) 
 		if err := rows.Scan(&g.ProjectID, &g.Suffix, &internal, &public); err != nil {
 			return nil, fmt.Errorf("list host grants: %w", err)
 		}
-		if internal {
-			g.Sources = append(g.Sources, domain.CertificateInternal)
-		}
-		if public {
-			g.Sources = append(g.Sources, domain.CertificatePublic)
-		}
+		g.Sources = grantSources(internal, public)
 		out = append(out, g)
 	}
 	return out, rows.Err()
 }
 
-// PutHostGrant adds or replaces a grant.
-func (s *Store) PutHostGrant(ctx context.Context, g domain.HostGrant) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_host_grants (project_id, suffix, internal, public) VALUES (?, ?, ?, ?)`,
-		g.ProjectID, g.Suffix, slices.Contains(g.Sources, domain.CertificateInternal), slices.Contains(g.Sources, domain.CertificatePublic)); err != nil {
-		return fmt.Errorf("store host grant: %w", err)
+func grantSources(internal, public bool) []string {
+	var out []string
+	if internal {
+		out = append(out, domain.CertificateInternal)
 	}
-	return nil
+	if public {
+		out = append(out, domain.CertificatePublic)
+	}
+	return out
+}
+
+// PutHostGrant adds or replaces a grant.
+func (s *Store) PutHostGrant(ctx context.Context, g domain.HostGrant, check func(stored []string) error) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if check != nil {
+			var internal, public bool
+			if err := tx.QueryRowContext(ctx, `SELECT internal, public FROM route_host_grants WHERE project_id = ? AND suffix = ?`,
+				g.ProjectID, g.Suffix).Scan(&internal, &public); err != nil && !isNoRows(err) {
+				return fmt.Errorf("get host grant: %w", err)
+			}
+			if err := check(grantSources(internal, public)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO route_host_grants (project_id, suffix, internal, public) VALUES (?, ?, ?, ?)`,
+			g.ProjectID, g.Suffix, slices.Contains(g.Sources, domain.CertificateInternal), slices.Contains(g.Sources, domain.CertificatePublic)); err != nil {
+			return fmt.Errorf("store host grant: %w", err)
+		}
+		return nil
+	})
 }
 
 // DeleteHostGrant removes a grant.
