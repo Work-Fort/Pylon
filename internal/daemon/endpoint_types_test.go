@@ -28,6 +28,9 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/discovery": {nil, &pylonv1.DiscoveryResponse{}},
 	"GET /api/services":  {nil, &pylonv1.ServiceList{}},
 
+	"GET /api/admin/settings":   {nil, &pylonv1.Settings{}},
+	"PATCH /api/admin/settings": {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
+
 	"POST /v1/routes":        {&pylonv1.CreateRouteRequest{}, &pylonv1.CreateRouteResponse{}},
 	"GET /v1/routes":         {nil, &pylonv1.ListRoutesResponse{}},
 	"GET /v1/routes/{id}":    {nil, &pylonv1.GetRouteResponse{}},
@@ -82,8 +85,6 @@ var untypedEndpoints = map[string]string{
 	"GET /api/admin/services/{id}":    noAdminType,
 	"PUT /api/admin/services/{id}":    noAdminType,
 	"DELETE /api/admin/services/{id}": noAdminType,
-	"GET /api/admin/settings":         noAdminType,
-	"PATCH /api/admin/settings":       noAdminType,
 
 	"GET /api/theme":          noThemeType,
 	"GET /api/admin/theme":    noThemeType,

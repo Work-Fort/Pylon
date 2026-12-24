@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 // Admin applies the runtime store to the live registry and discovery document
@@ -22,6 +23,16 @@ type Admin struct {
 	// CheckServiceURLs, if set, reports why a service can't have these URLs on
 	// this Pylon. Set it before serving.
 	CheckServiceURLs func(urls []string) error
+
+	// IssuerURL is the sign-in issuer, which app_domain must be unrelated to.
+	// Set it before serving.
+	IssuerURL string
+	// Reconfigure applies changed route settings to the running routes. Set it
+	// before serving; without it, changes apply at the next start.
+	Reconfigure func(context.Context, routes.Change) error
+	// NoAppDomain, if set, says why this Pylon can't have an app_domain. Set it
+	// before serving.
+	NoAppDomain string
 
 	// writeMu serialises mutations with the reload that follows them, so an
 	// older snapshot can never overwrite a newer one.

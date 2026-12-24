@@ -117,28 +117,3 @@ func (s *Store) UpdateService(ctx context.Context, svc domain.ServiceRecord) (do
 func (s *Store) DeleteService(ctx context.Context, id string) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, id))
 }
-
-// GetSettings returns the runtime settings.
-func (s *Store) GetSettings(ctx context.Context) (domain.Settings, error) {
-	var out domain.Settings
-	err := s.db.QueryRowContext(ctx, `SELECT fort_name, poll_interval, probe_timeout FROM settings WHERE id = 1`).
-		Scan(&out.FortName, &out.PollInterval, &out.ProbeTimeout)
-	if isNoRows(err) {
-		return domain.Settings{}, domain.ErrNotFound
-	}
-	return out, err
-}
-
-func putSettings(ctx context.Context, x execer, s domain.Settings) error {
-	_, err := x.ExecContext(ctx,
-		`INSERT INTO settings (id, fort_name, poll_interval, probe_timeout, updated_at) VALUES (1, ?, ?, ?, ?)
-		 ON CONFLICT (id) DO UPDATE SET fort_name = excluded.fort_name, poll_interval = excluded.poll_interval,
-		 probe_timeout = excluded.probe_timeout, updated_at = excluded.updated_at`,
-		s.FortName, s.PollInterval, s.ProbeTimeout, formatTime(now()))
-	return err
-}
-
-// PutSettings replaces the runtime settings.
-func (s *Store) PutSettings(ctx context.Context, settings domain.Settings) error {
-	return putSettings(ctx, s.db, settings)
-}

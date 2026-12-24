@@ -21,7 +21,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 |---|---|---|
 | `--bind` | `127.0.0.1` | Bind address of the main (bearer) listener. |
 | `--port` | `18000` | Main listener port. |
-| `--fort-name` | | Fort display name in `/api/discovery` (seed only, see section 3). |
+| `--fort-name` | | Deprecated one-time import of the `fort_name` setting (see section 3). |
 | `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
 | `--oidc-client-id` | | Public client ID advertised to Scope; required unless `--local-auth`. |
 | `--oidc-audiences` | | Extra accepted JWT audiences (CSV). |
@@ -42,9 +42,9 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
-| `--app-origin-domain` | | Domain for the origins of launched apps; empty disables. `--games-domain` is a deprecated alias. Also the domain of `ticket` routes. Must be unrelated to every other host of the fort, and on another site: `apps.example.com` next to `fort.example.com` is refused. Pylon's own listeners answer 404 for hosts under it. Needs `--combine-url`. |
+| `--app-origin-domain` | | Deprecated one-time import of the `app_domain` setting (see section 3), as is its older alias `--games-domain`. The setting is the domain for the origins of launched apps and of `ticket` routes; empty disables. Must be unrelated to every other host of the fort, and on another site: `apps.example.com` next to `fort.example.com` is refused. Pylon's own listeners answer 404 for hosts under it. Needs `--combine-url`. |
 | `--app-session-ttl` | `12h` | How long a browser may use an app opened through a `ticket` route before it has to be opened again. |
-| `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
+| `--route-private-addrs` | | Deprecated one-time import of the `route_private_addresses` setting (see section 3), as a comma-separated list: the approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--route-network-policies` | | Deprecated: a one-time import of network access policies, as `ref=cidr\|cidr,ref2=cidr` (a bare IP is one address). Copied into the database if it never held a policy; after that the flag is ignored, with a warning, and operators manage policies with `/v1/network-policies` (see Routes). TCP, TLS and UDP routes name a policy in `access.policy_ref`; a route naming one that isn't in the database is `failed`. |
 | `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files for TLS `terminate` routes. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
@@ -56,7 +56,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--nexus-ca-cert` | | CA bundle for Nexus, added to the system roots. |
 | `--nexus-identities` | | Comma-separated names in Nexus's client certificates, read as for `--mtls-san-suffix`. Only they may write endpoints with source `nexus` and send events, and only on the mTLS listener. A startup option on purpose: the API can't widen it. |
 | `--nexus-webhook-secret-file` | | File with the signing secret (`whsec_...`) of Nexus's webhook subscription, read for every event. Without it Pylon takes no events and relies on the listing. Needs `--nexus-identities`. |
-| `--combine-url` | | Combine `https://` URL, without `/api`. Combine decides who may open an app and serves the files of static bundles on `ticket` routes, and keeps their app state if it is switched on there. Required with `--app-origin-domain`. |
+| `--combine-url` | | Combine `https://` URL, without `/api`. Combine decides who may open an app and serves the files of static bundles on `ticket` routes, and keeps their app state if it is switched on there. Required for the `app_domain` setting. |
 | `--combine-cert`, `--combine-key` | | PEM client certificate and key presented to Combine (read for every new connection); required with `--combine-url`. Grant the identity `bundle:read` and `bundle:act-for-user` in Combine. |
 | `--combine-ca-cert` | | CA bundle for Combine, added to the system roots. |
 
@@ -64,9 +64,27 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 
 ## 3. Seeding and the database
 
-The first start on an empty database seeds it from the startup configuration: services, `fort-name`,
-`poll-interval`, `probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those
-values**; change them through the management API (`pylon skills show pylon-admin`).
+The first start on an empty database seeds it from the startup configuration: services, `poll-interval`,
+`probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them
+through the management API (`pylon skills show pylon-admin`). If startup services are still given, Pylon logs one warning
+that they are ignored.
+
+The runtime settings live in the database and change live, without a restart, with `pylon settings set <key> <value>` or
+`PATCH /api/admin/settings`. These flags (also as environment variable or config key) are deprecated one-time imports:
+
+| Flag | Setting |
+|---|---|
+| `--fort-name` | `fort_name` |
+| `--route-private-addrs` | `route_private_addresses` |
+| `--app-origin-domain`, `--games-domain` | `app_domain` |
+
+At a start, Pylon copies the flag's value into the database only if that setting was never set there. After that it
+ignores the flag, also when the setting was emptied. Each start with such a flag logs one warning per setting that
+names the setting and the API: remove the flag.
+
+An import that isn't valid fails the start. A stored `app_domain` that no longer fits the startup options (no
+`--combine-url`, or related to the issuer or a service) doesn't: launching apps is off, with an error in the log, until
+the setting or the options change.
 
 Startup services come from the `services:` list in YAML (`url`, `probe_url`, `health_path`, `name`, `label`, `route`,
 `display`, `commands_path`) or from `PYLON_SERVICES`, a CSV of `<url>[|<probe_url>[|<health_path>[|<name>]]]`.
@@ -181,7 +199,7 @@ An available HTTP or HTTPS endpoint with the role `ui` is also probed on `/ui/he
 
 A missing or invalid field gets 422 `invalid_policy`, with `field` naming it.
 
-`ticket` routes (`pylon.v1` app_access.proto) need `--app-origin-domain`, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
+`ticket` routes (`pylon.v1` app_access.proto) need the `app_domain` setting, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
 
 `/v1/browser-checks` implements `pylon.v1` browser_check.proto, only with `--local-app-port` (404 otherwise): a program finds out whether a browser on this computer can open apps. For the signed-in person (403 `people_only` for machines and certificates); the browser needs no credential, and passing authorizes nothing.
 

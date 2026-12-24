@@ -4,6 +4,7 @@ package routes
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -17,8 +18,17 @@ type Binds struct {
 	Private []net.IP
 }
 
+// Strings returns the approved private addresses in their usual form.
+func (b Binds) Strings() []string {
+	out := make([]string, 0, len(b.Private))
+	for _, ip := range b.Private {
+		out = append(out, ip.String())
+	}
+	return out
+}
+
 // NewBinds checks that every approved address is a private (RFC 1918 or
-// unique local) address.
+// unique local) address. It drops repeated ones.
 func NewBinds(private []string) (Binds, error) {
 	var b Binds
 	for _, s := range private {
@@ -26,7 +36,9 @@ func NewBinds(private []string) (Binds, error) {
 		if ip == nil || !ip.IsPrivate() {
 			return Binds{}, fmt.Errorf("route private address %q must be a private IP address", s)
 		}
-		b.Private = append(b.Private, ip)
+		if !slices.ContainsFunc(b.Private, ip.Equal) {
+			b.Private = append(b.Private, ip)
+		}
 	}
 	return b, nil
 }
@@ -44,11 +56,7 @@ func (b Binds) Addresses(bind *pylonv1.ListenerBind) ([]string, *Error) {
 			if len(b.Private) == 0 {
 				return deny("No private interface is approved for routes on this Pylon.")
 			}
-			out := make([]string, 0, len(b.Private))
-			for _, ip := range b.Private {
-				out = append(out, ip.String())
-			}
-			return out, nil
+			return b.Strings(), nil
 		}
 		ip := net.ParseIP(addr)
 		for _, ok := range b.Private {

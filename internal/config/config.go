@@ -126,6 +126,7 @@ var defaults = map[string]any{
 	"mtls-san-suffix":           "",
 	"app-origin-domain":         "",
 	"games-domain":              "", // deprecated alias of app-origin-domain
+	"route-private-addrs":       "",
 	"hive-url":                  "",
 	"hive-cert":                 "",
 	"hive-key":                  "",
