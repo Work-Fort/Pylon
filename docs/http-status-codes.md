@@ -135,6 +135,14 @@ matching `client_id` or configured audience). All `401` responses advertise
 | Invalid or wrong-scheme token | 401    | `{"error": "invalid token"}`                                       |
 | Valid `Bearer <jwt>`          | 200    | `{"services": [...]}`                                              |
 
+An entry with `project_id` is a hosted service. It is listed only while an
+active route serves its endpoint, and its `base_url` is the URL of that route
+(the oldest active one, if there are several), such as
+`https://wiki.example.com` or `http://wiki.example.com:8080/docs`. The address
+of the endpoint itself is never listed. `name` is the ID of the route and
+`route` is `/<route ID>`, so both are unique and stable. The name that the
+service gives itself is in `label`.
+
 ## Fort Theme: Pylon → Scope
 
 Scope calls `GET /api/theme` with the same authentication as

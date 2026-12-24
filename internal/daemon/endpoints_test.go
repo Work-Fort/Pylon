@@ -8,6 +8,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"testing"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/daemon"
@@ -82,6 +85,7 @@ func newHostedFixture(t *testing.T) hostedFixture {
 	}
 	reg := routes.New(routes.Config{Store: store, EndpointsChanged: admin.EndpointsChanged})
 	t.Cleanup(reg.Close)
+	f.registry.SetHostedRoutes(reg.EndpointRoute)
 	cfg := daemon.ServerConfig{
 		Registry: f.registry, Admin: admin, Routes: reg,
 		Projects: usersOf{"prj": {"alice"}, "other": {"bob"}},
@@ -262,58 +266,135 @@ func TestDiscoveryOfHostedServices(t *testing.T) {
 	}
 	f.prober.results["http://flow:1"] = manifest("flow")
 	f.prober.results["http://192.0.2.10:30080"] = manifest("wiki")
-	add := func(vm, project, address, role string) string {
+	f.prober.results["http://192.0.2.10:30082"] = manifest("wiki") // in another project
+	f.prober.results["http://192.0.2.10:30083"] = manifest("flow") // takes the name of a fort-wide service
+	add := func(vm, project, port, role string) string {
 		t.Helper()
-		body := strings.NewReplacer("vm_1", vm, `"prj"`, `"`+project+`"`, "30080", address, `"ui"`, `"`+role+`"`).Replace(nexusEntry)
+		body := strings.NewReplacer("vm_1", vm, `"prj"`, `"`+project+`"`, "30080", port, `"ui"`, `"`+role+`"`).Replace(nexusEntry)
 		var created pylonv1.CreateEndpointResponse
 		f.call("cert:node-1", "POST", endpointsPath, body, 201, &created)
 		return created.GetEndpoint().GetEndpointId()
 	}
 	wiki := add("vm_1", "prj", "30080", "ui")
-	add("vm_2", "prj", "30081", "api")
-	add("vm_3", "other", "30082", "ui")
-	f.prober.results["http://192.0.2.10:30083"] = manifest("flow") // takes the name of a fort-wide service
-	add("vm_4", "prj", "30083", "ui")
+	api := add("vm_2", "prj", "30081", "api")
+	other := add("vm_3", "other", "30082", "ui")
+	taker := add("vm_4", "prj", "30083", "ui")
+	silent := add("vm_5", "prj", "30084", "ui") // answers no probe
 	f.registry.Poll(t.Context())
 
-	names := func(as string) string {
+	// list returns the hosted services by name, after the fort-wide one.
+	list := func(as string) map[string]*pylonv1.ServiceEntry {
 		t.Helper()
 		var list pylonv1.ServiceList
 		f.call(as, "GET", "/api/services", "", 200, &list)
-		var out []string
-		for _, s := range list.GetServices() {
-			name := s.GetName()
-			if strings.HasPrefix(name, "ep_") {
-				name = "unprobed"
+		if strings.Contains(list.String(), "192.0.2.") {
+			t.Errorf("%s sees the address of a node: %v", as, &list)
+		}
+		out := map[string]*pylonv1.ServiceEntry{}
+		for i, s := range list.GetServices() {
+			if i == 0 {
+				if s.GetName() != "flow" || s.GetRoute() != "/flow" || s.GetBaseUrl() != "http://flow:1" || s.ProjectId != nil {
+					t.Errorf("%s sees the fort-wide service as %v", as, s)
+				}
+				continue
 			}
-			out = append(out, name+"@"+s.GetProjectId())
+			if out[s.GetName()] != nil {
+				t.Errorf("%s sees two services named %s", as, s.GetName())
+			}
+			out[s.GetName()] = s
 		}
-		return strings.Join(out, " ")
+		return out
 	}
-	for as, want := range map[string]string{
-		"alice": "flow@ wiki@prj", "bob": "flow@ unprobed@other", "cert:ci": "flow@",
-	} {
-		if got := names(as); got != want {
-			t.Errorf("%s sees %q, want %q", as, got, want)
+	for _, as := range []string{"alice", "bob", "op"} {
+		if got := list(as); len(got) != 0 {
+			t.Errorf("%s sees %v without any route", as, got)
 		}
-	}
-	if got := names("op"); !strings.Contains(got, "wiki@prj") || !strings.Contains(got, "unprobed@other") {
-		t.Errorf("an operator sees %q", got)
 	}
 
-	// Only hosted services go to the prober that follows no redirects.
-	hosted := &fakeProber{results: map[string]domain.ProbeResult{"http://flow:1": manifest("wrong"), "http://192.0.2.10:30080": manifest("notes")}}
-	f.registry.SetHostedProber(hosted)
-	f.registry.Poll(t.Context())
-	if got := names("alice"); !strings.HasPrefix(got, "flow@ notes@prj") {
-		t.Errorf("with a prober for hosted services: %q", got)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	route := func(host, project, endpoint string) *pylonv1.Route {
+		t.Helper()
+		var created pylonv1.CreateRouteResponse
+		f.call("op", "POST", "/v1/routes", fmt.Sprintf(`{"route":{"project_id":%q,"display_name":"Shown","listener":{"protocol":"ROUTE_PROTOCOL_HTTP",`+
+			`"port":%d,"match":{"host":%q,"path_prefix":"/app"}},"upstream":{"service_endpoint":{"endpoint_id":%q}},`+
+			`"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, project, port, host, endpoint), 201, &created)
+		return created.GetRoute()
+	}
+	wikiRoute := route("wiki.test", "prj", wiki)
+	route("api.test", "prj", api)
+	otherID := route("other.test", "other", other).GetId()
+	takerID := route("taker.test", "prj", taker).GetId()
+	silentID := route("silent.test", "prj", silent).GetId()
+	wikiID := wikiRoute.GetId()
+
+	sees := func(when, as string, labels map[string]string) {
+		t.Helper()
+		got := list(as)
+		if len(got) != len(labels) {
+			t.Errorf("%s: %s sees %v, want %v", when, as, got, labels)
+		}
+		for id, label := range labels {
+			if s := got[id]; s.GetLabel() != label || s.GetRoute() != "/"+id {
+				t.Errorf("%s: %s sees %v as %s, want label %q", when, as, s, id, label)
+			}
+		}
+	}
+	for range 2 { // names and routes stay the same across polls
+		sees("polled", "alice", map[string]string{wikiID: "wiki", takerID: "flow", silentID: "Shown"})
+		sees("polled", "bob", map[string]string{otherID: "wiki"})
+		sees("polled", "op", map[string]string{wikiID: "wiki", takerID: "flow", silentID: "Shown", otherID: "wiki"})
+		sees("polled", "cert:ci", nil)
+		f.registry.Poll(t.Context())
+	}
+	s := list("alice")[wikiID]
+	if want := fmt.Sprintf("http://wiki.test:%d/app", port); s.GetBaseUrl() != want || s.GetProjectId() != "prj" || !s.GetUi() {
+		t.Errorf("listed as %v, want base_url %s", s, want)
+	}
+
+	// Only hosted services go to the prober that follows no redirects, and a
+	// new manifest changes neither name nor route.
+	f.registry.SetHostedProber(&fakeProber{results: map[string]domain.ProbeResult{
+		"http://flow:1": manifest("wrong"), "http://192.0.2.10:30080": manifest("notes")}})
+	f.registry.Poll(t.Context())
+	sees("new manifest", "alice", map[string]string{wikiID: "notes", takerID: "flow", silentID: "Shown"})
+
+	for _, disabled := range []bool{true, false} {
+		body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(&pylonv1.UpdateRouteRequest{
+			Route: wikiRoute, BaseRevision: wikiRoute.GetRevision(), Disabled: &disabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var updated pylonv1.UpdateRouteResponse
+		f.call("op", "PATCH", "/v1/routes/"+wikiID, string(body), 200, &updated)
+		wikiRoute = updated.GetRoute()
+		if listed := list("alice")[wikiID] != nil; listed == disabled {
+			t.Errorf("listed is %v with the route disabled=%v", listed, disabled)
+		}
+	}
+
+	// A fort-wide service keeps its name and route.
+	f.prober.results["http://flow:1"] = manifest(wikiID)
+	f.registry.Poll(t.Context())
+	var all pylonv1.ServiceList
+	f.call("alice", "GET", "/api/services", "", 200, &all)
+	for _, s := range all.GetServices() {
+		if s.GetName() == wikiID && s.ProjectId != nil {
+			t.Errorf("shadows a fort-wide service: %v", s)
+		}
+	}
+	f.prober.results["http://flow:1"] = manifest("flow")
+	f.registry.Poll(t.Context())
 
 	// Operators can't edit the entry as a service, only turn the endpoint off.
 	f.call("op", "PUT", "/api/admin/services/"+wiki, `{"url":"http://192.0.2.99"}`, 404, nil)
 	f.call("op", "DELETE", "/api/admin/services/"+wiki, "", 404, nil)
 	f.call("op", "PUT", endpointsPath+"/"+wiki+"/disabled", `{"disabled":true}`, 200, nil)
-	if got := names("alice"); strings.Contains(got, "notes") {
-		t.Errorf("after disabling: %q", got)
+	if s := list("alice")[wikiID]; s != nil {
+		t.Errorf("after disabling the endpoint: %v", s)
 	}
 }

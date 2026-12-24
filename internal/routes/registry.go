@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -43,6 +44,10 @@ type Registry struct {
 
 	mu     sync.Mutex
 	status map[string]*pylonv1.RouteStatus // from the last apply
+
+	// serving holds the oldest active http or https route to each endpoint, by
+	// endpoint ID, from the last apply.
+	serving atomic.Pointer[map[string]domain.EndpointRoute]
 }
 
 // Config configures a Registry.
@@ -590,6 +595,8 @@ func (g *Registry) reload(ctx context.Context) error {
 		status[id] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
 	}
 	g.status = status
+	serving := g.endpointRoutes(all)
+	g.serving.Store(&serving)
 	// After the listeners that answer the CA are up.
 	if g.issued != nil {
 		g.issued.Want(names)

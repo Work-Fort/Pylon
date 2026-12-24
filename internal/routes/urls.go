@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+package routes
+
+import (
+	"net"
+	"net/url"
+	"strconv"
+
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// EndpointRoute returns the oldest active http or https route to an endpoint,
+// if there is one. It doesn't wait for changes of routes.
+func (g *Registry) EndpointRoute(endpointID string) (domain.EndpointRoute, bool) {
+	serving := g.serving.Load()
+	if serving == nil {
+		return domain.EndpointRoute{}, false
+	}
+	r, ok := (*serving)[endpointID]
+	return r, ok
+}
+
+// endpointRoutes maps endpoint IDs to their oldest route in all that is active
+// in g.status. all is newest first.
+func (g *Registry) endpointRoutes(all []*pylonv1.Route) map[string]domain.EndpointRoute {
+	out := map[string]domain.EndpointRoute{}
+	for _, r := range all {
+		id := r.GetUpstream().GetServiceEndpoint().GetEndpointId()
+		if id != "" && isHTTP(r.GetListener().GetProtocol()) &&
+			g.status[r.GetId()].GetState() == pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+			// An older one replaces it.
+			out[id] = domain.EndpointRoute{ID: r.GetId(), DisplayName: r.GetDisplayName(), URL: g.routeURL(r)}
+		}
+	}
+	return out
+}
+
+// routeURL is where clients reach an http or https route, without a slash at
+// the end.
+func (g *Registry) routeURL(r *pylonv1.Route) string {
+	l := r.GetListener()
+	u := url.URL{Scheme: protoName(l.GetProtocol()), Host: l.GetMatch().GetHost()}
+	if local := g.plane.tickets.local(); local != nil && isTicket(r) {
+		u.Host = local.authority(u.Host)
+	} else if p := l.GetPort(); p != map[string]uint32{"http": 80, "https": 443}[u.Scheme] {
+		u.Host = net.JoinHostPort(u.Host, strconv.Itoa(int(p)))
+	}
+	if p := matchPath(l.GetMatch().GetPathPrefix()); p != "/" {
+		u.Path = p
+	}
+	return u.String()
+}

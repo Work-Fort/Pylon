@@ -60,6 +60,15 @@ type Endpoint struct {
 // Serving reports whether traffic may go to the endpoint.
 func (e Endpoint) Serving() bool { return e.State == EndpointAvailable && !e.Disabled }
 
+// EndpointRoute is what discovery tells about the route that serves a hosted
+// service.
+type EndpointRoute struct {
+	ID          string
+	DisplayName string // may be empty
+	// URL is where clients reach the route, without a slash at the end.
+	URL string
+}
+
 // NetworkPolicy lists the source networks that may connect to the tcp, tls
 // and udp routes naming it in Access.policy_ref.
 type NetworkPolicy struct {

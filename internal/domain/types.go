@@ -66,7 +66,7 @@ type ServiceEntry struct {
 // ServiceTarget describes a configured service to probe and advertise.
 type ServiceTarget struct {
 	ID         string // Stable identity used to key cached manifests.
-	URL        string // Advertised base_url returned to callers in ServiceEntry.BaseURL.
+	URL        string // Advertised base_url returned to callers in ServiceEntry.BaseURL; empty for a hosted service.
 	ProbeURL   string // Internal URL to probe; defaults to URL when empty. May include a full path.
 	HealthPath string // Optional health path appended to ProbeURL (default "/ui/health").
 	Name       string // Optional fallback service name if the health endpoint returns no manifest.
