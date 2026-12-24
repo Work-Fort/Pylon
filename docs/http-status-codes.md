@@ -230,6 +230,21 @@ the app's address before it is live. Nothing changes for anyone else.
 - **Shared storage:** test builds and the live build share one origin, so each
   sees the browser storage and cookies the other left there.
 
+## Requests forwarded on http routes: Pylon → upstream
+
+Before Pylon forwards a request to a service endpoint, whatever the route's access
+mode, it removes these headers the client sent:
+
+- every header and trailer whose name starts with `X-WorkFort-`, in any case. These
+  names are kept for telling an upstream who the caller is. Pylon doesn't set any
+  yet, so a request from a route carries none.
+- `Authorization`, `Forwarded` and `X-Real-IP`. Pylon sets `X-Forwarded-For`,
+  `X-Forwarded-Host` and `X-Forwarded-Proto` itself.
+
+The same holds for WebSocket upgrades, and for `https` routes once Pylon serves
+them. `tcp`, `tls` and `udp` routes pass bytes on unread, so an upstream behind one
+must not trust `X-WorkFort-` headers.
+
 ## Opening apps on ticket routes: browser → Pylon
 
 A route with access mode `ticket` has its own origin, `https://<label>.<domain>`,

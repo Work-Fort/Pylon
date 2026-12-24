@@ -2,11 +2,15 @@
 package routes
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
@@ -122,6 +127,93 @@ func TestProxyStripsClientAddressHeaders(t *testing.T) {
 	}
 	if v := hd.Get("X-Forwarded-For"); strings.Contains(v, "1.2.3.4") {
 		t.Errorf("X-Forwarded-For = %q kept the client's value", v)
+	}
+}
+
+// Every kind of http and https route drops the identity headers and trailers a
+// client sends, also from WebSocket upgrades. Listeners don't serve https routes
+// yet, so this runs the route handlers on servers of its own. The requests are
+// raw, so that the names keep their case.
+func TestRoutesDropClientIdentityHeaders(t *testing.T) {
+	type request struct{ header, trailer http.Header }
+	got := make(chan request, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body) //nolint:errcheck // test
+		got <- request{r.Header.Clone(), r.Trailer.Clone()}
+		if r.Header.Get("Upgrade") != "" {
+			w.Header().Set("Connection", "Upgrade")
+			w.Header().Set("Upgrade", "websocket")
+			w.WriteHeader(http.StatusSwitchingProtocols)
+		}
+	}))
+	defer up.Close()
+	upstream, err := url.Parse(up.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newTicketFixture(t)
+	session := f.open("ann", f.route)
+	p := newPlane(tokenIsSubject{}, membersOf{"prj": "ann"}, nil, nil, f.tickets)
+	const identity = "X-WorkFort-User-Subject: bob\r\nx-workfort-role: admin\r\nX-WORKFORT-ANYTHING: 1\r\nX_WorkFort_User_Subject: bob\r\nx-workfort_role: admin\r\nX-WorkFortune: kept\r\n"
+	requests := map[string]struct {
+		text   string
+		status int
+	}{
+		"plain": {"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTrailer: X-WorkFort-Late, X-Late\r\n%s\r\n" +
+			"2\r\nhi\r\n0\r\nX-WorkFort-Late: bob\r\nX-WorkFort-Unannounced: bob\r\nX-Late: 1\r\n\r\n", http.StatusOK},
+		"upgrade": {"GET / HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n%s\r\n", http.StatusSwitchingProtocols},
+	}
+	for _, protocol := range []pylonv1.RouteProtocol{pHTTP, pHTTPS} {
+		for mode, credentials := range map[pylonv1.RouteAccessMode]string{
+			pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN:          "",
+			pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED: "Authorization: Bearer ann\r\n",
+			mTicket: "Cookie: " + sessionCookie + "=" + session + "\r\nOrigin: https://" + appHost + "\r\n",
+		} {
+			route := proto.Clone(f.route).(*pylonv1.Route)
+			route.Listener.Protocol = protocol
+			route.Access = &pylonv1.Access{Mode: mode}
+			for name, req := range requests {
+				t.Run(protoName(protocol)+"/"+mode.String()+"/"+name, func(t *testing.T) {
+					srv := httptest.NewUnstartedServer(p.routeHandler(target{route: route, endpoint: upstream}))
+					dial := net.Dial
+					if protocol == pHTTPS {
+						srv.StartTLS()
+						dial = func(network, addr string) (net.Conn, error) {
+							return tls.Dial(network, addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // test certificate
+						}
+					} else {
+						srv.Start()
+					}
+					defer srv.Close()
+					conn, err := dial("tcp", srv.Listener.Addr().String())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer conn.Close()
+					conn.SetDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck // test
+					fmt.Fprintf(conn, req.text, "Host: "+appHost+"\r\n"+credentials+identity)
+					resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if resp.StatusCode != req.status {
+						t.Fatalf("status %d, want %d", resp.StatusCode, req.status)
+					}
+					reached := <-got
+					for _, h := range []http.Header{reached.header, reached.trailer} {
+						for name := range h {
+							if strings.HasPrefix(strings.ReplaceAll(strings.ToLower(name), "_", "-"), "x-workfort-") {
+								t.Errorf("%s reached the upstream", name)
+							}
+						}
+					}
+					if reached.header.Get("X-WorkFortune") != "kept" {
+						t.Error("X-WorkFortune isn't an identity header, but didn't reach the upstream")
+					}
+				})
+			}
+		}
 	}
 }
 
