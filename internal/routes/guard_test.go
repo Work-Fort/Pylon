@@ -155,7 +155,7 @@ func TestRoutesDropClientIdentityHeaders(t *testing.T) {
 	f := newTicketFixture(t)
 	session := f.open("ann", f.route)
 	p := newPlane(tokenIsSubject{}, membersOf{"prj": "ann"}, nil, nil, f.tickets)
-	const identity = "X-WorkFort-User-Subject: bob\r\nx-workfort-role: admin\r\nX-WORKFORT-ANYTHING: 1\r\nX-WorkFortune: kept\r\n"
+	const identity = "X-WorkFort-User-Subject: bob\r\nx-workfort-role: admin\r\nX-WORKFORT-ANYTHING: 1\r\nX_WorkFort_User_Subject: bob\r\nx-workfort_role: admin\r\nX-WorkFortune: kept\r\n"
 	requests := map[string]struct {
 		text   string
 		status int
@@ -203,7 +203,7 @@ func TestRoutesDropClientIdentityHeaders(t *testing.T) {
 					reached := <-got
 					for _, h := range []http.Header{reached.header, reached.trailer} {
 						for name := range h {
-							if strings.HasPrefix(strings.ToLower(name), "x-workfort-") {
+							if strings.HasPrefix(strings.ReplaceAll(strings.ToLower(name), "_", "-"), "x-workfort-") {
 								t.Errorf("%s reached the upstream", name)
 							}
 						}

@@ -461,10 +461,12 @@ func (p *plane) routeHandler(t target) http.Handler {
 // who the caller is. Only Pylon may set them.
 const identityHeaderPrefix = "x-workfort-"
 
-// dropIdentityHeaders removes the identity headers a client sent, in any case.
+// dropIdentityHeaders removes the identity headers a client sent, in any case
+// and also spelt with underscores: CGI-style upstreams (WSGI, PHP and others)
+// read X_WorkFort_User and X-WorkFort-User as the same variable.
 func dropIdentityHeaders(h http.Header) {
 	for name := range h {
-		if strings.HasPrefix(strings.ToLower(name), identityHeaderPrefix) {
+		if strings.HasPrefix(strings.ReplaceAll(strings.ToLower(name), "_", "-"), identityHeaderPrefix) {
 			delete(h, name)
 		}
 	}
