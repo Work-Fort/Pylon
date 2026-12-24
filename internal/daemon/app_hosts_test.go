@@ -9,7 +9,7 @@ import (
 
 func TestAppHostsReachNoAPI(t *testing.T) {
 	reached := 0
-	h := RefuseAppHosts("apps.example", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
+	h := RefuseAppHosts(func() string { return "apps.example" }, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
 	paths := []string{"/", "/v1/health", "/v1/routes", "/api/discovery", "/api/services", "/api/admin/services", "/metrics"}
 	for _, host := range []string{"apps.example", "one.apps.example", "ONE.apps.example:18000", "one.apps.example.", "a.b.apps.example"} {
 		for _, p := range paths {

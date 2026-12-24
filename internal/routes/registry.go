@@ -119,6 +119,35 @@ func (g *Registry) Load(ctx context.Context) error {
 	return g.reload(ctx)
 }
 
+// Change is a change of what routes may use. Nil fields stay as they are.
+type Change struct {
+	Binds *Binds
+	// AppDomain must have passed applaunch.CheckDomain, or be empty, which
+	// turns ticket routes off. It needs Config.Tickets, without local origins.
+	AppDomain *string
+}
+
+// Reconfigure applies c to the running routes at once. Stored routes that no
+// longer fit are failed and no longer served, and those that fit again are
+// served again.
+func (g *Registry) Reconfigure(ctx context.Context, c Change) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c.AppDomain != nil {
+		t := g.plane.tickets
+		switch {
+		case t != nil && t.local() == nil:
+			t.domain.Store(c.AppDomain)
+		case *c.AppDomain != "":
+			return errors.New("this Pylon can't open apps under a domain")
+		}
+	}
+	if c.Binds != nil {
+		g.binds = *c.Binds
+	}
+	return g.reload(ctx)
+}
+
 // Close stops every route listener. It waits for open requests, at most for
 // the shutdown grace period.
 func (g *Registry) Close() { g.plane.close() }

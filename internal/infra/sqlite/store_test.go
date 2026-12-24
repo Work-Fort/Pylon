@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -307,6 +308,13 @@ func TestSettingsBeforeSeed(t *testing.T) {
 	}
 }
 
+// wantSeedSettings are the settings of seed as they are read back.
+func wantSeedSettings() domain.Settings {
+	want := seed.Settings
+	want.RoutePrivateAddresses = []string{}
+	return want
+}
+
 func TestOpenExistingKeepsContent(t *testing.T) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "p.db")
 	s := open(t, path)
@@ -320,7 +328,7 @@ func TestOpenExistingKeepsContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got, err := s.GetSettings(ctx); err != nil || got != seed.Settings {
+	if got, err := s.GetSettings(ctx); err != nil || !reflect.DeepEqual(got, wantSeedSettings()) {
 		t.Fatalf("GetSettings = %+v, %v; want %+v", got, err, seed.Settings)
 	}
 }

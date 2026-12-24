@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS settings (
 	fort_name     TEXT NOT NULL,
 	poll_interval TEXT NOT NULL,
 	probe_timeout TEXT NOT NULL,
-	updated_at    TEXT NOT NULL
+	updated_at    TEXT NOT NULL,
+	route_private_addresses TEXT NOT NULL DEFAULT '[]', -- JSON array; see upgrade
+	app_domain              TEXT NOT NULL DEFAULT ''    -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS theme (
 	id         INTEGER PRIMARY KEY CHECK (id = 1),
@@ -222,6 +224,8 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 	for _, c := range []struct{ table, column, ddl string }{
 		{"local_auth", "client_secret_hash", `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`},
 		{"services", "commands_path", `ALTER TABLE services ADD COLUMN commands_path TEXT NOT NULL DEFAULT ''`},
+		{"settings", "route_private_addresses", `ALTER TABLE settings ADD COLUMN route_private_addresses TEXT NOT NULL DEFAULT '[]'`},
+		{"settings", "app_domain", `ALTER TABLE settings ADD COLUMN app_domain TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_digest", `ALTER TABLE route_tickets ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_slot_id", `ALTER TABLE route_tickets ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_digest", `ALTER TABLE route_sessions ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
@@ -256,6 +260,9 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		CREATE UNIQUE INDEX IF NOT EXISTS route_endpoints_source ON route_endpoints (source, source_ref, name)
 			WHERE source_ref <> '';`); err != nil {
 		return fmt.Errorf("upgrade route_endpoints: %w", err)
+	}
+	if err := trackSettings(ctx, tx); err != nil {
+		return fmt.Errorf("upgrade settings: %w", err)
 	}
 	return nil
 }
@@ -343,6 +350,11 @@ func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
 	}
 	if err := putSettings(ctx, tx, seed.Settings); err != nil {
 		return false, fmt.Errorf("seed settings: %w", err)
+	}
+	if seed.Settings.FortName != "" {
+		if err := markSettingsSet(ctx, tx, domain.SettingFortName); err != nil {
+			return false, fmt.Errorf("seed settings: %w", err)
+		}
 	}
 	for _, g := range seed.Grants {
 		if err := ensureGrant(ctx, tx, g.PrincipalType, g.Principal, g.Role); err != nil {

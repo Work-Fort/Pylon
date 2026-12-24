@@ -27,7 +27,14 @@ type ServiceStore interface {
 // SettingsStore persists runtime settings.
 type SettingsStore interface {
 	GetSettings(ctx context.Context) (Settings, error)
-	PutSettings(ctx context.Context, s Settings) error
+	// PutSettings replaces the settings. set names those that the caller chose
+	// a value for, also an empty one: ImportSettings leaves them alone.
+	PutSettings(ctx context.Context, s Settings, set ...SettingName) error
+	// SettingsSet returns the settings that have ever been set.
+	SettingsSet(ctx context.Context) (map[SettingName]bool, error)
+	// ImportSettings copies the named settings from s, except those that have
+	// ever been set, and returns the ones it copied.
+	ImportSettings(ctx context.Context, s Settings, names ...SettingName) ([]SettingName, error)
 }
 
 // ThemeStore persists the fort-wide theme payload. The payload is an opaque

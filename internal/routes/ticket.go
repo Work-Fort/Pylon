@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -96,7 +97,8 @@ type AppAccess interface {
 // TicketConfig configures Tickets.
 type TicketConfig struct {
 	// Domain is the parent of every ticket route's host. It must have passed
-	// applaunch.CheckDomain.
+	// applaunch.CheckDomain. Empty refuses ticket routes until
+	// Registry.Reconfigure sets one.
 	Domain string
 	// Local serves the ticket routes of a single computer under LocalDomain,
 	// which replaces Domain. Nil elsewhere.
@@ -118,6 +120,8 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+	// domain replaces cfg.Domain, which is only its first value.
+	domain atomic.Pointer[string]
 	// projects says who may open test builds; New sets it. Nil lets nobody.
 	projects domain.ProjectAccess
 	// checks is nil unless apps are at local origins.
@@ -149,10 +153,20 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 		cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now),
 		launches: map[string][]time.Time{},
 	}
+	t.domain.Store(&cfg.Domain)
 	if cfg.Local != nil {
 		t.checks = newBrowserChecks(cfg.Local, cfg.Now)
 	}
 	return t, nil
+}
+
+// appDomain is the parent of every ticket route's host, or "" while ticket
+// routes are off.
+func (t *Tickets) appDomain() string {
+	if t == nil {
+		return ""
+	}
+	return *t.domain.Load()
 }
 
 // checkRoute reports why r can't be served as a ticket route. Routes with
@@ -166,12 +180,13 @@ func (t *Tickets) checkRoute(r *pylonv1.Route) *Error {
 	if !isTicket(r) {
 		return nil
 	}
-	if t == nil {
+	parent := t.appDomain()
+	if parent == "" {
 		return invalid("route.access.mode", "Ticket access is off on this Pylon.")
 	}
-	label, ok := strings.CutSuffix(r.GetListener().GetMatch().GetHost(), "."+t.cfg.Domain)
+	label, ok := strings.CutSuffix(r.GetListener().GetMatch().GetHost(), "."+parent)
 	if !ok || label == "" || strings.Contains(label, ".") {
-		return invalid("route.listener.match.host", "The host of a ticket route must be exactly one label under %s.", t.cfg.Domain)
+		return invalid("route.listener.match.host", "The host of a ticket route must be exactly one label under %s.", parent)
 	}
 	return nil
 }
@@ -193,8 +208,9 @@ func WithAppState(slotID string) LaunchOption {
 	return func(t *domain.RouteTicket) { t.State.SlotID = slotID }
 }
 
-// LaunchEnabled reports whether this Pylon can open ticket routes at all.
-func (g *Registry) LaunchEnabled() bool { return g.plane.tickets != nil }
+// AppDomain returns the parent of every ticket route's host now, or "" while
+// this Pylon can't open ticket routes at all.
+func (g *Registry) AppDomain() string { return g.plane.tickets.appDomain() }
 
 // Launch issues a ticket that opens the ticket route with this ID for user, a
 // verified OIDC subject. digest is empty for the route's build, or names the
@@ -276,6 +292,7 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 		return Launch{}, ErrUnexpectedDigest
 	}
 	host := r.GetListener().GetMatch().GetHost()
+	_, parent, _ := strings.Cut(host, ".") // see checkRoute
 	ticket, now := newToken(), t.cfg.Now()
 	expires := now.Add(routeTicketTTL)
 	issued := domain.RouteTicket{
@@ -295,7 +312,7 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	} else if l := r.GetListener(); l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.GetPort() != 443 {
 		host = net.JoinHostPort(host, strconv.Itoa(int(l.GetPort())))
 	}
-	return Launch{URL: scheme + "://" + host + launchPrefix + "#" + ticket, Domain: t.cfg.Domain, ExpiresAt: expires}, nil
+	return Launch{URL: scheme + "://" + host + launchPrefix + "#" + ticket, Domain: parent, ExpiresAt: expires}, nil
 }
 
 // admit counts a launch by user and returns ErrLaunchRateLimited above the

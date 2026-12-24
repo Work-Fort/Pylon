@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+package daemon
+
+import (
+	"bytes"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Pylon/internal/config"
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+// settingsStart reads, seeds and imports as a daemon start does. It returns the
+// stored settings and the log.
+func settingsStart(t *testing.T, path string, services []config.ServiceConfig, opts runOptions) (domain.Settings, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	old := log.Default()
+	log.SetDefault(log.New(&buf))
+	defer log.SetDefault(old)
+
+	store, err := sqlite.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	opts.pollInterval, opts.probeTimeout = "10s", "5s"
+	s, err := readSettings(t.Context(), store, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seedStore(t.Context(), store, services, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := importSettings(t.Context(), store, s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetSettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := s.Settings; got.FortName != want.FortName || got.AppDomain != want.AppDomain ||
+		strings.Join(got.RoutePrivateAddresses, ",") != strings.Join(want.RoutePrivateAddresses, ",") {
+		t.Errorf("started with %+v, stored %+v", want, got)
+	}
+	return got, buf.String()
+}
+
+func TestSettingFlagsAreImportedOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pylon.db")
+	settings := func(name, domainName string, addresses ...string) domain.Settings {
+		return domain.Settings{
+			FortName: name, AppDomain: domainName, RoutePrivateAddresses: append([]string{}, addresses...),
+			PollInterval: "10s", ProbeTimeout: "5s",
+		}
+	}
+	check := func(step string, opts runOptions, want domain.Settings, warnings ...string) {
+		t.Helper()
+		got, logged := settingsStart(t, path, nil, opts)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: settings = %+v, want %+v", step, got, want)
+		}
+		checkDeprecations(t, logged, len(warnings))
+		for _, w := range warnings {
+			flag, state, _ := strings.Cut(w, " ")
+			found := false
+			for line := range strings.Lines(logged) {
+				found = found || strings.Contains(line, "--"+flag+" is deprecated"+state) && strings.Contains(line, "/api/admin/settings")
+			}
+			if !found {
+				t.Errorf("%s: no warning %q in: %s", step, w, logged)
+			}
+		}
+	}
+
+	check("no flags", runOptions{}, settings("", ""))
+	// The database is seeded, but these were never set.
+	check("first flags", runOptions{fortName: "one", routeAddrs: "10.0.0.1, 10.0.0.2"}, settings("one", "", "10.0.0.1", "10.0.0.2"),
+		"fort-name : imported", "route-private-addrs : imported")
+	all := runOptions{fortName: "two", routeAddrs: "10.0.0.9", appOriginDomain: "apps.example", appOriginFlag: deprecatedOriginFlag}
+	check("one new flag", all, settings("one", "apps.example", "10.0.0.1", "10.0.0.2"),
+		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain : imported")
+
+	// A setting that was cleared through the API stays empty.
+	store, err := sqlite.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutSettings(t.Context(), settings("", ""), domain.SettingFortName, domain.SettingRoutePrivateAddresses, domain.SettingAppDomain); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	check("cleared", all, settings("", ""),
+		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain  and ignored")
+	check("flags gone", runOptions{}, settings("", ""))
+}
+
+func TestStartupServicesIgnoredWithWarning(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pylon.db")
+	services := []config.ServiceConfig{{URL: "https://wiki.fort.example"}}
+	for step, want := range []int{0, 1} {
+		if _, logged := settingsStart(t, path, services, runOptions{}); strings.Count(logged, "PYLON_SERVICES") != want {
+			t.Errorf("start %d: want %d warnings about services: %s", step, want, logged)
+		}
+	}
+	if _, logged := settingsStart(t, path, nil, runOptions{}); strings.Contains(logged, "PYLON_SERVICES") {
+		t.Errorf("warned without startup services: %s", logged)
+	}
+}
+
+func TestStartAppDomain(t *testing.T) {
+	store, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pylon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	services := []config.ServiceConfig{{URL: "https://wiki.fort.example"}}
+	combine := runOptions{combineURL: "https://combine.fort.example"}
+	flag := map[domain.SettingName]string{domain.SettingAppDomain: originFlag}
+	for name, tc := range map[string]struct {
+		domain  string
+		seeded  bool
+		imports map[domain.SettingName]string
+		opts    runOptions
+		want    string
+		err     string
+	}{
+		"none":                           {},
+		"flag":                           {domain: "apps.example", imports: flag, opts: combine, want: "apps.example"},
+		"flag near a service":            {domain: "apps.fort.example", imports: flag, opts: combine, err: "same site"},
+		"flag near an ignored service":   {domain: "apps.fort.example", seeded: true, imports: flag, opts: combine, want: "apps.fort.example"},
+		"flag without Combine":           {domain: "apps.example", imports: flag, err: "needs an access check"},
+		"stored":                         {domain: "apps.example", seeded: true, opts: combine, want: "apps.example"},
+		"stored, near the issuer":        {domain: "apps.login.example", seeded: true, opts: combine},
+		"stored, without Combine":        {domain: "apps.example", seeded: true},
+		"stored, with apps on localhost": {domain: "apps.example", seeded: true, opts: runOptions{localAppPort: 17000}},
+	} {
+		s := startSettings{Settings: domain.Settings{AppDomain: tc.domain}, seeded: tc.seeded, imports: tc.imports}
+		got, err := startAppDomain(t.Context(), store, services, s, tc.opts, "https://id.login.example")
+		if got != tc.want || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+			t.Errorf("%s: %q, %v; want %q, %q", name, got, err, tc.want, tc.err)
+		}
+	}
+}

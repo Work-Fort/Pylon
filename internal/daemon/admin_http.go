@@ -342,64 +342,6 @@ func (a *Admin) deleteService(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- Settings ---
-
-func (a *Admin) getSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := a.store.GetSettings(r.Context())
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, settings)
-}
-
-func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
-	var patch struct {
-		FortName     *string `json:"fort_name"`
-		PollInterval *string `json:"poll_interval"`
-		ProbeTimeout *string `json:"probe_timeout"`
-	}
-	if !decodeBody(w, r, &patch) {
-		return
-	}
-	for name, value := range map[string]*string{"poll_interval": patch.PollInterval, "probe_timeout": patch.ProbeTimeout} {
-		if value == nil {
-			continue
-		}
-		if _, err := ParseSettingDuration(name, *value); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-
-	a.writeMu.Lock()
-	defer a.writeMu.Unlock()
-
-	settings, err := a.store.GetSettings(r.Context())
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	if patch.FortName != nil {
-		settings.FortName = strings.TrimSpace(*patch.FortName)
-	}
-	if patch.PollInterval != nil {
-		settings.PollInterval = *patch.PollInterval
-	}
-	if patch.ProbeTimeout != nil {
-		settings.ProbeTimeout = *patch.ProbeTimeout
-	}
-	if err := a.store.PutSettings(r.Context(), settings); err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	if err := a.applySettings(settings); err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, settings)
-}
-
 // --- Policy ---
 
 // normalizePrincipal trims a principal and strips a redundant type prefix.

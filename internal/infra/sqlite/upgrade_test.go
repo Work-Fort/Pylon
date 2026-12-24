@@ -280,3 +280,51 @@ func TestUpgradeKeepsEndpoints(t *testing.T) {
 		}
 	}
 }
+
+// An older version didn't record that somebody set the fort name.
+func TestUpgradeTracksFortName(t *testing.T) {
+	const old = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE settings (
+	id            INTEGER PRIMARY KEY CHECK (id = 1),
+	fort_name     TEXT NOT NULL,
+	poll_interval TEXT NOT NULL,
+	probe_timeout TEXT NOT NULL,
+	updated_at    TEXT NOT NULL
+);
+INSERT INTO meta VALUES ('seeded_at', '2026-12-14T00:00:00.2Z');
+`
+	for name, tc := range map[string]struct {
+		fort, updated string
+		want          string
+	}{
+		"named":             {"old", "2026-12-14T00:00:00.1Z", "old"},
+		"never set":         {"", "2026-12-14T00:00:00.1Z", "flag"},
+		"removed later":     {"", "2026-12-15T00:00:00Z", ""},
+		"seeded in no time": {"", "2026-12-14T00:00:00.2Z", "flag"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(old+`INSERT INTO settings VALUES (1, ?, '10s', '5s', ?)`, tc.fort, tc.updated); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			open(t, path).Close() // the import may come at a later start
+			store := open(t, path)
+			flags := domain.Settings{FortName: "flag", AppDomain: "apps.example"}
+			if _, err := store.ImportSettings(ctx, flags, domain.SettingFortName, domain.SettingAppDomain); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.GetSettings(ctx)
+			if err != nil || got.FortName != tc.want || got.AppDomain != "apps.example" || got.PollInterval != "10s" {
+				t.Errorf("settings = %+v, %v; want fort name %q", got, err, tc.want)
+			}
+		})
+	}
+}
