@@ -35,10 +35,26 @@ func (s ServiceRecord) Target() ServiceTarget {
 
 // Settings holds the runtime daemon settings. Durations are Go duration strings.
 type Settings struct {
-	FortName     string `json:"fort_name"`
-	PollInterval string `json:"poll_interval"`
-	ProbeTimeout string `json:"probe_timeout"`
+	FortName     string
+	PollInterval string
+	ProbeTimeout string
+	// RoutePrivateAddresses are the private IP addresses that route listeners
+	// may bind besides loopback.
+	RoutePrivateAddresses []string
+	// AppDomain is the parent of the hosts of ticket routes. Empty turns
+	// launching apps off.
+	AppDomain string
 }
+
+// SettingName names a setting that a startup flag can import once.
+type SettingName string
+
+// The settings whose first value may come from a startup flag.
+const (
+	SettingFortName              SettingName = "fort_name"
+	SettingRoutePrivateAddresses SettingName = "route_private_addresses"
+	SettingAppDomain             SettingName = "app_domain"
+)
 
 // Seed is the one-time content written into an empty store.
 type Seed struct {

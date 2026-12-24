@@ -1,0 +1,37 @@
+# Pylon
+
+Pylon is the service registry of a WorkFort fort. It lists the fort's services,
+checks their health, and serves routes and launched apps.
+
+- Run it: `pylon daemon --help`
+- Built-in guides: `pylon skills list`, then `pylon skills show <name>`
+- HTTP contract: [docs/http-status-codes.md](docs/http-status-codes.md)
+- Go client: [client/go](client/go/README.md)
+
+## Runtime settings
+
+The runtime settings are kept in Pylon's database. An operator changes them
+through the API, `GET` and `PATCH /api/admin/settings`, or with the CLI. A change
+applies at once, without a restart.
+
+| Setting | Meaning |
+|---------|---------|
+| `fort_name` | Display name of the fort |
+| `poll_interval` | Time between two polls of the services, such as `10s` |
+| `probe_timeout` | How long one health probe may take, such as `5s` |
+| `route_private_addresses` | Private IP addresses that route listeners may bind besides loopback |
+| `app_domain` | Domain that launched apps get their addresses under; empty turns launching off |
+
+```sh
+export PYLON_TOKEN=...   # an operator's bearer token
+pylon settings get
+pylon settings set fort_name "Example fort"
+pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
+```
+
+The flags `--fort-name`, `--route-private-addrs`, `--app-origin-domain` and
+`--games-domain` (also as environment variables and config keys) are deprecated
+one-time imports. At a start, Pylon copies the value into the database only if
+that setting was never set there. After that it ignores the flag and logs a
+warning. The startup services (`PYLON_SERVICES`, or `services` in the config
+file) seed only an empty database.

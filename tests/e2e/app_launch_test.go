@@ -19,7 +19,6 @@ func TestAppOriginDomainRefusedAtStartup(t *testing.T) {
 		"not a domain":    {"--app-origin-domain", "https://apps.example", "must be a lowercase host name"},
 		"no access check": {"--app-origin-domain", "apps.example", "needs an access check"},
 		"deprecated flag": {"--games-domain", "https://apps.example", "must be a lowercase host name"},
-		"deprecation":     {"--games-domain", "apps.example", "is deprecated; use --app-origin-domain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

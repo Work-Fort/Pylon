@@ -246,3 +246,85 @@ func TestUpgradeDropsPerUserAppAddresses(t *testing.T) {
 		t.Errorf("%d tables and indexes of the old launcher are left", n)
 	}
 }
+
+func TestUpgradeKeepsEndpoints(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The table of v0.39 and older.
+	if _, err := db.Exec(`
+		CREATE TABLE route_endpoints (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, url TEXT NOT NULL, created_at TEXT NOT NULL);
+		INSERT INTO route_endpoints VALUES ('ep_1', 'prj', 'http://192.0.2.1:80', '2026-12-14T00:00:00Z'),
+			('ep_2', 'prj', 'tcp://192.0.2.1:5432', '2026-12-15T00:00:00Z');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second time there is nothing to upgrade
+		store := open(t, path)
+		list, err := store.ListEndpoints(ctx)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("endpoints %v, %v", list, err)
+		}
+		e := list[1]
+		if e.ID != "ep_1" || e.Source != domain.SourceOperator || e.SourceRef != "ep_1" || e.Name != "ep_1" ||
+			!e.Serving() || e.Revision != 1 || !e.UpdatedAt.Equal(e.CreatedAt) {
+			t.Errorf("upgraded %+v", e)
+		}
+		e.ID = "ep_3"
+		if err := store.CreateEndpoint(ctx, e); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("a second entry with the same source, source_ref and name: %v", err)
+		}
+	}
+}
+
+// An older version didn't record that somebody set the fort name.
+func TestUpgradeTracksFortName(t *testing.T) {
+	const old = `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE settings (
+	id            INTEGER PRIMARY KEY CHECK (id = 1),
+	fort_name     TEXT NOT NULL,
+	poll_interval TEXT NOT NULL,
+	probe_timeout TEXT NOT NULL,
+	updated_at    TEXT NOT NULL
+);
+INSERT INTO meta VALUES ('seeded_at', '2026-12-14T00:00:00.2Z');
+`
+	for name, tc := range map[string]struct {
+		fort, updated string
+		want          string
+	}{
+		"named":             {"old", "2026-12-14T00:00:00.1Z", "old"},
+		"never set":         {"", "2026-12-14T00:00:00.1Z", "flag"},
+		"removed later":     {"", "2026-12-15T00:00:00Z", ""},
+		"seeded in no time": {"", "2026-12-14T00:00:00.2Z", "flag"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(old+`INSERT INTO settings VALUES (1, ?, '10s', '5s', ?)`, tc.fort, tc.updated); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			open(t, path).Close() // the import may come at a later start
+			store := open(t, path)
+			flags := domain.Settings{FortName: "flag", AppDomain: "apps.example"}
+			if _, err := store.ImportSettings(ctx, flags, domain.SettingFortName, domain.SettingAppDomain); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.GetSettings(ctx)
+			if err != nil || got.FortName != tc.want || got.AppDomain != "apps.example" || got.PollInterval != "10s" {
+				t.Errorf("settings = %+v, %v; want fort name %q", got, err, tc.want)
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,21 +80,43 @@ func (s *Store) DeleteRoute(ctx context.Context, id string) error {
 	return affected(s.db.ExecContext(ctx, `DELETE FROM routes WHERE id = ?`, id))
 }
 
-// ListEndpoints returns every registered endpoint by ID.
+const endpointColumns = `id, project_id, url, source, source_ref, name, roles, state, disabled, revision, created_at, updated_at`
+
+func scanEndpoint(scan func(...any) error) (domain.Endpoint, error) {
+	var e domain.Endpoint
+	var roles, created, updated string
+	if err := scan(&e.ID, &e.ProjectID, &e.URL, &e.Source, &e.SourceRef, &e.Name, &roles, &e.State, &e.Disabled,
+		&e.Revision, &created, &updated); err != nil {
+		return domain.Endpoint{}, err
+	}
+	if err := json.Unmarshal([]byte(roles), &e.Roles); err != nil {
+		return domain.Endpoint{}, fmt.Errorf("roles of endpoint %s: %w", e.ID, err)
+	}
+	e.CreatedAt, e.UpdatedAt = parseTime(created), parseTime(updated)
+	return e, nil
+}
+
+func encodeRoles(roles []string) (string, error) {
+	if len(roles) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(roles)
+	return string(b), err
+}
+
+// ListEndpoints returns every registered endpoint, newest first.
 func (s *Store) ListEndpoints(ctx context.Context) ([]domain.Endpoint, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, project_id, url, created_at FROM route_endpoints ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+endpointColumns+` FROM route_endpoints ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list endpoints: %w", err)
 	}
 	defer rows.Close()
 	out := []domain.Endpoint{}
 	for rows.Next() {
-		var e domain.Endpoint
-		var created string
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.URL, &created); err != nil {
+		e, err := scanEndpoint(rows.Scan)
+		if err != nil {
 			return nil, fmt.Errorf("list endpoints: %w", err)
 		}
-		e.CreatedAt = parseTime(created)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -101,25 +124,35 @@ func (s *Store) ListEndpoints(ctx context.Context) ([]domain.Endpoint, error) {
 
 // GetEndpoint returns ErrNotFound for an unknown ID.
 func (s *Store) GetEndpoint(ctx context.Context, id string) (domain.Endpoint, error) {
-	e := domain.Endpoint{ID: id}
-	var created string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT project_id, url, created_at FROM route_endpoints WHERE id = ?`, id).Scan(&e.ProjectID, &e.URL, &created)
+	e, err := scanEndpoint(s.db.QueryRowContext(ctx, `SELECT `+endpointColumns+` FROM route_endpoints WHERE id = ?`, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Endpoint{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.Endpoint{}, fmt.Errorf("get endpoint: %w", err)
 	}
-	e.CreatedAt = parseTime(created)
 	return e, nil
 }
 
-// CreateEndpoint returns ErrConflict when the ID is taken.
+// CreateEndpoint implements domain.RouteStore.
 func (s *Store) CreateEndpoint(ctx context.Context, e domain.Endpoint) error {
+	if e.Source == "" {
+		e.Source, e.SourceRef, e.Name = domain.SourceOperator, e.ID, e.ID
+	}
+	if e.State == "" {
+		e.State = domain.EndpointAvailable
+	}
+	if e.UpdatedAt.IsZero() {
+		e.UpdatedAt = e.CreatedAt
+	}
+	roles, err := encodeRoles(e.Roles)
+	if err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO route_endpoints (id, project_id, url, created_at) VALUES (?, ?, ?, ?)`,
-		e.ID, e.ProjectID, e.URL, formatTime(e.CreatedAt)); err != nil {
+		`INSERT INTO route_endpoints (`+endpointColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.ProjectID, e.URL, e.Source, e.SourceRef, e.Name, roles, e.State, e.Disabled, max(e.Revision, 1),
+		formatTime(e.CreatedAt), formatTime(e.UpdatedAt)); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return domain.ErrConflict
 		}
@@ -128,16 +161,18 @@ func (s *Store) CreateEndpoint(ctx context.Context, e domain.Endpoint) error {
 	return nil
 }
 
-// DeleteEndpoint refuses with ErrConflict while a route names the endpoint.
+// UpdateEndpoint implements domain.RouteStore.
+func (s *Store) UpdateEndpoint(ctx context.Context, e domain.Endpoint) error {
+	roles, err := encodeRoles(e.Roles)
+	if err != nil {
+		return err
+	}
+	return affected(s.db.ExecContext(ctx,
+		`UPDATE route_endpoints SET url = ?, roles = ?, state = ?, disabled = ?, revision = ?, updated_at = ? WHERE id = ?`,
+		e.URL, roles, e.State, e.Disabled, e.Revision, formatTime(e.UpdatedAt), e.ID))
+}
+
+// DeleteEndpoint implements domain.RouteStore.
 func (s *Store) DeleteEndpoint(ctx context.Context, id string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM routes WHERE endpoint = ?`, id).Scan(&n); err != nil {
-			return fmt.Errorf("check endpoint use: %w", err)
-		}
-		if n > 0 {
-			return domain.ErrConflict
-		}
-		return affected(tx.ExecContext(ctx, `DELETE FROM route_endpoints WHERE id = ?`, id))
-	})
+	return affected(s.db.ExecContext(ctx, `DELETE FROM route_endpoints WHERE id = ?`, id))
 }

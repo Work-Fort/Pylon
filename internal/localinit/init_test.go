@@ -199,7 +199,7 @@ func TestRunWritesSeedsAndDatabase(t *testing.T) {
 		t.Errorf("services = %+v, %v", services, err)
 	}
 	settings, err := store.GetSettings(ctx)
-	if want := (domain.Settings{PollInterval: "10s", ProbeTimeout: "5s"}); err != nil || settings != want {
+	if want := (domain.Settings{PollInterval: "10s", ProbeTimeout: "5s", RoutePrivateAddresses: []string{}}); err != nil || !reflect.DeepEqual(settings, want) {
 		t.Errorf("settings = %+v, %v", settings, err)
 	}
 	grants, err := store.ListGrants(ctx)

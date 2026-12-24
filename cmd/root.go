@@ -15,6 +15,7 @@ import (
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
 	routecertsCmd "github.com/Work-Fort/Pylon/cmd/routecerts"
+	settingsCmd "github.com/Work-Fort/Pylon/cmd/settings"
 	skillsCmd "github.com/Work-Fort/Pylon/cmd/skills"
 	"github.com/Work-Fort/Pylon/internal/config"
 )
@@ -27,13 +28,15 @@ var rootCmd = &cobra.Command{
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// These run once, as root: they log to stderr and must not leave
 		// root-owned directories or log files for the daemon to trip over.
-		// The skills commands only print embedded docs and need no config.
+		// The skills commands only print embedded docs and need no config, and
+		// the settings commands talk to a daemon that has its own.
 		parent := ""
 		if cmd.Parent() != nil {
 			parent = cmd.Parent().Name()
 		}
 		oneShot := cmd.Name() == localinitCmd.Name || parent == localsecretCmd.Name ||
-			cmd.Name() == skillsCmd.Name || parent == skillsCmd.Name
+			cmd.Name() == skillsCmd.Name || parent == skillsCmd.Name ||
+			parent == settingsCmd.Name
 		if !oneShot {
 			if err := config.InitDirs(); err != nil {
 				return err
@@ -122,5 +125,6 @@ func init() {
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
 	rootCmd.AddCommand(routecertsCmd.NewCmd())
+	rootCmd.AddCommand(settingsCmd.NewCmd())
 	rootCmd.AddCommand(skillsCmd.NewCmd())
 }

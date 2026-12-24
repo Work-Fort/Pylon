@@ -21,7 +21,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 |---|---|---|
 | `--bind` | `127.0.0.1` | Bind address of the main (bearer) listener. |
 | `--port` | `18000` | Main listener port. |
-| `--fort-name` | | Fort display name in `/api/discovery` (seed only, see section 3). |
+| `--fort-name` | | Deprecated one-time import of the `fort_name` setting (see section 3). |
 | `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
 | `--oidc-client-id` | | Public client ID advertised to Scope; required unless `--local-auth`. |
 | `--oidc-audiences` | | Extra accepted JWT audiences (CSV). |
@@ -42,9 +42,9 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
-| `--app-origin-domain` | | Domain for the origins of launched apps; empty disables. `--games-domain` is a deprecated alias. Also the domain of `ticket` routes. Must be unrelated to every other host of the fort, and on another site: `apps.example.com` next to `fort.example.com` is refused. Pylon's own listeners answer 404 for hosts under it. Needs `--combine-url`. |
+| `--app-origin-domain` | | Deprecated one-time import of the `app_domain` setting (see section 3), as is its older alias `--games-domain`. The setting is the domain for the origins of launched apps and of `ticket` routes; empty disables. Must be unrelated to every other host of the fort, and on another site: `apps.example.com` next to `fort.example.com` is refused. Pylon's own listeners answer 404 for hosts under it. Needs `--combine-url`. |
 | `--app-session-ttl` | `12h` | How long a browser may use an app opened through a `ticket` route before it has to be opened again. |
-| `--route-private-addrs` | | Comma-separated approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
+| `--route-private-addrs` | | Deprecated one-time import of the `route_private_addresses` setting (see section 3), as a comma-separated list: the approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--route-network-policies` | | Deprecated: a one-time import of network access policies, as `ref=cidr\|cidr,ref2=cidr` (a bare IP is one address). Copied into the database if it never held a policy; after that the flag is ignored, with a warning, and operators manage policies with `/v1/network-policies` (see Routes). TCP, TLS and UDP routes name a policy in `access.policy_ref`; a route naming one that isn't in the database is `failed`. |
 | `--route-secret-file` | | File with the secrets for getting route certificates (see *Route certificates*). Empty: Pylon gets none, and routes that need one stay `pending`. |
 | `--route-challenge-addrs` | | Comma-separated `ip:port` addresses, loopback or in `--route-private-addrs`, where Pylon always answers the internal CA's `tls-alpn-01` check; normally port 443 of the address that route names resolve to. |
@@ -54,7 +54,12 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
 | `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
 | `--hive-ca-cert` | | CA bundle for Hive, added to the system roots. |
-| `--combine-url` | | Combine `https://` URL, without `/api`. Combine decides who may open an app and serves the files of static bundles on `ticket` routes, and keeps their app state if it is switched on there. Required with `--app-origin-domain`. |
+| `--nexus-urls` | | Comma-separated Nexus `https://` URLs, one per node. Pylon lists their VMs at the start, every minute and after each event, and registers the VMs' endpoints (see Endpoints). |
+| `--nexus-cert`, `--nexus-key` | | PEM client certificate and key presented to Nexus (read for every new connection); required with `--nexus-urls`. Nexus must allow the identity `GET /v1/vms`. |
+| `--nexus-ca-cert` | | CA bundle for Nexus, added to the system roots. |
+| `--nexus-identities` | | Comma-separated names in Nexus's client certificates, read as for `--mtls-san-suffix`. Only they may write endpoints with source `nexus` and send events, and only on the mTLS listener. A startup option on purpose: the API can't widen it. |
+| `--nexus-webhook-secret-file` | | File with the signing secret (`whsec_...`) of Nexus's webhook subscription, read for every event. Without it Pylon takes no events and relies on the listing. Needs `--nexus-identities`. |
+| `--combine-url` | | Combine `https://` URL, without `/api`. Combine decides who may open an app and serves the files of static bundles on `ticket` routes, and keeps their app state if it is switched on there. Required for the `app_domain` setting. |
 | `--combine-cert`, `--combine-key` | | PEM client certificate and key presented to Combine (read for every new connection); required with `--combine-url`. Grant the identity `bundle:read` and `bundle:act-for-user` in Combine. |
 | `--combine-ca-cert` | | CA bundle for Combine, added to the system roots. |
 
@@ -62,9 +67,27 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 
 ## 3. Seeding and the database
 
-The first start on an empty database seeds it from the startup configuration: services, `fort-name`,
-`poll-interval`, `probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those
-values**; change them through the management API (`pylon skills show pylon-admin`).
+The first start on an empty database seeds it from the startup configuration: services, `poll-interval`,
+`probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them
+through the management API (`pylon skills show pylon-admin`). If startup services are still given, Pylon logs one warning
+that they are ignored.
+
+The runtime settings live in the database and change live, without a restart, with `pylon settings set <key> <value>` or
+`PATCH /api/admin/settings`. These flags (also as environment variable or config key) are deprecated one-time imports:
+
+| Flag | Setting |
+|---|---|
+| `--fort-name` | `fort_name` |
+| `--route-private-addrs` | `route_private_addresses` |
+| `--app-origin-domain`, `--games-domain` | `app_domain` |
+
+At a start, Pylon copies the flag's value into the database only if that setting was never set there. After that it
+ignores the flag, also when the setting was emptied. Each start with such a flag logs one warning per setting that
+names the setting and the API: remove the flag.
+
+An import that isn't valid fails the start. A stored `app_domain` that no longer fits the startup options (no
+`--combine-url`, or related to the issuer or a service) doesn't: launching apps is off, with an error in the log, until
+the setting or the options change.
 
 Startup services come from the `services:` list in YAML (`url`, `probe_url`, `health_path`, `name`, `label`, `route`,
 `display`, `commands_path`) or from `PYLON_SERVICES`, a CSV of `<url>[|<probe_url>[|<health_path>[|<name>]]]`.
@@ -139,7 +162,34 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ## Routes
 
-`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators register or remove endpoints, manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: an operator first registers service endpoints with `POST /api/admin/endpoints` (`{"id","project_id","url"}`). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP, HTTPS and TLS routes on a host another project already uses (any port). Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). HTTPS routes speak HTTP/1.1, and the `Host` header must be the SNI name (421 otherwise). Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and either passes the stream through or ends TLS with the host's certificate (see *Route certificates*) and forwards the plain stream (TLS to the endpoint only when its protocol or URL says `tls`). TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
+`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: the ID of an entry in the endpoint registry (see Endpoints). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP, HTTPS and TLS routes on a host another project already uses (any port). Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). HTTPS routes speak HTTP/1.1, and the `Host` header must be the SNI name (421 otherwise). Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and either passes the stream through or ends TLS with the host's certificate (see *Route certificates*) and forwards the plain stream (TLS to the endpoint only when its protocol or URL says `tls`). TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
+
+`access.required_role_id` on an `authenticated` route asks for a Hive role on top of the project: callers without it get 403. **Hive can't tell Pylon yet which roles a person holds, so for now everybody gets 403 on such a route.** It is refused with any other access mode. `admin_only` in a service's manifest protects nothing; it only hides the menu entry.
+
+## Endpoints
+
+`/v1/endpoints` implements `pylon.v1` endpoint.proto: the running services that routes may name, each for one project. An entry belongs to its `source`, and only that source creates, updates and deletes it: operators for `operator`, and the certificates of `--nexus-identities` for `nexus`. Members of a project see its entries; to others they are 404 `not_found`.
+
+| Call | Who | Notes |
+|---|---|---|
+| `POST /v1/endpoints` | source | `{"endpoint":{"source","source_ref","name","project_id","protocol","address":{"host","port"},"roles","state"}}`. 409 `endpoint_exists` if source, source_ref and name are taken. |
+| `GET /v1/endpoints?project_id=&source=&source_ref=&limit=&page_token=` | members, operators, source | Newest first. |
+| `GET /v1/endpoints/{id}` | members, operators, source | |
+| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. |
+| `PUT /v1/endpoints/{id}/disabled` | operators | `{"disabled":true}`, for entries of any source. The source can't undo it. |
+| `DELETE /v1/endpoints/{id}` | source | Routes that name it stay. |
+
+While an endpoint is stopped, missing, disabled or deleted, its routes stay `active`: HTTP routes answer 503, TCP and TLS routes close the connection, and UDP routes drop the datagrams. They serve again by themselves once the same endpoint is back; a deleted one never returns, because a new entry gets a new ID.
+
+With `--nexus-urls`, every endpoint that a VM with a `project_id` declares gets an entry, except those that only have the role `metrics`. It is available while the VM runs and Nexus publishes an address for it. A VM that moves or restarts keeps its `endpoint_id`. An endpoint that no node lists becomes `missing` once every node answered, or as soon as another VM has its address; it is forgotten after a day unless a route names it or it is disabled. If a node doesn't answer, its endpoints keep their last state.
+
+To have changes picked up at once, subscribe Nexus to `POST /v1/webhooks/nexus` on the mTLS listener for the `vm.*` events. Pylon checks the certificate and the Standard Webhooks signature, and then lists the VMs again; it stores nothing from the event itself. It answers 204, 403 for another certificate or a token, and 401 for a bad signature.
+
+An available HTTP or HTTPS endpoint with the role `ui` is also probed on `/ui/health` (without following redirects) and listed in `GET /api/services` with its `project_id`. Operators can't edit that entry, only disable the endpoint.
+
+`/api/admin/endpoints` is the older API for endpoints of source `operator`, with `{"id","project_id","url"}` and an ID of the caller's choice. Its `DELETE` refuses with 409 while a route names the endpoint.
+
+## Network policies
 
 `/v1/network-policies` implements `pylon.v1` network_policy.proto, for operators only (403 `forbidden` for anyone else). A policy is a name and the networks clients may connect from, as CIDRs or bare IP addresses. Changes are stored in the database and apply at once, without a restart:
 
@@ -185,7 +235,7 @@ The secret file has one `name=value` per line. Make it readable only by the daem
 
 `encryption_key` encrypts the private keys and ACME account keys in the database. Keep a copy: Pylon doesn't start with another key. Instances sharing a database share certificates, and only one of them orders for a host at a time.
 
-`ticket` routes (`pylon.v1` app_access.proto) need `--app-origin-domain`, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
+`ticket` routes (`pylon.v1` app_access.proto) need the `app_domain` setting, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
 
 `/v1/browser-checks` implements `pylon.v1` browser_check.proto, only with `--local-app-port` (404 otherwise): a program finds out whether a browser on this computer can open apps. For the signed-in person (403 `people_only` for machines and certificates); the browser needs no credential, and passing authorizes nothing.
 

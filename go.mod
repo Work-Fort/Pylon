@@ -3,7 +3,7 @@ module github.com/Work-Fort/Pylon
 go 1.26.0
 
 require (
-	github.com/Work-Fort/Proto v0.54.0
+	github.com/Work-Fort/Proto v0.59.0
 	github.com/charmbracelet/log v1.0.0
 	github.com/google/uuid v1.6.0
 	github.com/lestrrat-go/jwx/v2 v2.1.6
@@ -13,6 +13,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
+	github.com/standard-webhooks/standard-webhooks/libraries v1.4.2
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
 	google.golang.org/protobuf v1.36.12

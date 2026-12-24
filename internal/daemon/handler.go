@@ -4,6 +4,7 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -27,12 +28,34 @@ func handleDiscovery(cfg domain.DiscoveryResponse, fortName func() string) http.
 	}
 }
 
-// HandleServices returns the cached service listing for authenticated callers.
-func HandleServices(reg *Registry) http.HandlerFunc {
+// HandleServices returns the cached listing of the fort-wide services for
+// authenticated callers.
+func HandleServices(reg *Registry) http.HandlerFunc { return handleServices(reg, nil, nil) }
+
+// handleServices also lists the hosted services of the projects the caller can
+// access: those projects allows, and all of them for operators. Both admin and
+// projects are optional.
+func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		list := reg.Services()
+		if slices.ContainsFunc(list, func(e domain.ServiceEntry) bool { return e.ProjectID != "" }) {
+			claims, known := ClaimsFromContext(r.Context())
+			operator := false
+			if known && admin != nil {
+				role, err := admin.role(r.Context(), claims)
+				if err != nil {
+					writeStoreError(w, err)
+					return
+				}
+				operator = role >= domain.RoleOperator
+			}
+			list = slices.DeleteFunc(list, func(e domain.ServiceEntry) bool {
+				return e.ProjectID != "" && !operator && (!known || projects == nil || !projects.AllowsProject(claims, e.ProjectID))
+			})
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"services": reg.Services(),
+			"services": list,
 		})
 	}
 }

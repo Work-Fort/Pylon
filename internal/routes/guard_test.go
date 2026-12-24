@@ -106,7 +106,7 @@ func TestProxyStripsClientAddressHeaders(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() }))
 	defer up.Close()
 	u, _ := http.NewRequest("GET", up.URL, nil)
-	p := newPlane(nil, nil, nil, nil)
+	p := newPlane(nil, nil, nil, nil, nil)
 	h := p.routeHandler(target{route: mkRoute("r", pHTTP, 80, "a.test", "/", access(pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN, "pol")), endpoint: u.URL})
 	req := httptest.NewRequest("GET", "http://a.test/", nil)
 	req.Header.Set("X-Real-IP", "1.2.3.4")
@@ -269,13 +269,13 @@ func TestDeleteEndpointInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != domain.ErrConflict {
+	if err := g.DeleteUnusedEndpoint(ctx, "ep_1", operator); err != domain.ErrConflict {
 		t.Fatalf("delete in use: %v, want ErrConflict", err)
 	}
 	if err := g.Delete(ctx, r.GetId(), operator); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
+	if err := g.DeleteUnusedEndpoint(ctx, "ep_1", operator); err != nil {
 		t.Fatalf("delete unused: %v", err)
 	}
 }

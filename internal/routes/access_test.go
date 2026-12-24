@@ -152,10 +152,11 @@ func TestCallersManageOnlyTheirProjects(t *testing.T) {
 	if err := g.Delete(ctx, r.GetId(), other); !hasCode(err, CodeNotFound) {
 		t.Errorf("delete: %v", err)
 	}
-	for _, c := range []Caller{mine, other} {
-		if err := g.DeleteEndpoint(ctx, "ep_1", c); !hasCode(err, CodeForbidden) {
-			t.Errorf("endpoint deleted by a member: %v", err)
-		}
+	if err := g.DeleteEndpoint(ctx, "ep_1", mine); !hasCode(err, CodeForbidden) {
+		t.Errorf("endpoint deleted by a member: %v", err)
+	}
+	if err := g.DeleteEndpoint(ctx, "ep_1", other); !hasCode(err, CodeNotFound) {
+		t.Errorf("endpoint deleted from another project: %v", err)
 	}
 	foreign := endpointRoute(freePort(t), "c.test")
 	foreign.GetUpstream().GetServiceEndpoint().EndpointId = "ep_2"

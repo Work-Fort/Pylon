@@ -8,7 +8,8 @@ Pylon, and Scope. It is the single source of truth for this contract.
 Pylon polls each service at `GET /ui/health` by default. The service catalog
 lives in Pylon's database and is changed through the management API below.
 YAML (`services:`) or `PYLON_SERVICES` (comma-separated
-`<url>[|<probe_url>[|<health_path>[|<name>]]]`) only seed an empty database.
+`<url>[|<probe_url>[|<health_path>[|<name>]]]`) only seed an empty database;
+on any other, Pylon logs one warning that they are ignored.
 
 - If `probe_url` is set, Pylon probes `probe_url` internally while advertising
   `url` as `base_url` in `/api/services`.
@@ -151,9 +152,9 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 
 ## Launching apps: Scope → Pylon
 
-Off unless `--app-origin-domain` (environment `PYLON_APP_ORIGIN_DOMAIN`) is set;
-the path is then `404`. It needs `--combine-url` with `--combine-cert` and
-`--combine-key`, or startup fails: Combine decides who may open an app, and Pylon
+Off while the [setting](#runtime-settings) `app_domain` is empty; the path is
+then `404`. It needs `--combine-url` with `--combine-cert` and `--combine-key`, or
+the setting is refused: Combine decides who may open an app, and Pylon
 asks it before it issues a ticket. A single computer uses `--local-app-port`
 instead, with `http://<label>.localhost:<port>` in place of `https://<label>.<domain>`
 and `app_domain` `localhost`; see [local-auth.md](local-auth.md#apps-on-this-computer).
@@ -162,8 +163,9 @@ The domain holds the origins of all apps, for example `apps.example`. Apps run
 code that Pylon does not trust, so it must not equal, contain or be under the
 host of the OIDC issuer or of any service `url` or `probe_url`, nor be on the
 same site as one (the same registrable domain by the public suffix list, such as
-`apps.example.com` and `fort.example.com`); otherwise startup fails. A service
-added later is checked at the next start. Pylon's own listeners (API, mutual TLS
+`apps.example.com` and `fort.example.com`); otherwise it is refused. A service
+added later is checked at the next start, which turns launching apps off if they
+are related. Pylon's own listeners (API, mutual TLS
 and metrics) answer `404` for every host under the domain.
 
 `POST /api/apps/launch` takes `CreateAppLaunchRequest` and answers `200` with
@@ -184,14 +186,14 @@ Deprecated names keep working and log one warning:
 
 | Deprecated | Use instead |
 |------------|-------------|
-| `--games-domain`, `PYLON_GAMES_DOMAIN`, config key `games-domain` | `--app-origin-domain`, `PYLON_APP_ORIGIN_DOMAIN`, `app-origin-domain` |
+| `--app-origin-domain` and `--games-domain`, with their environment variables and config keys | the [setting](#runtime-settings) `app_domain` |
 | `POST /api/arcade/launch` with the bodies of `game_launch.proto` | `POST /api/apps/launch` |
 
 The deprecated path opens the same launch page on the same host as the current
 one, and treats `bundle_digest` as that path treats `digest`. `slot_id` is still
 required but has no effect.
 
-If both names of the setting are given, a flag wins over the environment and the
+If both flags are given, a flag wins over the environment and the
 config file, and then the current name over the deprecated one.
 
 Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
@@ -455,10 +457,31 @@ default `<XDG_STATE_HOME>/pylon/pylon.db`). Keep that path on persistent
 storage.
 
 The first start against a new database seeds it from the startup
-configuration: the `services` list, `--fort-name`, `--poll-interval`,
-`--probe-timeout`, and an `operator` grant for `group:agent-operations`. Later
-starts ignore those values, so deleting every service does not bring the
-seeded ones back.
+configuration: the `services` list, `--poll-interval`, `--probe-timeout`, and an
+`operator` grant for `group:agent-operations`. Later starts ignore those values,
+so deleting every service does not bring the seeded ones back.
+
+### Runtime settings
+
+`GET /api/admin/settings` answers `Settings` and `PATCH` takes
+`PatchSettingsRequest` (`workfort.pylon.v1`, `settings.proto`), as does
+`pylon settings get` and `pylon settings set <key> <value>`. A change applies
+without a restart.
+
+| Setting | Deprecated flag that imports it once |
+|---------|--------------------------------------|
+| `fort_name` | `--fort-name` |
+| `poll_interval`, `probe_timeout` | none: the flags only seed an empty database |
+| `route_private_addresses` | `--route-private-addrs` |
+| `app_domain` | `--app-origin-domain`, `--games-domain` |
+
+At a start, the value of a deprecated flag is copied into the database only if
+that setting was never set there. After that the flag is ignored. Pylon logs one
+warning for each such setting that is still given at startup.
+
+When `route_private_addresses` or `app_domain` changes, the stored routes are
+checked again. A route that no longer fits, such as one on an address that isn't
+approved any more, stops serving and becomes `failed` with the reason.
 
 ## Listeners and authentication
 
@@ -521,8 +544,8 @@ Errors are `{"error": "..."}`.
 | `GET /api/admin/services/{id}` | 200 record |
 | `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`) |
 | `DELETE /api/admin/services/{id}` | 204 |
-| `GET /api/admin/settings` | 200 `{"fort_name", "poll_interval", "probe_timeout"}` |
-| `PATCH /api/admin/settings` | 200 settings |
+| `GET /api/admin/settings` | 200 `Settings`, without empty fields |
+| `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |

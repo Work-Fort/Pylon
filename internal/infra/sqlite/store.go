@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS settings (
 	fort_name     TEXT NOT NULL,
 	poll_interval TEXT NOT NULL,
 	probe_timeout TEXT NOT NULL,
-	updated_at    TEXT NOT NULL
+	updated_at    TEXT NOT NULL,
+	route_private_addresses TEXT NOT NULL DEFAULT '[]', -- JSON array; see upgrade
+	app_domain              TEXT NOT NULL DEFAULT ''    -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS theme (
 	id         INTEGER PRIMARY KEY CHECK (id = 1),
@@ -106,8 +108,16 @@ CREATE TABLE IF NOT EXISTS routes (
 CREATE TABLE IF NOT EXISTS route_endpoints (
 	id         TEXT PRIMARY KEY,
 	project_id TEXT NOT NULL,
-	url        TEXT NOT NULL,
-	created_at TEXT NOT NULL
+	url        TEXT NOT NULL, -- <protocol>://<host>:<port>, or <protocol>:// without an address
+	created_at TEXT NOT NULL,
+	source     TEXT NOT NULL DEFAULT 'operator',  -- this and below: see upgrade
+	source_ref TEXT NOT NULL DEFAULT '',
+	name       TEXT NOT NULL DEFAULT '',
+	roles      TEXT NOT NULL DEFAULT '[]',        -- JSON array
+	state      TEXT NOT NULL DEFAULT 'available',
+	disabled   INTEGER NOT NULL DEFAULT 0,
+	revision   INTEGER NOT NULL DEFAULT 1,
+	updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS route_network_policies (
 	name       TEXT PRIMARY KEY,
@@ -259,12 +269,22 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 	for _, c := range []struct{ table, column, ddl string }{
 		{"local_auth", "client_secret_hash", `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`},
 		{"services", "commands_path", `ALTER TABLE services ADD COLUMN commands_path TEXT NOT NULL DEFAULT ''`},
+		{"settings", "route_private_addresses", `ALTER TABLE settings ADD COLUMN route_private_addresses TEXT NOT NULL DEFAULT '[]'`},
+		{"settings", "app_domain", `ALTER TABLE settings ADD COLUMN app_domain TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_digest", `ALTER TABLE route_tickets ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_slot_id", `ALTER TABLE route_tickets ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_digest", `ALTER TABLE route_sessions ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_slot_id", `ALTER TABLE route_sessions ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "pinned_digest", `ALTER TABLE route_tickets ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "pinned_digest", `ALTER TABLE route_sessions ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
+		{"route_endpoints", "source", `ALTER TABLE route_endpoints ADD COLUMN source TEXT NOT NULL DEFAULT 'operator'`},
+		{"route_endpoints", "source_ref", `ALTER TABLE route_endpoints ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''`},
+		{"route_endpoints", "name", `ALTER TABLE route_endpoints ADD COLUMN name TEXT NOT NULL DEFAULT ''`},
+		{"route_endpoints", "roles", `ALTER TABLE route_endpoints ADD COLUMN roles TEXT NOT NULL DEFAULT '[]'`},
+		{"route_endpoints", "state", `ALTER TABLE route_endpoints ADD COLUMN state TEXT NOT NULL DEFAULT 'available'`},
+		{"route_endpoints", "disabled", `ALTER TABLE route_endpoints ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`},
+		{"route_endpoints", "revision", `ALTER TABLE route_endpoints ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
+		{"route_endpoints", "updated_at", `ALTER TABLE route_endpoints ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
 		if err := tx.QueryRowContext(ctx,
@@ -277,6 +297,17 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, c.ddl); err != nil {
 			return fmt.Errorf("add %s.%s: %w", c.table, c.column, err)
 		}
+	}
+	// Endpoints that an older version registered.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE route_endpoints SET source_ref = id, name = id WHERE source_ref = '';
+		UPDATE route_endpoints SET updated_at = created_at WHERE updated_at = '';
+		CREATE UNIQUE INDEX IF NOT EXISTS route_endpoints_source ON route_endpoints (source, source_ref, name)
+			WHERE source_ref <> '';`); err != nil {
+		return fmt.Errorf("upgrade route_endpoints: %w", err)
+	}
+	if err := trackSettings(ctx, tx); err != nil {
+		return fmt.Errorf("upgrade settings: %w", err)
 	}
 	return nil
 }
@@ -364,6 +395,11 @@ func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
 	}
 	if err := putSettings(ctx, tx, seed.Settings); err != nil {
 		return false, fmt.Errorf("seed settings: %w", err)
+	}
+	if seed.Settings.FortName != "" {
+		if err := markSettingsSet(ctx, tx, domain.SettingFortName); err != nil {
+			return false, fmt.Errorf("seed settings: %w", err)
+		}
 	}
 	for _, g := range seed.Grants {
 		if err := ensureGrant(ctx, tx, g.PrincipalType, g.Principal, g.Role); err != nil {

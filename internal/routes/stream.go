@@ -81,6 +81,10 @@ func (l *streamListener) handle(c net.Conn) {
 			c.Close() //nolint:errcheck // denied
 			return
 		}
+		if run.target.unavailable {
+			c.Close() //nolint:errcheck // nothing to reach
+			return
+		}
 	} else {
 		c.SetReadDeadline(time.Now().Add(helloTimeout)) //nolint:errcheck // best effort
 		sni, protos, hello, err := peekSNI(c)
@@ -106,8 +110,8 @@ func (l *streamListener) handle(c net.Conn) {
 				break
 			}
 		}
-		if run == nil || run.target.waiting || !run.conns.allows(c.RemoteAddr()) {
-			c.Close() //nolint:errcheck // no route, no certificate or denied
+		if run == nil || run.target.waiting || !run.conns.allows(c.RemoteAddr()) || run.target.unavailable {
+			c.Close() //nolint:errcheck // no route, no certificate, denied or nothing to reach
 			return
 		}
 		client = &prefixConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), c)}

@@ -28,6 +28,9 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/discovery": {nil, &pylonv1.DiscoveryResponse{}},
 	"GET /api/services":  {nil, &pylonv1.ServiceList{}},
 
+	"GET /api/admin/settings":   {nil, &pylonv1.Settings{}},
+	"PATCH /api/admin/settings": {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
+
 	"POST /v1/routes":        {&pylonv1.CreateRouteRequest{}, &pylonv1.CreateRouteResponse{}},
 	"GET /v1/routes":         {nil, &pylonv1.ListRoutesResponse{}},
 	"GET /v1/routes/{id}":    {nil, &pylonv1.GetRouteResponse{}},
@@ -39,6 +42,13 @@ var typedEndpoints = map[string]bodies{
 	"GET /v1/network-policies/{name}":    {nil, &pylonv1.GetNetworkPolicyResponse{}},
 	"PATCH /v1/network-policies/{name}":  {&pylonv1.UpdateNetworkPolicyRequest{}, &pylonv1.UpdateNetworkPolicyResponse{}},
 	"DELETE /v1/network-policies/{name}": {nil, &pylonv1.DeleteNetworkPolicyResponse{}},
+
+	"POST /v1/endpoints":              {&pylonv1.CreateEndpointRequest{}, &pylonv1.CreateEndpointResponse{}},
+	"GET /v1/endpoints":               {nil, &pylonv1.ListEndpointsResponse{}},
+	"GET /v1/endpoints/{id}":          {nil, &pylonv1.GetEndpointResponse{}},
+	"PATCH /v1/endpoints/{id}":        {&pylonv1.UpdateEndpointRequest{}, &pylonv1.UpdateEndpointResponse{}},
+	"PUT /v1/endpoints/{id}/disabled": {&pylonv1.SetEndpointDisabledRequest{}, &pylonv1.SetEndpointDisabledResponse{}},
+	"DELETE /v1/endpoints/{id}":       {nil, &pylonv1.DeleteEndpointResponse{}},
 
 	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
 	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
@@ -75,8 +85,6 @@ var untypedEndpoints = map[string]string{
 	"GET /api/admin/services/{id}":    noAdminType,
 	"PUT /api/admin/services/{id}":    noAdminType,
 	"DELETE /api/admin/services/{id}": noAdminType,
-	"GET /api/admin/settings":         noAdminType,
-	"PATCH /api/admin/settings":       noAdminType,
 
 	"GET /api/theme":          noThemeType,
 	"GET /api/admin/theme":    noThemeType,
@@ -96,6 +104,8 @@ var untypedEndpoints = map[string]string{
 	"GET /api/admin/endpoints":         "body differs from pylon.v1 EndpointEntry",
 	"POST /api/admin/endpoints":        "body differs from pylon.v1 CreateEndpointRequest",
 	"DELETE /api/admin/endpoints/{id}": "no body",
+
+	"POST /v1/webhooks/nexus": "a Standard Webhooks envelope around nexus.v1 VmEvent, answered without a body",
 
 	"/.well-known/openid-configuration": oauthBody,
 	"/.well-known/jwks.json":            oauthBody,

@@ -30,6 +30,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/combine"
 	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
+	"github.com/Work-Fort/Pylon/internal/infra/nexus"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/localauth"
@@ -63,6 +64,7 @@ type runOptions struct {
 	mtlsCACert      string
 	mtlsSANSuffix   string
 	appOriginDomain string
+	appOriginFlag   string // the name appOriginDomain was given under
 	appSessionTTL   string
 	routeAddrs      string
 	bundleDir       string
@@ -75,6 +77,12 @@ type runOptions struct {
 	hiveCert        string
 	hiveKey         string
 	hiveCACert      string
+	nexusURLs       string
+	nexusCert       string
+	nexusKey        string
+	nexusCACert     string
+	nexusIdentities string
+	nexusSecretFile string
 	combineURL      string
 	combineCert     string
 	combineKey      string
@@ -87,27 +95,26 @@ type runOptions struct {
 const (
 	originFlag           = "app-origin-domain"
 	deprecatedOriginFlag = "games-domain"
+
+	importedOnce = "copied into the database if the setting was never set there, and ignored after that (see pylon settings)"
 )
 
 // resolveAppOriginDomain returns the app origin domain from, in this order, the
 // flags and then the environment or config file, each under the current name
-// before the deprecated one. It warns when the deprecated name is set.
-func resolveAppOriginDomain(flags *pflag.FlagSet) string {
-	if flags.Changed(deprecatedOriginFlag) || viper.GetString(deprecatedOriginFlag) != "" {
-		log.Warn("--games-domain (PYLON_GAMES_DOMAIN, games-domain) is deprecated; use --app-origin-domain (PYLON_APP_ORIGIN_DOMAIN, app-origin-domain)")
-	}
+// before the deprecated one. It also returns the name that gave it.
+func resolveAppOriginDomain(flags *pflag.FlagSet) (value, name string) {
 	names := []string{originFlag, deprecatedOriginFlag}
 	for _, name := range names {
 		if flags.Changed(name) {
-			return flags.Lookup(name).Value.String()
+			return flags.Lookup(name).Value.String(), name
 		}
 	}
 	for _, name := range names {
 		if v := viper.GetString(name); v != "" {
-			return v
+			return v, name
 		}
 	}
-	return ""
+	return "", originFlag
 }
 
 func NewCmd() *cobra.Command {
@@ -173,7 +180,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsKey, "mtls-key")
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
-			opts.appOriginDomain = resolveAppOriginDomain(cmd.Flags())
+			opts.appOriginDomain, opts.appOriginFlag = resolveAppOriginDomain(cmd.Flags())
 			fromViper(&opts.appSessionTTL, "app-session-ttl")
 			fromViper(&opts.routeAddrs, "route-private-addrs")
 			fromViper(&opts.bundleDir, "bundle-dir")
@@ -186,6 +193,12 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.hiveCert, "hive-cert")
 			fromViper(&opts.hiveKey, "hive-key")
 			fromViper(&opts.hiveCACert, "hive-ca-cert")
+			fromViper(&opts.nexusURLs, "nexus-urls")
+			fromViper(&opts.nexusCert, "nexus-cert")
+			fromViper(&opts.nexusKey, "nexus-key")
+			fromViper(&opts.nexusCACert, "nexus-ca-cert")
+			fromViper(&opts.nexusIdentities, "nexus-identities")
+			fromViper(&opts.nexusSecretFile, "nexus-webhook-secret-file")
 			fromViper(&opts.combineURL, "combine-url")
 			fromViper(&opts.combineCert, "combine-cert")
 			fromViper(&opts.combineKey, "combine-key")
@@ -223,7 +236,7 @@ func NewCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&opts.bind, "bind", "127.0.0.1", "Bind address")
 	cmd.Flags().IntVar(&opts.port, "port", 18000, "Listen port")
-	cmd.Flags().StringVar(&opts.fortName, "fort-name", "", "Optional fort display name advertised in discovery")
+	cmd.Flags().StringVar(&opts.fortName, "fort-name", "", "Deprecated one-time import of the fort_name setting, the display name advertised in discovery: "+importedOnce)
 	cmd.Flags().StringVar(&opts.oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (required without --local-auth)")
 	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope (required without --local-auth)")
 	cmd.Flags().StringVar(&opts.oidcAudiences, "oidc-audiences", "", "Comma-separated additional accepted OIDC JWT audiences")
@@ -234,7 +247,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
-	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
+	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
 	cmd.Flags().StringVar(&opts.routeSecretFile, "route-secret-file", "", "File with the secrets for getting route certificates, as lines of encryption_key=<32 bytes in base64> and internal_eab_hmac=<base64url> (empty: Pylon gets no certificates)")
@@ -245,7 +258,13 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveKey, "hive-key", "", "PEM client key presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveCACert, "hive-ca-cert", "", "Optional PEM CA certificate bundle for Hive")
-	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app, serves the files of apps on ticket routes and keeps their app state (required with --app-origin-domain)")
+	cmd.Flags().StringVar(&opts.nexusURLs, "nexus-urls", "", "Comma-separated Nexus https:// URLs, one per node, whose VM endpoints Pylon registers (empty disables)")
+	cmd.Flags().StringVar(&opts.nexusCert, "nexus-cert", "", "PEM client certificate presented to Nexus (required with --nexus-urls)")
+	cmd.Flags().StringVar(&opts.nexusKey, "nexus-key", "", "PEM client key presented to Nexus (required with --nexus-urls)")
+	cmd.Flags().StringVar(&opts.nexusCACert, "nexus-ca-cert", "", "Optional PEM CA certificate bundle for Nexus")
+	cmd.Flags().StringVar(&opts.nexusIdentities, "nexus-identities", "", "Comma-separated names in the client certificates of Nexus, the only callers that may write endpoints with source nexus and send VM events, on the mTLS listener")
+	cmd.Flags().StringVar(&opts.nexusSecretFile, "nexus-webhook-secret-file", "", "File with the signing secret (whsec_...) of Nexus's webhook subscription to POST /v1/webhooks/nexus (empty: no events, only the periodic listing)")
+	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app, serves the files of apps on ticket routes and keeps their app state (required with the app_domain setting)")
 	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineCACert, "combine-ca-cert", "", "Optional PEM CA certificate bundle for Combine")
@@ -261,7 +280,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.mtlsKey, "mtls-key", "", "PEM server key for the mTLS listener")
 	cmd.Flags().StringVar(&opts.mtlsCACert, "mtls-ca-cert", "", "PEM CA bundle that client certificates must chain to (alias --mtls-client-ca)")
 	cmd.Flags().StringVar(&opts.mtlsSANSuffix, "mtls-san-suffix", "", "Required DNS SAN suffix of client certificates, e.g. .agents.example.com (default: identify by common name)")
-	cmd.Flags().StringVar(&opts.appOriginDomain, originFlag, "", "Domain of its own for the origins of launched apps, unrelated to every other host of the fort, e.g. apps.example (empty disables)")
+	cmd.Flags().StringVar(&opts.appOriginDomain, originFlag, "", "Deprecated one-time import of the app_domain setting, a domain of its own for the origins of launched apps, unrelated to every other host of the fort, e.g. apps.example: "+importedOnce)
 	cmd.Flags().String(deprecatedOriginFlag, "", "Deprecated alias of --app-origin-domain")
 	if err := cmd.Flags().MarkHidden(deprecatedOriginFlag); err != nil {
 		panic(err) // the flag is defined above
@@ -301,7 +320,6 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 	seeded, err := store.Seed(ctx, domain.Seed{
 		Services: records,
 		Settings: domain.Settings{
-			FortName:     opts.fortName,
 			PollInterval: opts.pollInterval,
 			ProbeTimeout: opts.probeTimeout,
 		},
@@ -317,9 +335,119 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 	if seeded {
 		log.Info("seeded new database from startup configuration", "path", opts.dbPath, "services", len(records))
 	} else {
-		log.Info("using existing database; startup services and settings are ignored", "path", opts.dbPath)
+		log.Info("using existing database; --poll-interval and --probe-timeout are ignored", "path", opts.dbPath)
+		if len(records) > 0 {
+			log.Warn("PYLON_SERVICES (or services in the config file) is ignored: services are kept in the database; change them with /api/admin/services")
+		}
 	}
 	return nil
+}
+
+// flagSetting is a setting given with a deprecated startup flag, or the
+// environment variable or config key of that name.
+type flagSetting struct {
+	name domain.SettingName
+	flag string
+}
+
+// startSettings are the settings to start with: the stored ones, and those of
+// flags where the database never had a value.
+type startSettings struct {
+	domain.Settings
+	seeded bool          // the database has content
+	given  []flagSetting // by flags
+	// imports are the settings of flags that the database takes.
+	imports map[domain.SettingName]string
+}
+
+// readSettings works out the settings to start with. It changes nothing.
+func readSettings(ctx context.Context, store domain.SettingsStore, opts runOptions) (startSettings, error) {
+	s := startSettings{seeded: true, imports: map[domain.SettingName]string{}}
+	var err error
+	s.Settings, err = store.GetSettings(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		s.seeded = false
+	} else if err != nil {
+		return s, fmt.Errorf("read settings: %w", err)
+	}
+	set, err := store.SettingsSet(ctx)
+	if err != nil {
+		return s, fmt.Errorf("read settings: %w", err)
+	}
+	give := func(name domain.SettingName, flag string, given bool, use func()) {
+		if !given {
+			return
+		}
+		s.given = append(s.given, flagSetting{name, flag})
+		if !set[name] {
+			s.imports[name] = flag
+			use()
+		}
+	}
+	give(domain.SettingFortName, "fort-name", strings.TrimSpace(opts.fortName) != "",
+		func() { s.FortName = strings.TrimSpace(opts.fortName) })
+	addresses := config.ParseCSV(opts.routeAddrs)
+	give(domain.SettingRoutePrivateAddresses, "route-private-addrs", len(addresses) > 0,
+		func() { s.RoutePrivateAddresses = addresses })
+	give(domain.SettingAppDomain, opts.appOriginFlag, opts.appOriginDomain != "",
+		func() { s.AppDomain = opts.appOriginDomain })
+	return s, nil
+}
+
+// importSettings stores the settings that flags bring, and warns once about
+// each flag that is set.
+func importSettings(ctx context.Context, store domain.SettingsStore, s startSettings) error {
+	names := make([]domain.SettingName, len(s.given))
+	for i, g := range s.given {
+		names[i] = g.name
+	}
+	imported, err := store.ImportSettings(ctx, s.Settings, names...)
+	if err != nil {
+		return fmt.Errorf("import settings: %w", err)
+	}
+	for _, g := range s.given {
+		what := "is deprecated and ignored: the setting is kept in the database"
+		if slices.Contains(imported, g.name) {
+			what = "is deprecated: imported it into the database, and later starts ignore it"
+		}
+		log.Warn("--"+g.flag+" "+what+"; change "+string(g.name)+" with PATCH /api/admin/settings or pylon settings set", "setting", g.name)
+	}
+	return nil
+}
+
+// noAppDomain says why this Pylon can't have an app domain, or "".
+func noAppDomain(opts runOptions) string {
+	switch {
+	case opts.localAppPort != 0:
+		return "with --local-app-port, apps are at localhost"
+	case opts.combineURL == "":
+		return "it needs an access check for apps: start Pylon with --combine-url"
+	}
+	return ""
+}
+
+// startAppDomain returns the app domain to start with. A flag that brings a
+// bad one stops the start. A stored one that no longer fits the startup options
+// turns launching apps off instead, so that the API can still change it.
+func startAppDomain(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, s startSettings, opts runOptions, issuerURL string) (string, error) {
+	if s.AppDomain == "" {
+		return "", nil
+	}
+	if s.seeded {
+		services = nil // ignored
+	}
+	err := checkAppOrigins(ctx, store, services, s.AppDomain, false, issuerURL)
+	if reason := noAppDomain(opts); err == nil && reason != "" {
+		err = fmt.Errorf("app_domain %q can't be used: %s", s.AppDomain, reason)
+	}
+	if err == nil {
+		return s.AppDomain, nil
+	}
+	if flag := s.imports[domain.SettingAppDomain]; flag != "" {
+		return "", fmt.Errorf("--%s: %w", flag, err)
+	}
+	log.Error("launching apps is off: the stored app_domain can't be used; change it with PATCH /api/admin/settings or pylon settings set", "err", err)
+	return "", nil
 }
 
 // importBootstrapAdmins turns the --bootstrap-admin entries into super_admin
@@ -415,6 +543,40 @@ func projectAccess(ctx context.Context, opts runOptions, admins []domain.Princip
 	return nil, nil
 }
 
+// nexusSources says which client certificates stand for Nexus.
+func nexusSources(opts runOptions) map[string]string {
+	sources := map[string]string{}
+	for _, name := range config.ParseCSV(opts.nexusIdentities) {
+		sources[name] = domain.SourceNexus
+	}
+	return sources
+}
+
+// newFollower returns what keeps reg in step with the VMs of Nexus, or nil
+// without --nexus-urls.
+func newFollower(opts runOptions, reg *routes.Registry) (*nexus.Follower, error) {
+	urls := config.ParseCSV(opts.nexusURLs)
+	if len(urls) == 0 {
+		if opts.nexusCert+opts.nexusKey+opts.nexusCACert+opts.nexusSecretFile != "" {
+			log.Warn("Nexus options are set but --nexus-urls is not; VM endpoints are not followed")
+		}
+		return nil, nil
+	}
+	if opts.nexusSecretFile != "" && len(nexusSources(opts)) == 0 {
+		return nil, errors.New("--nexus-webhook-secret-file needs --nexus-identities: events are accepted only from Nexus's certificate")
+	}
+	f, err := nexus.New(nexus.Config{
+		URLs: urls, CertFile: opts.nexusCert, KeyFile: opts.nexusKey, CACertFile: opts.nexusCACert,
+		WebhookSecretFile: opts.nexusSecretFile,
+	}, func(ctx context.Context, rep domain.EndpointReport) error {
+		return reg.SyncEndpoints(ctx, domain.SourceNexus, rep)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--nexus-urls: %w", err)
+	}
+	return f, nil
+}
+
 // newBuilds returns the client that asks Combine about app builds, or nil
 // without --combine-url.
 func newBuilds(opts runOptions) (*combine.Client, error) {
@@ -507,8 +669,8 @@ func ownPorts(opts runOptions) []uint32 {
 }
 
 // checkAppOrigins checks the origins of apps, if there are any, against every
-// URL the fort is configured with, including the startup services, which a
-// seeded database ignores.
+// URL the fort is configured with: the issuer, the stored services and the given
+// startup services.
 func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain string, local bool, issuerURL string) error {
 	if originDomain == "" && !local {
 		return nil
@@ -529,7 +691,7 @@ func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []
 	}
 	urls = withoutBlank(urls)
 	if err := applaunch.CheckDomain(originDomain, urls); err != nil {
-		return fmt.Errorf("--app-origin-domain %q %w", originDomain, err)
+		return fmt.Errorf("app_domain %q %w", originDomain, err)
 	}
 	return nil
 }
@@ -547,18 +709,16 @@ func withoutBlank(urls []string) []string {
 	return slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
 }
 
-// newTickets returns nil, which refuses ticket routes, when appDomain is
-// empty and local is nil. checkAppOrigins has checked them.
+// newTickets returns nil, which refuses ticket routes for good, when builds is
+// nil. Without appDomain and local, they are off until appDomain is set.
+// checkAppOrigins has checked both.
 func newTickets(store domain.RouteTicketStore, builds *combine.Client, appDomain string, local *routes.LocalOrigins, sessionTTL string) (*routes.Tickets, error) {
-	if appDomain == "" && local == nil {
+	if builds == nil {
 		return nil, nil
 	}
 	ttl, err := time.ParseDuration(sessionTTL)
 	if err != nil || ttl < time.Second {
 		return nil, fmt.Errorf("--app-session-ttl %q must be a duration of at least 1s, such as 12h", sessionTTL)
-	}
-	if builds == nil {
-		return nil, errors.New("--app-origin-domain needs an access check for apps: set --combine-url")
 	}
 	return routes.NewTickets(routes.TicketConfig{
 		Domain: appDomain, Local: local, Store: store, Access: routes.BuildAccess{Apps: builds}, Files: builds, State: builds, SessionTTL: ttl,
@@ -600,7 +760,7 @@ func newIssuer(ctx context.Context, store domain.CertificateStore, binds routes.
 		}
 		ip := ap.Addr().Unmap()
 		if !ip.IsLoopback() && !slices.ContainsFunc(binds.Private, func(p net.IP) bool { return p.Equal(ip.AsSlice()) }) {
-			return nil, nil, fmt.Errorf("--route-challenge-addrs: %s is neither a loopback address nor in --route-private-addrs", ip)
+			return nil, nil, fmt.Errorf("--route-challenge-addrs: %s is neither a loopback address nor in the route_private_addresses setting", ip)
 		}
 		if slices.Contains(ownPorts(opts), uint32(ap.Port())) {
 			return nil, nil, fmt.Errorf("--route-challenge-addrs: port %d is already the port of another listener of Pylon", ap.Port())
@@ -699,14 +859,35 @@ func run(opts runOptions) error {
 			local = nil
 		}
 	}
-	if err := checkAppOrigins(daemonCtx, store, services, opts.appOriginDomain, local != nil, auth.discovery.IssuerURL); err != nil {
+	if local != nil {
+		if err := checkAppOrigins(daemonCtx, store, services, "", true, auth.discovery.IssuerURL); err != nil {
+			return err
+		}
+	}
+	settings, err := readSettings(daemonCtx, store, opts)
+	if err != nil {
 		return err
 	}
-	tickets, err := newTickets(store, builds, opts.appOriginDomain, local, opts.appSessionTTL)
+	binds, err := routes.NewBinds(settings.RoutePrivateAddresses)
+	if err != nil {
+		if flag := settings.imports[domain.SettingRoutePrivateAddresses]; flag != "" {
+			return fmt.Errorf("--%s: %w", flag, err)
+		}
+		return fmt.Errorf("stored route_private_addresses: %w", err)
+	}
+	settings.RoutePrivateAddresses = binds.Strings()
+	appDomain, err := startAppDomain(daemonCtx, store, services, settings, opts, auth.discovery.IssuerURL)
+	if err != nil {
+		return err
+	}
+	tickets, err := newTickets(store, builds, appDomain, local, opts.appSessionTTL)
 	if err != nil {
 		return err
 	}
 	if err := seedStore(daemonCtx, store, services, opts); err != nil {
+		return err
+	}
+	if err := importSettings(daemonCtx, store, settings); err != nil {
 		return err
 	}
 
@@ -715,9 +896,11 @@ func run(opts runOptions) error {
 	}
 
 	registry := pylonDaemon.NewRegistry(prober, nil)
+	registry.SetHostedProber(prober.WithoutRedirects())
 	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
 	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
+	admin.IssuerURL, admin.NoAppDomain = auth.discovery.IssuerURL, noAppDomain(opts)
 	if opts.localAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.
 		admin.CheckServiceURLs = checkLocalURLs
@@ -731,10 +914,6 @@ func run(opts runOptions) error {
 		}
 	}
 
-	binds, err := routes.NewBinds(config.ParseCSV(opts.routeAddrs))
-	if err != nil {
-		return fmt.Errorf("--route-private-addrs: %w", err)
-	}
 	if err := importNetworkPolicies(daemonCtx, store, opts.routePolicies); err != nil {
 		return err
 	}
@@ -757,6 +936,10 @@ func run(opts runOptions) error {
 
 		Certificates:   routes.CertDir(opts.routeCertDir),
 		ChallengeAddrs: challenges,
+
+		// No Roles: Hive can't say yet which roles a person holds, so nobody
+		// passes a route that requires one.
+		EndpointsChanged: admin.EndpointsChanged,
 	}
 	if issuer != nil {
 		routeConfig.Issued = issuer
@@ -779,6 +962,11 @@ func run(opts runOptions) error {
 			<-issuing
 		}()
 	}
+	admin.Reconfigure = routeRegistry.Reconfigure
+	follower, err := newFollower(opts, routeRegistry)
+	if err != nil {
+		return err
+	}
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,
@@ -792,6 +980,13 @@ func run(opts runOptions) error {
 		DB:        store,
 		Routes:    routeRegistry,
 		Projects:  projects,
+		Sources:   nexusSources(opts),
+	}
+	if follower != nil {
+		if opts.nexusSecretFile != "" {
+			serverConfig.VMEvents = follower
+		}
+		go follower.Run(daemonCtx)
 	}
 	if teams, ok := projects.(*hive.Directory); ok {
 		serverConfig.Teams = teams
@@ -840,15 +1035,11 @@ func run(opts runOptions) error {
 		serve = append(serve, func(s *http.Server) error { return pylonDaemon.ServeMetrics(s, metricsLn) })
 	}
 
-	if opts.appOriginDomain != "" {
-		for _, s := range servers {
-			s.Handler = pylonDaemon.RefuseAppHosts(opts.appOriginDomain, s.Handler)
-		}
-	}
-
-	if local != nil {
-		for _, s := range servers {
+	for _, s := range servers {
+		if local != nil {
 			s.Handler = pylonDaemon.RefuseLocalApps(local.PublicPort, s.Handler)
+		} else {
+			s.Handler = pylonDaemon.RefuseAppHosts(routeRegistry.AppDomain, s.Handler)
 		}
 	}
 

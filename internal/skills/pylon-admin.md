@@ -58,10 +58,36 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicatio
 
 ## 3. Settings (`operator`)
 
-`GET /api/admin/settings` -> `{"fort_name":"...","poll_interval":"10s","probe_timeout":"5s"}`.
+Bodies are `pylon.v1` `Settings` and `PatchSettingsRequest` (settings.proto). They live in the database; the flags of
+the same settings are deprecated one-time imports (`pylon skills show pylon-daemon`, section 3).
 
-`PATCH /api/admin/settings` with any subset of those fields; durations must be positive Go durations. Applied live
-(poll loop and `/api/discovery` fort name), and they win over startup flags from then on.
+| Setting | Meaning |
+|---|---|
+| `fort_name` | Display name in `/api/discovery`. May be empty. |
+| `poll_interval`, `probe_timeout` | Positive Go durations, such as `10s`. |
+| `route_private_addresses` | Private IP addresses of this host that route listeners may bind besides loopback. Empty: loopback only. |
+| `app_domain` | Domain of the hosts of `ticket` routes, such as `apps.example`. Empty turns launching apps off. Needs `--combine-url`, must be on another site than the issuer and every service, and can't be set with `--local-app-port`. |
+
+`GET /api/admin/settings` -> `{"fort_name":"...","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.20.0.5"],"app_domain":"apps.example"}`,
+without the empty ones.
+
+`PATCH /api/admin/settings` with any subset; the answer is all settings after the change. An absent field is unchanged.
+The address list is replaced as a whole and wrapped in a message: `{"route_private_addresses":{"addresses":["10.20.0.5"]}}`,
+and `{"route_private_addresses":{}}` empties it. If any value isn't valid, the answer is `400` and nothing changes.
+
+Changes apply at once, without a restart. A change of `route_private_addresses` or `app_domain` checks the stored routes
+again: a route on an address that is no longer approved, or on a host outside the domain, stops serving and gets status
+`failed` with the reason, and serves again once it fits.
+
+The same with the CLI, which prints `key=value` lines:
+
+```sh
+export PYLON_URL=http://127.0.0.1:18000   # the default
+export PYLON_TOKEN=...                    # or --token-file; or --cert, --key and --ca-cert at the mTLS listener
+pylon settings get                        # or: pylon settings get app_domain
+pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
+pylon settings set app_domain ""
+```
 
 ## 4. Fort theme
 

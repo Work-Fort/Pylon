@@ -19,6 +19,7 @@ import (
 // poll interval and probe timeout can all be changed while it runs.
 type Registry struct {
 	prober domain.Prober
+	hosted domain.Prober // for targets with a ProjectID
 
 	// trigger and reset wake the poll loop; both hold at most one signal.
 	trigger chan struct{}
@@ -68,6 +69,7 @@ type ServiceStatus struct {
 func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry {
 	r := &Registry{
 		prober:       prober,
+		hosted:       prober,
 		trigger:      make(chan struct{}, 1),
 		reset:        make(chan struct{}, 1),
 		entries:      map[string]domain.ServiceEntry{},
@@ -102,7 +104,7 @@ func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 	manifests := make(map[string]domain.HealthManifest, len(next))
 	for _, t := range next {
 		old, ok := previous[t.ID]
-		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL {
+		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL || old.ProjectID != t.ProjectID {
 			continue
 		}
 		m, hasManifest := r.lastManifest[t.ID]
@@ -136,6 +138,10 @@ func (r *Registry) SetProbeTimeout(d time.Duration) {
 	defer r.mu.Unlock()
 	r.probeTimeout = d
 }
+
+// SetHostedProber sets what probes hosted services, by default the same as for
+// the others. Call it before Start.
+func (r *Registry) SetHostedProber(p domain.Prober) { r.hosted = p }
 
 // SetProbeObserver sets the observer of cached probes. Call it before Start.
 func (r *Registry) SetProbeObserver(o ProbeObserver) {
@@ -180,8 +186,9 @@ func (r *Registry) ServiceStatuses() []ServiceStatus {
 }
 
 // serviceLabel names t for metrics: its advertised name, else its ID.
+// Hosted services pick their own names, so they always go by ID.
 func serviceLabel(t domain.ServiceTarget, e domain.ServiceEntry) string {
-	if e.Name != "" {
+	if e.Name != "" && t.ProjectID == "" {
 		return e.Name
 	}
 	return t.ID
@@ -214,13 +221,25 @@ func signalOnce(ch chan struct{}) {
 }
 
 // Services returns a snapshot of the current service list, in target order.
+// A hosted service with the name or route of a fort-wide one is left out:
+// clients tell services apart by these, and would send it what is meant for
+// the other.
 func (r *Registry) Services() []domain.ServiceEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	names, paths := map[string]bool{}, map[string]bool{}
+	for _, t := range r.targets {
+		if e, ok := r.entries[t.ID]; ok && t.ProjectID == "" {
+			names[e.Name], paths[e.Route] = true, true
+		}
+	}
 	out := make([]domain.ServiceEntry, 0, len(r.targets))
 	for _, t := range r.targets {
 		if e, ok := r.entries[t.ID]; ok {
+			if t.ProjectID != "" && (names[e.Name] || paths[e.Route]) {
+				continue
+			}
 			e.NotificationSounds = maps.Clone(e.NotificationSounds)
 			e.Capabilities = slices.Clone(e.Capabilities)
 			e.CapabilityBasePaths = maps.Clone(e.CapabilityBasePaths)
@@ -242,19 +261,22 @@ func probeAddress(t domain.ServiceTarget) string {
 }
 
 // timedProbe is probe that also reports how long it took.
-func (r *Registry) timedProbe(ctx context.Context, address string, timeout time.Duration) (domain.ProbeResult, time.Duration) {
+func (r *Registry) timedProbe(ctx context.Context, target domain.ServiceTarget, timeout time.Duration) (domain.ProbeResult, time.Duration) {
 	start := time.Now()
-	res := r.probe(ctx, address, timeout)
+	res := r.probe(ctx, target, timeout)
 	return res, time.Since(start)
 }
 
-func (r *Registry) probe(ctx context.Context, address string, timeout time.Duration) domain.ProbeResult {
+func (r *Registry) probe(ctx context.Context, target domain.ServiceTarget, timeout time.Duration) domain.ProbeResult {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	return r.prober.Probe(ctx, address)
+	if target.ProjectID != "" {
+		return r.hosted.Probe(ctx, probeAddress(target))
+	}
+	return r.prober.Probe(ctx, probeAddress(target))
 }
 
 // Poll probes all services concurrently and updates the cache.
@@ -269,10 +291,10 @@ func (r *Registry) Poll(ctx context.Context) {
 	var wg sync.WaitGroup
 	for i, target := range targets {
 		wg.Add(1)
-		go func(i int, address string) {
+		go func() {
 			defer wg.Done()
-			results[i], durations[i] = r.timedProbe(ctx, address, timeout)
-		}(i, probeAddress(target))
+			results[i], durations[i] = r.timedProbe(ctx, target, timeout)
+		}()
 	}
 	wg.Wait()
 
@@ -311,7 +333,7 @@ func (r *Registry) ProbeTarget(ctx context.Context, target domain.ServiceTarget)
 	r.mu.RLock()
 	timeout := r.probeTimeout
 	r.mu.RUnlock()
-	return r.probe(ctx, probeAddress(target), timeout)
+	return r.probe(ctx, target, timeout)
 }
 
 // PollTarget probes a single target and caches the result, as Poll does for
@@ -321,7 +343,7 @@ func (r *Registry) PollTarget(ctx context.Context, target domain.ServiceTarget) 
 	r.mu.RLock()
 	timeout := r.probeTimeout
 	r.mu.RUnlock()
-	res, d := r.timedProbe(ctx, probeAddress(target), timeout)
+	res, d := r.timedProbe(ctx, target, timeout)
 
 	r.mu.Lock()
 	var probes []observed
@@ -397,6 +419,7 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 		NotificationSounds:  maps.Clone(manifest.NotificationSounds),
 		Capabilities:        slices.Clone(manifest.Capabilities),
 		CapabilityBasePaths: maps.Clone(manifest.CapabilityBasePaths),
+		ProjectID:           t.ProjectID,
 	}
 }
 

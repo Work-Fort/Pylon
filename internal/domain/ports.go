@@ -27,7 +27,14 @@ type ServiceStore interface {
 // SettingsStore persists runtime settings.
 type SettingsStore interface {
 	GetSettings(ctx context.Context) (Settings, error)
-	PutSettings(ctx context.Context, s Settings) error
+	// PutSettings replaces the settings. set names those that the caller chose
+	// a value for, also an empty one: ImportSettings leaves them alone.
+	PutSettings(ctx context.Context, s Settings, set ...SettingName) error
+	// SettingsSet returns the settings that have ever been set.
+	SettingsSet(ctx context.Context) (map[SettingName]bool, error)
+	// ImportSettings copies the named settings from s, except those that have
+	// ever been set, and returns the ones it copied.
+	ImportSettings(ctx context.Context, s Settings, names ...SettingName) ([]SettingName, error)
 }
 
 // ThemeStore persists the fort-wide theme payload. The payload is an opaque
@@ -137,13 +144,18 @@ type RouteStore interface {
 	// DeleteRoute returns ErrNotFound for an unknown ID.
 	DeleteRoute(ctx context.Context, id string) error
 
+	// ListEndpoints returns every endpoint, newest first.
 	ListEndpoints(ctx context.Context) ([]Endpoint, error)
 	// GetEndpoint returns ErrNotFound for an unknown ID.
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
-	// CreateEndpoint returns ErrConflict when the ID is taken.
+	// CreateEndpoint returns ErrConflict when the ID, or the source, source_ref
+	// and name, are taken.
 	CreateEndpoint(ctx context.Context, e Endpoint) error
-	// DeleteEndpoint returns ErrNotFound for an unknown ID and ErrConflict
-	// while a route names it.
+	// UpdateEndpoint stores the URL, roles, state, disabled, revision and update
+	// time of e. It returns ErrNotFound for an unknown ID.
+	UpdateEndpoint(ctx context.Context, e Endpoint) error
+	// DeleteEndpoint returns ErrNotFound for an unknown ID. Routes that name
+	// the endpoint stay.
 	DeleteEndpoint(ctx context.Context, id string) error
 
 	// ListNetworkPolicies returns every network policy, newest first.

@@ -39,6 +39,11 @@ type ServerConfig struct {
 	// Projects says whose projects a caller may manage routes of. Without it
 	// only operators can. Optional.
 	Projects domain.ProjectAccess
+	// Sources maps the name in a client certificate to the endpoint source
+	// that the caller stands for. Optional.
+	Sources map[string]string
+	// VMEvents takes the lifecycle webhooks of Nexus. Optional.
+	VMEvents VMEvents
 	// Teams is reported by the GET /v1/health hive_directory check. Optional.
 	Teams TeamSync
 	// Combine is reported by the GET /v1/health combine check. Optional.
@@ -79,7 +84,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 		fortName = cfg.Admin.FortName
 		cfg.Admin.register(mux)
 		if cfg.Routes != nil {
-			cfg.Admin.registerRoutes(mux, cfg.Routes, cfg.Projects)
+			cfg.Admin.registerRoutes(mux, cfg)
 		}
 	}
 
@@ -90,10 +95,14 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal
-	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
-	if cfg.Routes != nil && cfg.Routes.LaunchEnabled() {
-		mux.HandleFunc("POST /api/apps/launch", handleAppLaunch(cfg.Routes))
-		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Routes))
+	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects))
+	if cfg.Routes != nil {
+		mux.HandleFunc("POST /api/apps/launch", whileLaunching(cfg.Routes, handleAppLaunch(cfg.Routes)))
+		mux.HandleFunc("POST "+deprecatedLaunchPath, whileLaunching(cfg.Routes, handleDeprecatedLaunch(cfg.Routes)))
+	}
+
+	if cfg.VMEvents != nil {
+		mux.HandleFunc("POST /v1/webhooks/nexus", handleVMEvent(cfg.VMEvents, cfg.Sources))
 	}
 
 	if cfg.Routes != nil && cfg.Routes.ChecksBrowsers() {
@@ -104,17 +113,29 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	return mux
 }
 
-// RefuseAppHosts answers 404 to requests for appDomain and every host under
-// it, and passes the rest to next. Pages of apps run code Pylon doesn't trust,
-// so their hosts must not reach Pylon's own API.
-func RefuseAppHosts(appDomain string, next http.Handler) http.Handler {
+// whileLaunching answers 404 while this Pylon can't open apps.
+func whileLaunching(apps *routes.Registry, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if apps.AppDomain() == "" {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// RefuseAppHosts answers 404 to requests for the current app domain and every
+// host under it, and passes the rest to next. Without a domain it passes
+// everything. Pages of apps run code Pylon doesn't trust, so their hosts must
+// not reach Pylon's own API.
+func RefuseAppHosts(appDomain func() string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
 		host = strings.TrimSuffix(host, ".")
-		if host == appDomain || strings.HasSuffix(host, "."+appDomain) {
+		if d := appDomain(); d != "" && (host == d || strings.HasSuffix(host, "."+d)) {
 			http.NotFound(w, r)
 			return
 		}
@@ -128,7 +149,7 @@ func RefuseAppHosts(appDomain string, next http.Handler) http.Handler {
 // writes and upgrades of unknown origin.
 func RefuseLocalApps(publicPort uint32, next http.Handler) http.Handler {
 	port := strconv.Itoa(int(publicPort))
-	return RefuseAppHosts(routes.LocalDomain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return RefuseAppHosts(func() string { return routes.LocalDomain }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		safe := r.Header.Get("Upgrade") == "" &&
 			(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions)
 		for _, origin := range r.Header.Values("Origin") {
