@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# pylon-build: the image Pylon's checks run in as jobs (docs/build-image.md).
+# It holds the toolchain mise.toml pins, mise itself, a C compiler for
+# `go test -race`, and git. No source, no module cache, no secrets: the job
+# brings the checkout. Build context: the repository root.
+# Tag: images/pylon-build/tag.
+#
+# A job's steps may inherit only PATH and HOME from the image, so the tools and
+# their settings are found through those two alone.
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+ARG TARGETARCH
+ARG MISE_VERSION=2026.12.16
+# From the release's SHASUMS256.txt (mise-v${MISE_VERSION}-linux-{x64,arm64}).
+ARG MISE_SHA256_AMD64=18b1203efc742337a38bac69d0ad0e083ac1209c1f0f5ba63d69cce79d5cc3c5
+ARG MISE_SHA256_ARM64=2080b1cbac90a3a6304233138ef5387229c03da188a063cc1aa3ff02b532ce2f
+
+ENV HOME=/home/builder \
+    LANG=C.UTF-8 \
+    PATH=/home/builder/.local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The checkout may belong to another user than the one running the checks;
+# safe.directory keeps git, and Go's VCS stamping, reading it.
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    useradd -m -u 1000 -s /bin/bash builder; \
+    git config --system --add safe.directory '*'
+
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64; sum="${MISE_SHA256_AMD64}" ;; \
+      arm64) arch=arm64; sum="${MISE_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /usr/local/bin/mise \
+      "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${arch}"; \
+    echo "${sum}  /usr/local/bin/mise" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/mise
+
+# The global config trusts any checkout path and carries the same tools as
+# mise.toml, so the shims also work outside the checkout. HOME is writable for
+# every user, so that the checks run under any user ID.
+COPY images/pylon-build/mise-settings.toml /home/builder/.config/mise/config.toml
+COPY mise.toml /home/builder/.config/mise/conf.d/pylon.toml
+RUN set -eu; \
+    cd "${HOME}"; \
+    mise install; \
+    mise reshim; \
+    go version; golangci-lint version; gcc --version; \
+    rm -rf "${HOME}/.cache"; \
+    mkdir -p "${HOME}/go"; \
+    chown -R builder:builder "${HOME}"; \
+    chmod -R a+rwX "${HOME}"
+
+# No USER: the checkout must be writable whoever owns it. The checks don't need
+# root; run with --user to do without it.
+WORKDIR /home/builder
+CMD ["bash"]

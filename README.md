@@ -7,6 +7,7 @@ checks their health, and serves routes and launched apps.
 - Built-in guides: `pylon skills list`, then `pylon skills show <name>`
 - HTTP contract: [docs/http-status-codes.md](docs/http-status-codes.md)
 - Go client: [client/go](client/go/README.md)
+- Build image for running the checks as jobs: [docs/build-image.md](docs/build-image.md)
 
 ## Runtime settings
 
