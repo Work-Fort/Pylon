@@ -137,13 +137,13 @@ func newFixture(t *testing.T) *fixture {
 		f.store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep", ProjectID: "prj", URL: backend.URL}),
 		f.store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_other", ProjectID: "other", URL: backend.URL}),
 		f.store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_tcp", ProjectID: "prj", URL: "tcp://" + strings.TrimPrefix(backend.URL, "http://")}),
-		f.store.PutCertificateSettings(ctx, domain.CertificateSettings{
+		putSettings(ctx, f.store, domain.CertificateSettings{
 			InternalDirectory: f.ca.directory, InternalKeyID: eabKeyID, PublicNamesPerWeek: 2}),
 		f.store.AddInternalSuffix(ctx, "internal.test"),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "internal.test", Public: true}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "public.test", Public: true}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "plain.test"}),
-		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "other", Suffix: "app.internal.test"}),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "internal.test", Sources: []string{"internal", "public"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "public.test", Sources: []string{"internal", "public"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "plain.test", Sources: []string{"internal"}}, nil),
+		f.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "other", Suffix: "app.internal.test", Sources: []string{"internal"}}, nil),
 		second(routes.ImportNetworkPolicies(ctx, f.store, "local=127.0.0.0/8")),
 	} {
 		if err != nil {
@@ -515,7 +515,7 @@ func TestPublicCertificates(t *testing.T) {
 	f.stop()
 	f.ca.client, f.ca.dns = public.client, public.dns
 	settings := domain.CertificateSettings{PublicEnabled: true, PublicDirectory: public.directory, PublicNamesPerWeek: 2}
-	if err := f.store.PutCertificateSettings(ctx, settings); err != nil {
+	if err := putSettings(ctx, f.store, settings); err != nil {
 		t.Fatal(err)
 	}
 	f.start()
@@ -526,7 +526,7 @@ func TestPublicCertificates(t *testing.T) {
 
 	// A running Pylon follows the setting at the next attempt.
 	settings.PublicDNSProvider = "test"
-	if err := f.store.PutCertificateSettings(ctx, settings); err != nil {
+	if err := putSettings(ctx, f.store, settings); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.add(16 * time.Minute)
@@ -546,7 +546,7 @@ func TestPublicCertificates(t *testing.T) {
 	f.refuse(f.httpsRoute("three.public.test", "public"), http.StatusTooManyRequests, "name_quota_exceeded", "route.listener.match.host")
 
 	// Turning them off refuses new routes and leaves the others.
-	if err := f.store.PutCertificateSettings(ctx, domain.CertificateSettings{PublicDirectory: public.directory, PublicNamesPerWeek: 2}); err != nil {
+	if err := putSettings(ctx, f.store, domain.CertificateSettings{PublicDirectory: public.directory, PublicNamesPerWeek: 2}); err != nil {
 		t.Fatal(err)
 	}
 	f.touch()
@@ -774,4 +774,13 @@ func TestFailedChangeIsRepeated(t *testing.T) {
 	await(2, func(int) {})
 	cancel()
 	<-done
+}
+
+// putSettings replaces the certificate settings, without the checks of the API.
+func putSettings(ctx context.Context, store domain.Store, s domain.CertificateSettings) error {
+	_, err := store.UpdateCertificateSettings(ctx, func(cur *domain.CertificateSettings) error {
+		*cur = s
+		return nil
+	})
+	return err
 }

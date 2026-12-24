@@ -93,6 +93,9 @@ type Caller struct {
 	Project func(projectID string) bool
 	// Open is the grant that open access needs.
 	Open bool
+	// SuperAdmin may loosen what keeps host names from public certificates and
+	// projects from each other's names.
+	SuperAdmin bool
 	// Source is the endpoint source the caller's identity stands for, if any.
 	// Operators stand for domain.SourceOperator without it.
 	Source string

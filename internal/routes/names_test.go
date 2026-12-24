@@ -30,14 +30,17 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 	}{
 		"grant removed": {"internal", func(s domain.Store) error { return s.DeleteHostGrant(ctx, "prj", "in.test") }},
 		"public grant removed": {"public", func(s domain.Store) error {
-			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test"})
+			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal"}}, nil)
+		}},
+		"public only": {"internal", func(s domain.Store) error {
+			return s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"public"}}, nil)
 		}},
 		"suffix now internal": {"public", func(s domain.Store) error { return s.AddInternalSuffix(ctx, "out.test") }},
 		"public turned off": {"public", func(s domain.Store) error {
-			return s.PutCertificateSettings(ctx, domain.CertificateSettings{PublicNamesPerWeek: 5})
+			return putSettings(ctx, s, domain.CertificateSettings{PublicNamesPerWeek: 5})
 		}},
 		"no new names": {"public", func(s domain.Store) error {
-			return s.PutCertificateSettings(ctx, domain.CertificateSettings{PublicEnabled: true})
+			return putSettings(ctx, s, domain.CertificateSettings{PublicEnabled: true})
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -46,10 +49,10 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 			defer g.Close()
 			addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 			for _, err := range []error{
-				store.PutCertificateSettings(ctx, settings),
+				putSettings(ctx, store, settings),
 				store.AddInternalSuffix(ctx, "in.test"),
-				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test"}),
-				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Public: true}),
+				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}, nil),
+				store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "out.test", Sources: []string{"internal", "public"}}, nil),
 			} {
 				if err != nil {
 					t.Fatal(err)
@@ -272,7 +275,7 @@ func TestCheckHTTPNames(t *testing.T) {
 	addEndpoint(t, store, "ep_o", "other", "http://127.0.0.1:1")
 	turn := func(on bool) {
 		t.Helper()
-		if err := store.PutCertificateSettings(ctx, domain.CertificateSettings{CheckHTTPNames: on}); err != nil {
+		if err := putSettings(ctx, store, domain.CertificateSettings{CheckHTTPNames: on}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -281,7 +284,7 @@ func TestCheckHTTPNames(t *testing.T) {
 	// Off by default.
 	r := mustCreate(t, g, endpointRoute(port, "old.test"))
 	turn(true)
-	if err := g.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test"}); err != nil {
+	if err := g.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test", Sources: []string{"internal"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.Refresh(ctx); err != nil {
@@ -346,4 +349,13 @@ func TestCheckHTTPNames(t *testing.T) {
 	if err := update(toHost("new.test"), nil); err != nil {
 		t.Errorf("another host, turned off: %v", err)
 	}
+}
+
+// putSettings replaces the certificate settings, without the checks of the API.
+func putSettings(ctx context.Context, store domain.Store, s domain.CertificateSettings) error {
+	_, err := store.UpdateCertificateSettings(ctx, func(cur *domain.CertificateSettings) error {
+		*cur = s
+		return nil
+	})
+	return err
 }

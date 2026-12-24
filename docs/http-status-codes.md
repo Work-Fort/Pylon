@@ -535,8 +535,8 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme` | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*` | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*`, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.

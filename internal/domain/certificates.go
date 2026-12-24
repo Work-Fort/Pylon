@@ -3,6 +3,9 @@ package domain
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -39,6 +42,12 @@ type CertificateSettings struct {
 	// CheckHTTPNames also limits plain http routes to granted host names. Off,
 	// only https and tls routes are.
 	CheckHTTPNames bool
+
+	// Revision starts at 1 and increases with every change. The store sets it.
+	Revision int64
+	// UpdatedAt is when the settings last changed, or zero when that isn't
+	// known. The store sets it.
+	UpdatedAt time.Time
 }
 
 // HostGrant lets a project use a host name suffix: that name itself and every
@@ -46,8 +55,47 @@ type CertificateSettings struct {
 type HostGrant struct {
 	ProjectID string
 	Suffix    string
-	// Public also allows public certificates for these names.
-	Public bool
+	// Sources are the certificate sources allowed for these names, sorted:
+	// CertificateInternal, CertificatePublic or both.
+	Sources []string
+}
+
+// UnderSuffix reports whether host is suffix or a name below it.
+func UnderSuffix(host, suffix string) bool {
+	return host == suffix || strings.HasSuffix(host, "."+suffix)
+}
+
+// ExposedNamesError reports that names would stop being internal while a grant
+// allows public certificates for them.
+type ExposedNamesError struct {
+	Suffix string    // the internal suffix
+	Grant  HostGrant // the first such grant
+}
+
+func (e *ExposedNamesError) Error() string {
+	return fmt.Sprintf("project %s may use public certificates under %s", e.Grant.ProjectID, e.Suffix)
+}
+
+// CheckInternalSuffixRemoval returns an ExposedNamesError when a grant with
+// CertificatePublic covers a name that only suffix keeps internal. Public CAs
+// publish every name they certify, and that can't be undone. internal may
+// include suffix.
+func CheckInternalSuffixRemoval(suffix string, internal []string, grants []HostGrant) error {
+	for _, g := range grants {
+		if !slices.Contains(g.Sources, CertificatePublic) {
+			continue
+		}
+		both := g.Suffix // the names under both are those under the longer one
+		if UnderSuffix(suffix, g.Suffix) {
+			both = suffix
+		} else if !UnderSuffix(g.Suffix, suffix) {
+			continue
+		}
+		if !slices.ContainsFunc(internal, func(s string) bool { return s != suffix && UnderSuffix(both, s) }) {
+			return &ExposedNamesError{Suffix: suffix, Grant: g}
+		}
+	}
+	return nil
 }
 
 // RouteCertificate is the stored certificate of one host name, and how its
@@ -107,19 +155,28 @@ type CertificateState struct {
 // each project may use.
 type HostNameStore interface {
 	GetCertificateSettings(ctx context.Context) (CertificateSettings, error)
-	PutCertificateSettings(ctx context.Context, s CertificateSettings) error
+	// UpdateCertificateSettings stores what change makes of the current settings
+	// and returns the result. Nothing else writes them meanwhile. An error of
+	// change is returned as is and leaves them alone, and so does a change that
+	// changes nothing. change must not use the store.
+	UpdateCertificateSettings(ctx context.Context, change func(*CertificateSettings) error) (CertificateSettings, error)
 
 	// ListInternalSuffixes returns the suffixes whose names never go to a
 	// public CA, sorted.
 	ListInternalSuffixes(ctx context.Context) ([]string, error)
 	AddInternalSuffix(ctx context.Context, suffix string) error
-	// DeleteInternalSuffix returns ErrNotFound for an unknown suffix.
+	// DeleteInternalSuffix returns ErrNotFound for an unknown suffix, and the
+	// error of CheckInternalSuffixRemoval, removing nothing, if there is one.
+	// Nothing else writes suffixes or grants meanwhile.
 	DeleteInternalSuffix(ctx context.Context, suffix string) error
 
 	// ListHostGrants returns every grant by project and suffix.
 	ListHostGrants(ctx context.Context) ([]HostGrant, error)
-	// PutHostGrant adds a grant or changes its Public.
-	PutHostGrant(ctx context.Context, g HostGrant) error
+	// PutHostGrant adds a grant or replaces its Sources. Unless check is nil, it
+	// gets the Sources stored now, none for a new grant, and nothing else writes
+	// them meanwhile. An error of check is returned as is and stores nothing.
+	// check must not use the store.
+	PutHostGrant(ctx context.Context, g HostGrant, check func(stored []string) error) error
 	// DeleteHostGrant returns ErrNotFound for an unknown grant.
 	DeleteHostGrant(ctx context.Context, projectID, suffix string) error
 }

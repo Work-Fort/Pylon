@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -45,10 +44,6 @@ func IsHostSuffix(s string) bool { return hostName.MatchString(s) && len(s) <= 2
 func terminates(l *pylonv1.Listener) bool {
 	return l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS ||
 		l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_TERMINATE
-}
-
-func underSuffix(host, suffix string) bool {
-	return host == suffix || strings.HasSuffix(host, "."+suffix)
 }
 
 // nameRules says which host names projects may use, and with which
@@ -89,26 +84,30 @@ func (n nameRules) check(r *pylonv1.Route) *Error {
 	refuse := func(field, format string, args ...any) *Error {
 		return &Error{Code: CodeNameNotAllowed, Message: fmt.Sprintf(format, args...), Field: field}
 	}
-	granted, public := false, false
+	granted := false
+	var sources []string
 	for _, g := range n.grants {
-		if g.ProjectID == r.GetProjectId() && underSuffix(host, g.Suffix) {
-			granted, public = true, public || g.Public
+		if g.ProjectID == r.GetProjectId() && domain.UnderSuffix(host, g.Suffix) {
+			granted, sources = true, append(sources, g.Sources...)
 		}
 	}
 	if !granted {
 		return refuse(hostField, "This project may not use the host name %s.", host)
 	}
-	internal := slices.ContainsFunc(n.internal, func(s string) bool { return underSuffix(host, s) })
+	internal := slices.ContainsFunc(n.internal, func(s string) bool { return domain.UnderSuffix(host, s) })
 	switch l.GetCertificate().GetSource() {
 	case domain.CertificateInternal:
-		if !internal {
+		switch {
+		case !internal:
 			return refuse(certSourceField, "%s isn't an internal name, so the internal certificate authority can't certify it.", host)
+		case !slices.Contains(sources, domain.CertificateInternal):
+			return refuse(certSourceField, "This project may not use internal certificates for %s.", host)
 		}
 	case domain.CertificatePublic:
 		switch {
 		case internal:
 			return refuse(certSourceField, "%s is an internal name. Public certificate authorities publish every name they certify, so it can't have a public certificate.", host)
-		case !public:
+		case !slices.Contains(sources, domain.CertificatePublic):
 			return refuse(certSourceField, "This project may not use public certificates for %s.", host)
 		}
 	}

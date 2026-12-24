@@ -25,13 +25,15 @@ const maxRouteBody = 64 << 10
 
 var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// registerRoutes adds the pylon.v1 route, network policy and endpoint APIs.
+// registerRoutes adds the pylon.v1 route, network policy, endpoint and
+// certificate settings APIs.
 // Callers manage the routes of the projects their Hive teams own, and list
 // those projects' endpoints. Operators manage all routes, and only they see or
-// change network policies. An endpoint is changed only by its source, which is
-// the operators for those registered by hand; operators also turn any endpoint
-// off. Setting open access needs super_admin, the explicit grant the contract
-// asks for.
+// change network policies, host name grants and certificate settings. An
+// endpoint is changed only by its source, which is the operators for those
+// registered by hand; operators also turn any endpoint off. Setting open access
+// needs super_admin, the explicit grant the contract asks for, and so does
+// loosening the rules for host names and certificates.
 func (a *Admin) registerRoutes(mux *http.ServeMux, cfg ServerConfig) {
 	h := &routeAPI{admin: a, reg: cfg.Routes, projects: cfg.Projects, sources: cfg.Sources}
 
@@ -53,6 +55,15 @@ func (a *Admin) registerRoutes(mux *http.ServeMux, cfg ServerConfig) {
 	mux.HandleFunc("PATCH /v1/endpoints/{id}", h.as(h.updateEntry))
 	mux.HandleFunc("PUT /v1/endpoints/{id}/disabled", h.as(h.disableEntry))
 	mux.HandleFunc("DELETE /v1/endpoints/{id}", h.as(h.deleteEntry))
+
+	mux.HandleFunc("GET /v1/host-suffix-grants", h.as(h.listHostGrants))
+	mux.HandleFunc("PUT /v1/host-suffix-grants/{project_id}/{suffix}", h.as(h.putHostGrant))
+	mux.HandleFunc("DELETE /v1/host-suffix-grants/{project_id}/{suffix}", h.as(h.deleteHostGrant))
+	mux.HandleFunc("GET /v1/internal-suffixes", h.as(h.listInternalSuffixes))
+	mux.HandleFunc("PUT /v1/internal-suffixes/{suffix}", h.as(h.addInternalSuffix))
+	mux.HandleFunc("DELETE /v1/internal-suffixes/{suffix}", h.as(h.deleteInternalSuffix))
+	mux.HandleFunc("GET /v1/certificate-settings", h.as(h.getCertificateSettings))
+	mux.HandleFunc("PATCH /v1/certificate-settings", h.as(h.updateCertificateSettings))
 
 	// The older API of the endpoints operators register by hand.
 	mux.HandleFunc("GET /api/admin/endpoints", h.as(h.listEndpoints))
@@ -77,9 +88,10 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 			return
 		}
 		next(w, r, routes.Caller{
-			Source:   sourceOf(claims, h.sources),
-			Operator: role >= domain.RoleOperator,
-			Open:     role >= domain.RoleSuperAdmin,
+			Source:     sourceOf(claims, h.sources),
+			Operator:   role >= domain.RoleOperator,
+			Open:       role >= domain.RoleSuperAdmin,
+			SuperAdmin: role >= domain.RoleSuperAdmin,
 			Project: func(id string) bool {
 				return h.projects != nil && h.projects.AllowsProject(claims, id)
 			},

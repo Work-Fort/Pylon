@@ -240,7 +240,34 @@ Grant the hosts in use before turning it on, or their projects can't create thos
    pylon route-certs settings --check-http-names
    ```
 
-These settings are in the database. Change them on the Pylon host, as the user of the daemon, which follows within 30 seconds:
+These settings are in the database. Change them through the API, which implements `pylon.v1` certificate_settings.proto for operators only (403 `forbidden` for anyone else; some changes need `super_admin`, see below) and applies changes at once, without a restart, to stored routes too:
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /v1/host-suffix-grants?project_id=&limit=&page_token=` | | `grants`, by project and suffix (50 per page, at most 200), and `next_page_token` if there are more. |
+| `PUT /v1/host-suffix-grants/{project_id}/{suffix}` | `{"sources":["internal","public"]}` | The grant. Replaces the sources of one that exists; `["public"]` allows only public certificates. |
+| `DELETE /v1/host-suffix-grants/{project_id}/{suffix}` | | `{}`, or 404 `not_found`. |
+| `GET /v1/internal-suffixes?limit=&page_token=` | | `suffixes`, sorted, in pages like the grants. |
+| `PUT /v1/internal-suffixes/{suffix}` | | The suffix, also if it was marked already. |
+| `DELETE /v1/internal-suffixes/{suffix}` | | `{}`, or 404 `not_found`. 422 `invalid_route` with field `suffix` while it protects names from public certificates, see below. |
+| `GET /v1/certificate-settings` | | `settings` with their `revision` and `updated_at`. Empty, false and zero fields are left out. |
+| `PATCH /v1/certificate-settings` | `{"base_revision":"1","public_names_per_week":5}` | The settings. Fields left out stay as they are. `base_revision` must be the current revision; otherwise, also when it's missing, 409 `stale_revision`. |
+
+The settings are `internal_directory_url`, `internal_eab_key_id`, `public_enabled`, `public_directory_url`, `public_dns_provider`, `public_dns_zone_id`, `public_names_per_week` and `check_http_names`. Values that aren't valid get 422 `invalid_route` with the `field`. The API never takes or shows secrets: they stay in the secret file.
+
+Changes that loosen the rules need `super_admin`. An operator gets 403 `forbidden` for them, and nothing in the request is applied:
+
+- turning `public_enabled` on, or `check_http_names` off
+- raising `public_names_per_week`
+- changing `public_directory_url`, `internal_directory_url`, `public_dns_provider` or `public_dns_zone_id`
+- a grant with `public`, unless the stored grant has it already
+- removing an internal suffix
+
+Repeating a stored value isn't a change. Everything else needs only `operator`.
+
+An internal suffix can't be removed, not by a super admin or with `pylon route-certs internal remove` either, while a grant with `public` covers names under it that no other internal suffix covers: public CAs publish every name they certify, and that can't be undone. This holds with public certificates turned off too. Take `public` away from the grant first.
+
+Or change them on the Pylon host, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply, except that whoever can write the database needs no role. `grant add` always allows internal certificates; only the API can grant `public` alone:
 
 ```sh
 pylon route-certs settings --internal-directory https://ca.example.com/acme/pylon/directory --internal-eab-key-id KEY_ID
