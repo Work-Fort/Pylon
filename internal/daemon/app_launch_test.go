@@ -70,6 +70,7 @@ func (m projectMembers) AllowsProject(c domain.Claims, project string) bool {
 // ticket and an authenticated route to a service.
 type launchFixture struct {
 	cfg                             daemon.ServerConfig
+	state                           *fakeAppState
 	port                            uint32
 	appRoute, serviceRoute, private string // route IDs
 }
@@ -82,7 +83,8 @@ func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	f := launchFixture{cfg: daemon.ServerConfig{
+	state := &fakeAppState{}
+	f := launchFixture{state: state, cfg: daemon.ServerConfig{
 		Registry: daemon.NewRegistry(&fakeProber{}, nil),
 		Validator: tokens{
 			"alice": {Subject: "sub-1", Username: "alice"},
@@ -96,7 +98,7 @@ func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 		return f
 	}
 
-	tickets, err := routes.NewTickets(routes.TicketConfig{Domain: "apps.example", Store: store, Access: access, Files: noFiles{}})
+	tickets, err := routes.NewTickets(routes.TicketConfig{Domain: "apps.example", Store: store, Access: access, Files: noFiles{}, State: state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +280,7 @@ func TestLaunchErrors(t *testing.T) {
 		`{"route_id":"` + strings.Repeat("x", 257) + `"}`,
 		strings.Replace(launchBody, "0b84", "0B84", 1),
 		strings.Replace(launchBody, "0b84", "", 1),
+		strings.Replace(launchBody, "{", `{"slot_id":"`+strings.Repeat("x", 257)+`",`, 1),
 	} {
 		wantLaunchError(t, postLaunch(h, "alice", body), 400, "invalid_request")
 	}
@@ -306,6 +309,7 @@ func TestLaunchErrors(t *testing.T) {
 		{"unknown build, not a member", "bob", strings.Replace(launchBody, launchDigest, otherDigest, 1), 404, "no_access"},
 		{"test build, not a member", "bob", strings.Replace(launchBody, launchDigest, testDigest, 1), 404, "no_access"},
 		{"build of a service", "alice", `{"route_id":"` + f.serviceRoute + `","digest":"` + otherDigest + `"}`, 400, "invalid_request"},
+		{"slot of a service", "alice", `{"route_id":"` + f.serviceRoute + `","slot_id":"slot-1"}`, 400, "invalid_request"},
 		{"visible route without tickets", "alice", `{"route_id":"` + f.private + `"}`, 400, "invalid_request"},
 		{"hidden route without tickets", "bob", `{"route_id":"` + f.private + `"}`, 404, "no_access"},
 	} {

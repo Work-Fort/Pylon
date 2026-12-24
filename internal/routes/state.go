@@ -188,7 +188,7 @@ func (c *stateCall) load() {
 
 func (c *stateCall) begin() {
 	var in combinev1.BeginAppStateWriteRequest
-	if !c.read(&in, maxStateIndex) || !c.owns(in.GetGrant()) {
+	if !c.read(&in, maxStateIndex) || !c.ownsWrite(in.GetGrant()) {
 		return
 	}
 	if len(in.GetFiles()) > maxStateFiles {
@@ -214,7 +214,7 @@ func (c *stateCall) begin() {
 
 func (c *stateCall) complete(writeID string) {
 	var in combinev1.CompleteAppStateWriteRequest
-	if !c.read(&in, maxStateBody) || !c.owns(in.GetGrant()) {
+	if !c.read(&in, maxStateBody) || !c.ownsWrite(in.GetGrant()) {
 		return
 	}
 	if in.GetWriteId() != "" && in.GetWriteId() != writeID {
@@ -291,8 +291,7 @@ func (c *stateCall) read(in proto.Message, limit int64) bool {
 }
 
 // owns refuses a request that names anything but the session's own grant. The
-// page may leave out the grant, or any part of it. Naming the slot it loaded
-// protects it when another tab has opened another slot since.
+// page may leave out the grant, or any part of it; see ownsWrite for writes.
 func (c *stateCall) owns(named *combinev1.AppStateGrant) bool {
 	same := func(named, own string) bool { return named == "" || named == own }
 	b, own := named.GetBuild(), c.grant.GetBuild()
@@ -303,6 +302,17 @@ func (c *stateCall) owns(named *combinev1.AppStateGrant) bool {
 	}
 	writeStateNotFound(c.w)
 	return false
+}
+
+// ownsWrite is owns for a write, which must name the slot. All tabs share the
+// session, so a tab whose slot another launch has replaced would otherwise
+// write into the new one. Uploads belong to a write that was begun this way.
+func (c *stateCall) ownsWrite(named *combinev1.AppStateGrant) bool {
+	if named.GetSlotId() == "" {
+		writeStateNotFound(c.w)
+		return false
+	}
+	return c.owns(named)
 }
 
 // grantHeader returns the headers of a file request.

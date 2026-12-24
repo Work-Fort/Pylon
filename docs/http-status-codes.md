@@ -183,6 +183,11 @@ either with `route_id` alone, or with `project_id` and `app_id`, which stand for
 the project's `ticket` route to that static bundle app. Without such a route the
 answer is `no_access`. `digest` is optional: empty, or the digest of the route's
 bundle, opens the live build. Any other digest opens a [test build](#test-builds).
+`slot_id` is optional too: it names the one [app state](#app-state-browser--pylon--combine)
+slot the app loads and writes. Without it the app has no app state. Naming a slot
+gives no access to it: Combine checks on every call that it is the user's and of
+the build, so a launch with a wrong slot succeeds and its app state calls get
+`404 not_found`.
 
 The launch URL is `/.well-known/workfort/app-launch/` on the route's own fixed
 host, the same for every user and every build, with a ticket in its fragment.
@@ -208,7 +213,7 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
-| 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, a digest for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
+| 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, too long `slot_id`, a digest or slot for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
 | 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
 | 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served. Also any `digest` but the route's from a user who isn't a member of the project's team, whether that build exists or not |
 | 409 | `build_not_available` | The build can't be opened any more. For a member of the project's team, also a `digest` that names no build of the app |
@@ -262,7 +267,7 @@ origin Pylon itself serves, and never forwards:
 | Request | Answer |
 |---------|--------|
 | `GET /.well-known/workfort/app-launch/` | The launch page. It takes the ticket out of the URL fragment, redeems it, then shows the app in a frame |
-| `POST /.well-known/workfort/app-launch/redeem` | `RedeemAppTicketRequest` → `200` `RedeemAppTicketResponse` (`workfort.pylon.v1`, `app_access.proto`). With an empty ticket (`{}`, a reload) it gives the same answer for the live session |
+| `POST /.well-known/workfort/app-launch/redeem` | `RedeemAppTicketRequest` → `200` `RedeemAppTicketResponse` (`workfort.pylon.v1`, `app_access.proto`). With an empty ticket (`{}`, a reload) it gives the same answer for the live session. `slot_id` is the app state slot of the session, empty without one |
 
 On a single computer, a browser without a live session for the app must pass a
 [check](browser-check.md) first. A redeem with a valid ticket then answers `428`
@@ -367,10 +372,13 @@ Combine (`--combine-url`), and no others:
 | `POST writes/{write_id}/complete` | `CompleteAppStateWriteRequest` → `CompleteAppStateWriteResponse` |
 
 Pylon fills in `grant` from what it stored at launch: user, project, app, build,
-slot and host. Leave it out, or send parts of it to be sure of them: a value that
-differs gets `404 not_found`. Name the `slot_id` of the loaded snapshot in every
-write, because another tab may have opened another slot since, and the session
-cookie is shared by all tabs.
+slot and host. A part of it that the page sends must be the same, or the answer is
+`404 not_found`. `POST writes` and `POST writes/{write_id}/complete` must send
+`grant.slot_id`, the `slot_id` that the page got when it redeemed its ticket; other
+calls and parts may leave it out. All tabs share the session cookie, so opening the
+app with another slot moves every open tab to the new session, and this keeps the
+writes of an older tab out of the new slot. An upload belongs to the write that was
+begun with the slot.
 
 Every request needs a live session and an `Origin` of exactly this host. Browsers
 send no `Origin` with a `GET` to the same origin; `Sec-Fetch-Site: same-origin`
@@ -386,14 +394,12 @@ the same `idempotency_key`. Pylon itself answers:
 | 400 | `invalid_request` | Malformed body, or more than one session cookie |
 | 401 | `session_expired` | No live session: open the app again |
 | 403 | `invalid_request` | The request isn't from exactly this origin |
-| 404 | `not_found` | The app was opened without a slot or is a service, app state is off in Combine, the route serves another build now, the request names another grant, or there is no such call |
+| 404 | `not_found` | The app was opened without a slot or is a service, app state is off in Combine, the route serves another build now, the request names another grant, a write names no slot, or there is no such call |
 | 405 | `invalid_request` | Wrong method |
 | 413 | `too_large` | More than 256 files or 32 MiB in one write |
 | 429 | `too_many_requests` | More than 600 requests at once, or 10 a second after that, for one user, slot and build; see `retry_after_seconds` |
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | Combine can't be reached, refuses Pylon itself, or gave an answer Pylon doesn't know; the detail is logged |
-
-The launch API can't name a slot yet: `CreateAppLaunchRequest` has no field for it.
 
 ## Pylon health
 

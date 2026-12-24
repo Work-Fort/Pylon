@@ -42,13 +42,18 @@ func handleAppLaunch(apps *routes.Registry) http.HandlerFunc {
 			writeLaunchError(w, http.StatusBadRequest, "invalid_request", "digest must be empty or 64 lowercase hex characters.")
 			return
 		}
+		if len(req.GetSlotId()) > maxLaunchID {
+			writeLaunchError(w, http.StatusBadRequest, "invalid_request", "slot_id must have at most 256 bytes.")
+			return
+		}
 
+		state := routes.WithAppState(req.GetSlotId())
 		var launch routes.Launch
 		var err error
 		if byRoute {
-			launch, err = apps.Launch(r.Context(), user, req.GetRouteId(), req.GetDigest())
+			launch, err = apps.Launch(r.Context(), user, req.GetRouteId(), req.GetDigest(), state)
 		} else {
-			launch, err = apps.LaunchApp(r.Context(), user, req.GetProjectId(), req.GetAppId(), req.GetDigest())
+			launch, err = apps.LaunchApp(r.Context(), user, req.GetProjectId(), req.GetAppId(), req.GetDigest(), state)
 		}
 		if err != nil {
 			writeLaunchFailure(w, err)
@@ -122,6 +127,8 @@ func writeLaunchFailure(w http.ResponseWriter, err error) {
 		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "This route can't be launched, because its access mode isn't ticket.")
 	case errors.Is(err, routes.ErrUnexpectedDigest):
 		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "digest must be empty for a route to a service endpoint.")
+	case errors.Is(err, routes.ErrUnexpectedSlot):
+		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "slot_id must be empty for a route to a service endpoint.")
 	case errors.Is(err, routes.ErrBuildGone):
 		writeLaunchError(w, http.StatusConflict, "build_not_available", "This build can't be opened any more.")
 	case errors.Is(err, domain.ErrUnreachable):
