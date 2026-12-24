@@ -5,17 +5,17 @@ import "time"
 
 // ServiceRecord is a service catalog entry persisted in the runtime store.
 type ServiceRecord struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	URL          string    `json:"url"`
-	ProbeURL     string    `json:"probe_url"`
-	HealthPath   string    `json:"health_path"`
-	Label        string    `json:"label"`
-	Route        string    `json:"route"`
-	Display      string    `json:"display"`
-	CommandsPath string    `json:"commands_path,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string
+	Name         string
+	URL          string
+	ProbeURL     string
+	HealthPath   string
+	Label        string
+	Route        string
+	Display      string
+	CommandsPath string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Target converts the record into a probe target.

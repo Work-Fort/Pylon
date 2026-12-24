@@ -320,7 +320,7 @@ func TestAdmin_LockoutGuardAfterBootstrapImport(t *testing.T) {
 		t.Fatalf("import = %v, %v", ok, err)
 	}
 	policy := f.call(t, "super", "GET", "/api/admin/policy/grants", "", http.StatusOK)
-	if got := policy["bootstrap_admins"].([]any); len(got) != 0 {
+	if got, present := policy["bootstrap_admins"]; present {
 		t.Errorf("bootstrap_admins = %v, want none", got)
 	}
 	var id string

@@ -28,6 +28,22 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/discovery": {nil, &pylonv1.DiscoveryResponse{}},
 	"GET /api/services":  {nil, &pylonv1.ServiceList{}},
 
+	"GET /v1/health": {nil, &pylonv1.PylonHealth{}},
+
+	"GET /api/admin/services":        {nil, &pylonv1.ListServiceRecordsResponse{}},
+	"POST /api/admin/services":       {&pylonv1.ServiceSpec{}, &pylonv1.ServiceRecord{}},
+	"POST /api/admin/services/probe": {&pylonv1.ProbeServiceRequest{}, &pylonv1.ProbeServiceResponse{}},
+	"GET /api/admin/services/{id}":   {nil, &pylonv1.ServiceRecord{}},
+	"PUT /api/admin/services/{id}":   {&pylonv1.ServiceSpec{}, &pylonv1.ServiceRecord{}},
+
+	"GET /api/admin/policy/grants":                  {nil, &pylonv1.ListPolicyGrantsResponse{}},
+	"POST /api/admin/policy/grants":                 {&pylonv1.CreatePolicyGrantRequest{}, &pylonv1.PolicyGrant{}},
+	"GET /api/admin/policy/groups":                  {nil, &pylonv1.ListPolicyGroupMembersResponse{}},
+	"POST /api/admin/policy/groups/{group}/members": {&pylonv1.AddPolicyGroupMemberRequest{}, &pylonv1.PolicyGroupMember{}},
+
+	"GET /api/admin/endpoints":  {nil, &pylonv1.ListAdminEndpointsResponse{}},
+	"POST /api/admin/endpoints": {&pylonv1.AdminEndpoint{}, &pylonv1.AdminEndpoint{}},
+
 	"GET /api/admin/settings":   {nil, &pylonv1.Settings{}},
 	"PATCH /api/admin/settings": {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
 
@@ -65,7 +81,7 @@ var typedEndpoints = map[string]bodies{
 }
 
 const (
-	noAdminType  = "admin API: Proto has no type yet"
+	noContent    = "no body"
 	noThemeType  = "theme: stored and served as opaque JSON, which common.v1 ThemePayload would restrict"
 	oauthBody    = "local sign-in: the body is defined by OAuth 2.0 and OpenID Connect"
 	notJSON      = "not JSON"
@@ -76,15 +92,9 @@ const (
 // untypedEndpoints is the allowlist of endpoints without a Proto type, with
 // the reason. Give a new endpoint a Proto type rather than an entry here.
 var untypedEndpoints = map[string]string{
-	"GET /v1/health": "health report: Proto has no type yet",
-	"GET /metrics":   notJSON,
+	"GET /metrics": notJSON,
 
-	"GET /api/admin/services":         noAdminType,
-	"POST /api/admin/services":        noAdminType,
-	"POST /api/admin/services/probe":  noAdminType,
-	"GET /api/admin/services/{id}":    noAdminType,
-	"PUT /api/admin/services/{id}":    noAdminType,
-	"DELETE /api/admin/services/{id}": noAdminType,
+	"DELETE /api/admin/services/{id}": noContent,
 
 	"GET /api/theme":          noThemeType,
 	"GET /api/admin/theme":    noThemeType,
@@ -92,18 +102,10 @@ var untypedEndpoints = map[string]string{
 	"DELETE /api/admin/theme": noThemeType,
 
 	"/api/admin/policy/":                                          superNoMatch,
-	"GET /api/admin/policy/grants":                                noAdminType,
-	"POST /api/admin/policy/grants":                               noAdminType,
-	"DELETE /api/admin/policy/grants/{id}":                        noAdminType,
-	"GET /api/admin/policy/groups":                                noAdminType,
-	"POST /api/admin/policy/groups/{group}/members":               noAdminType,
-	"DELETE /api/admin/policy/groups/{group}/members/{principal}": noAdminType,
+	"DELETE /api/admin/policy/grants/{id}":                        noContent,
+	"DELETE /api/admin/policy/groups/{group}/members/{principal}": noContent,
 
-	// pylon.v1 EndpointEntry has another shape (endpoint_id, and an address in
-	// place of url), so today's callers couldn't be read with it.
-	"GET /api/admin/endpoints":         "body differs from pylon.v1 EndpointEntry",
-	"POST /api/admin/endpoints":        "body differs from pylon.v1 CreateEndpointRequest",
-	"DELETE /api/admin/endpoints/{id}": "no body",
+	"DELETE /api/admin/endpoints/{id}": noContent,
 
 	"POST /v1/webhooks/nexus": "a Standard Webhooks envelope around nexus.v1 VmEvent, answered without a body",
 

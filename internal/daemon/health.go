@@ -3,11 +3,11 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"time"
 
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -50,28 +50,6 @@ const (
 	SeverityError   = "error"
 )
 
-// CheckResult is the outcome of one health check.
-type CheckResult struct {
-	Name     string `json:"name"`
-	Severity string `json:"severity"`
-	Message  string `json:"message,omitempty"`
-}
-
-// ServiceSummary counts the probed services. Their state never affects
-// Pylon's own health.
-type ServiceSummary struct {
-	Total     int `json:"total"`
-	Connected int `json:"connected"`
-}
-
-// HealthReport is the body of GET /v1/health.
-type HealthReport struct {
-	Status   string          `json:"status"`
-	Version  string          `json:"version,omitempty"`
-	Checks   []CheckResult   `json:"checks"`
-	Services *ServiceSummary `json:"services,omitempty"`
-}
-
 // Health computes Pylon's own health on every request.
 type Health struct {
 	version  string
@@ -89,21 +67,21 @@ func NewHealth(version string, db Pinger, registry *Registry) *Health {
 }
 
 // Report runs every check.
-func (h *Health) Report(ctx context.Context) HealthReport {
-	report := HealthReport{Status: HealthHealthy, Version: h.version, Checks: []CheckResult{}}
+func (h *Health) Report(ctx context.Context) *pylonv1.PylonHealth {
+	report := &pylonv1.PylonHealth{Status: HealthHealthy, Version: optional(h.version)}
 	if h.db != nil {
 		report.Checks = append(report.Checks, h.checkDatabase(ctx))
 	}
 	if h.registry != nil {
 		report.Checks = append(report.Checks, h.checkProber())
-		summary := ServiceSummary{}
+		summary := &pylonv1.PylonServiceCounts{}
 		for _, s := range h.registry.ServiceStatuses() {
 			summary.Total++
 			if s.Connected {
 				summary.Connected++
 			}
 		}
-		report.Services = &summary
+		report.Services = summary
 	}
 	if h.teams != nil {
 		report.Checks = append(report.Checks, h.checkTeams())
@@ -124,23 +102,27 @@ func (h *Health) Report(ctx context.Context) HealthReport {
 	return report
 }
 
-func (h *Health) checkDatabase(ctx context.Context) CheckResult {
+func healthCheck(name, severity, message string) *pylonv1.PylonHealthCheck {
+	return &pylonv1.PylonHealthCheck{Name: name, Severity: severity, Message: optional(validText(message))}
+}
+
+func (h *Health) checkDatabase(ctx context.Context) *pylonv1.PylonHealthCheck {
 	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
 	if err := h.db.Ping(ctx); err != nil {
 		// The endpoint is unauthenticated: log the detail, report a summary.
 		log.Warn("health check: database ping failed", "err", err)
-		return CheckResult{Name: "database", Severity: SeverityError, Message: "ping failed"}
+		return healthCheck("database", SeverityError, "ping failed")
 	}
-	return CheckResult{Name: "database", Severity: SeverityOK}
+	return healthCheck("database", SeverityOK, "")
 }
 
 // checkProber reports the poll loop degraded when the last completed poll is
 // older than twice the interval plus the probe timeout.
-func (h *Health) checkProber() CheckResult {
+func (h *Health) checkProber() *pylonv1.PylonHealthCheck {
 	st := h.registry.PollStatus()
 	if st.Started.IsZero() {
-		return CheckResult{Name: "prober", Severity: SeverityOK, Message: "poll loop starting"}
+		return healthCheck("prober", SeverityOK, "poll loop starting")
 	}
 	since := st.LastPoll
 	if since.IsZero() {
@@ -153,49 +135,49 @@ func (h *Health) checkProber() CheckResult {
 	}
 	if age > limit {
 		msg := fmt.Sprintf("no poll completed for %s (interval %s)", age.Round(time.Second), st.Interval)
-		return CheckResult{Name: "prober", Severity: SeverityWarning, Message: msg}
+		return healthCheck("prober", SeverityWarning, msg)
 	}
 	if st.LastPoll.IsZero() {
-		return CheckResult{Name: "prober", Severity: SeverityOK, Message: "first poll in progress"}
+		return healthCheck("prober", SeverityOK, "first poll in progress")
 	}
-	return CheckResult{Name: "prober", Severity: SeverityOK, Message: fmt.Sprintf("last poll %s ago", age.Round(time.Second))}
+	return healthCheck("prober", SeverityOK, fmt.Sprintf("last poll %s ago", age.Round(time.Second)))
 }
 
 // checkTeams reports a failing sync as a warning while the last copy still
 // counts, and as an error once nobody has project access through it.
-func (h *Health) checkTeams() CheckResult {
+func (h *Health) checkTeams() *pylonv1.PylonHealthCheck {
 	st := h.teams.SyncStatus()
-	c := CheckResult{Name: "hive_directory", Severity: SeverityOK}
+	severity, message := SeverityOK, ""
 	age := h.now().Sub(st.LastSync).Round(time.Second)
 	switch {
 	case st.LastSync.IsZero():
-		c.Severity, c.Message = SeverityError, "not synced yet"
+		severity, message = SeverityError, "not synced yet"
 	case !st.Fresh:
-		c.Severity, c.Message = SeverityError, fmt.Sprintf("last copy is stale (%s old)", age)
+		severity, message = SeverityError, fmt.Sprintf("last copy is stale (%s old)", age)
 	case st.Failure != "":
-		c.Severity, c.Message = SeverityWarning, fmt.Sprintf("last copy is %s old", age)
+		severity, message = SeverityWarning, fmt.Sprintf("last copy is %s old", age)
 	default:
-		c.Message = fmt.Sprintf("last sync %s ago", age)
+		message = fmt.Sprintf("last sync %s ago", age)
 	}
 	if st.Failure != "" {
-		c.Message = fmt.Sprintf("sync failing: %s; %s", st.Failure, c.Message)
+		message = fmt.Sprintf("sync failing: %s; %s", st.Failure, message)
 	}
-	return c
+	return healthCheck("hive_directory", severity, message)
 }
 
 // checkCombine reports a failed last call as a warning: Combine only serves
 // launched apps, so Pylon's own work goes on, and the result can stay until the
 // next launch, which may be hours away.
-func (h *Health) checkCombine() CheckResult {
+func (h *Health) checkCombine() *pylonv1.PylonHealthCheck {
 	st := h.combine.LastCall()
 	if st.At.IsZero() {
-		return CheckResult{Name: "combine", Severity: SeverityOK, Message: "not called yet"}
+		return healthCheck("combine", SeverityOK, "not called yet")
 	}
 	age := h.now().Sub(st.At).Round(time.Second)
 	if st.Failure != "" {
-		return CheckResult{Name: "combine", Severity: SeverityWarning, Message: fmt.Sprintf("last call failed %s ago: %s", age, st.Failure)}
+		return healthCheck("combine", SeverityWarning, fmt.Sprintf("last call failed %s ago: %s", age, st.Failure))
 	}
-	return CheckResult{Name: "combine", Severity: SeverityOK, Message: fmt.Sprintf("last call succeeded %s ago", age)}
+	return healthCheck("combine", SeverityOK, fmt.Sprintf("last call succeeded %s ago", age))
 }
 
 // ServeHTTP answers GET /v1/health: 200 healthy, 218 degraded, 503 unhealthy.
@@ -208,8 +190,5 @@ func (h *Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case HealthUnhealthy:
 		code = http.StatusServiceUnavailable
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(report) //nolint:errcheck
+	writeProto(w, code, report)
 }

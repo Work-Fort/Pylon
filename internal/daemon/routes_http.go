@@ -155,31 +155,24 @@ func (h *routeAPI) listEndpoints(w http.ResponseWriter, r *http.Request, c route
 		writeStoreError(w, err)
 		return
 	}
-	out := []adminEndpoint{}
+	var out []*pylonv1.AdminEndpoint
 	for _, e := range list {
 		if e.Source == domain.SourceOperator && e.Address() != "" {
-			out = append(out, adminEndpoint{ID: e.ID, ProjectID: e.ProjectID, URL: e.URL, CreatedAt: e.CreatedAt})
+			out = append(out, protoAdminEndpoint(e))
 		}
 	}
-	slices.SortFunc(out, func(a, b adminEndpoint) int { return strings.Compare(a.ID, b.ID) })
-	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
-}
-
-// adminEndpoint is an endpoint in the bodies of /api/admin/endpoints.
-type adminEndpoint struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"project_id"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
+	slices.SortFunc(out, func(a, b *pylonv1.AdminEndpoint) int { return strings.Compare(a.GetId(), b.GetId()) })
+	writeProto(w, http.StatusOK, &pylonv1.ListAdminEndpointsResponse{Endpoints: out})
 }
 
 // createEndpoint registers a running service for one project. Only the
 // operator ever supplies an address; routes name endpoints by ID.
 func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {
-	var e adminEndpoint
-	if !decodeBody(w, r, &e) {
+	var in pylonv1.AdminEndpoint
+	if !readAdminProto(w, r, &in) {
 		return
 	}
+	e := domain.Endpoint{ID: in.GetId(), ProjectID: in.GetProjectId(), URL: in.GetUrl()}
 	if !endpointID.MatchString(e.ID) {
 		writeError(w, http.StatusBadRequest, "id must be 1-64 lowercase letters, digits, '_' or '-'")
 		return
@@ -194,12 +187,12 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c rout
 		writeError(w, http.StatusBadRequest, "url must be an http, https, tcp, tls or udp origin, e.g. http://10.0.0.5:8080 or tcp://10.0.0.5:5432")
 		return
 	}
-	e.CreatedAt = time.Now().UTC()
-	if err := h.reg.CreateEndpoint(r.Context(), domain.Endpoint{ID: e.ID, ProjectID: e.ProjectID, URL: e.URL}, c); err != nil {
+	if err := h.reg.CreateEndpoint(r.Context(), e, c); err != nil {
 		writeEndpointErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, e)
+	e.CreatedAt = time.Now()
+	writeProto(w, http.StatusCreated, protoAdminEndpoint(e))
 }
 
 func (h *routeAPI) deleteEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {

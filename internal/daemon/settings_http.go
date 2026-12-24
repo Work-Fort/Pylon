@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -37,24 +35,9 @@ func (a *Admin) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusOK, protoSettings(settings))
 }
 
-// readSettingsPatch strictly decodes the body, so that a misspelt setting is
-// an error, answering 400 on failure.
-func readSettingsPatch(w http.ResponseWriter, r *http.Request) (*pylonv1.PatchSettingsRequest, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	var patch pylonv1.PatchSettingsRequest
-	if err == nil {
-		err = protojson.Unmarshal(body, &patch)
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
-		return nil, false
-	}
-	return &patch, true
-}
-
 func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
-	patch, ok := readSettingsPatch(w, r)
-	if !ok {
+	var patch pylonv1.PatchSettingsRequest
+	if !readAdminProto(w, r, &patch) {
 		return
 	}
 

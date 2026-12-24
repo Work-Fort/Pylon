@@ -27,6 +27,9 @@ ignore it and log a deprecation warning. After the import, manage super admins o
 Errors: `{"error": "..."}` with `400` (validation), `401`, `403 forbidden`, `404`, `409` (conflict, or removing the
 last super admin), `500`.
 
+Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `false`, `0`, `[]`), so an empty list answers
+`{}`; only the probe result writes them. An unknown key in a request is `400`.
+
 ## 2. Services (`operator`)
 
 | Method & path | Body | Answer |
