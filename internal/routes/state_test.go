@@ -176,7 +176,8 @@ func (f *stateFixture) call(token, method, path, body string, edit ...func(*http
 }
 
 const (
-	beginBody    = `{"expected_revision":"2","files":[{"path":"a","sha256":"x","size":"5"}],"idempotency_key":"key-1"}`
+	slotGrant    = `{"grant":{"slot_id":"slot-1"}}`
+	beginBody    = `{"grant":{"slot_id":"slot-1"},"expected_revision":"2","files":[{"path":"a","sha256":"x","size":"5"}],"idempotency_key":"key-1"}`
 	completePath = "writes/write-1/complete"
 )
 
@@ -195,7 +196,7 @@ func TestStateLoadAndWrite(t *testing.T) {
 		{"GET", loadedFile(), "", "bytes"},
 		{"POST", "writes", beginBody, `"write_id":"write-1"`},
 		{"PUT", filePath(), "hello", `"size":"5"`},
-		{"POST", completePath, "{}", `"revision":"3"`},
+		{"POST", completePath, slotGrant, `"revision":"3"`},
 	} {
 		a := f.call(token, tc.method, tc.path, tc.body, header("X-Page", "1"))
 		if a.StatusCode != 200 || !strings.Contains(strings.ReplaceAll(a.body, " ", ""), tc.want) {
@@ -255,7 +256,10 @@ func TestStateGrantComesFromSession(t *testing.T) {
 			f.want(name+" "+path, f.call(ann, "POST", path, `{"grant":`+grant+`}`), 404, stateNotFound)
 		}
 	}
-	f.want("other write", f.call(ann, "POST", completePath, `{"write_id":"write-2"}`), 404, stateNotFound)
+	f.want("other write", f.call(ann, "POST", completePath, `{"grant":{"slot_id":"slot-1"},"write_id":"write-2"}`), 404, stateNotFound)
+	for path, body := range map[string]string{"writes": `{"files":[]}`, completePath: `{"grant":{"user_id":"ann"}}`} {
+		f.want("no slot in "+path, f.call(ann, "POST", path, body), 404, stateNotFound)
+	}
 	if n := len(f.m.seen()); n != 0 {
 		t.Fatalf("%d mismatched requests were passed on", n)
 	}
@@ -264,9 +268,10 @@ func TestStateGrantComesFromSession(t *testing.T) {
 	f.want("header", f.call(ann, "GET", loadedFile(), "", header(stateGrantHeader, "e30")), 200, "")
 
 	// Combine refuses the wrong slot and the second user; its answer arrives.
-	for name, token := range map[string]string{"wrong slot": f.openSlot("ann", "slot-2"), "second user": f.openSlot("bob", "slot-1")} {
-		for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, "{}"}} {
-			a := f.call(token, r[0], r[1], r[2])
+	for name, session := range map[string]struct{ user, slot string }{"wrong slot": {"ann", "slot-2"}, "second user": {"bob", "slot-1"}} {
+		token := f.openSlot(session.user, session.slot)
+		for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, slotGrant}} {
+			a := f.call(token, r[0], r[1], strings.ReplaceAll(r[2], "slot-1", session.slot))
 			f.want(name+" "+r[1], a, 404, stateNotFound)
 			if !strings.Contains(a.body, "from combine") {
 				t.Errorf("%s %s: %s", name, r[1], a.body)
@@ -298,7 +303,7 @@ func TestStateNeedsLiveGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := len(f.m.seen())
-	for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, "{}"}} {
+	for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, slotGrant}} {
 		f.want("revoked "+r[1], f.call(token, r[0], r[1], r[2]), 401, "session_expired")
 	}
 	if len(f.m.seen()) != n {
@@ -309,7 +314,7 @@ func TestStateNeedsLiveGrant(t *testing.T) {
 func TestStateChecksOrigin(t *testing.T) {
 	f := newStateFixture(t)
 	token := f.openSlot("ann", "slot-1")
-	for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, "{}"}} {
+	for _, r := range [][3]string{{"POST", "load", "{}"}, {"GET", loadedFile(), ""}, {"POST", "writes", beginBody}, {"PUT", filePath(), "x"}, {"POST", completePath, slotGrant}} {
 		for name, edit := range map[string][]func(*http.Request){
 			"none":       {},
 			"sibling":    {header("Origin", "https://one.apps.example"), header("Sec-Fetch-Site", "same-site")},
@@ -343,7 +348,7 @@ func TestStatePassesTypedAnswersOn(t *testing.T) {
 	} {
 		f.m.answerWith(tc.status, tc.body, http.Header{"Retry-After": {"7"}, "Set-Cookie": {"x=1"}})
 		n := len(f.m.seen())
-		a := f.call(token, "POST", completePath, "{}")
+		a := f.call(token, "POST", completePath, slotGrant)
 		if a.StatusCode != tc.status || a.body != tc.body || a.Header.Get("Retry-After") != "7" || a.Header.Get("Set-Cookie") != "" {
 			t.Errorf("%s = %d %s %v", name, a.StatusCode, a.body, a.Header)
 		}
@@ -366,7 +371,7 @@ func TestStatePassesTypedAnswersOn(t *testing.T) {
 		"huge":         {404, `{"code":"` + strings.Repeat("x", maxStateAnswer) + `"}`},
 	} {
 		f.m.answerWith(tc.status, tc.body, http.Header{"Location": {"/secret"}})
-		for _, r := range [][3]string{{"POST", completePath, "{}"}, {"GET", loadedFile(), ""}} {
+		for _, r := range [][3]string{{"POST", completePath, slotGrant}, {"GET", loadedFile(), ""}} {
 			if r[0] == "GET" && tc.status == 200 {
 				continue
 			}
@@ -386,7 +391,7 @@ func TestStateLimits(t *testing.T) {
 	token := f.openSlot("ann", "slot-1")
 	files := func(n int, size string) string {
 		one := `{"path":"a","sha256":"x","size":"` + size + `"}`
-		return `{"files":[` + strings.TrimSuffix(strings.Repeat(one+",", n), ",") + `]}`
+		return `{"grant":{"slot_id":"slot-1"},"files":[` + strings.TrimSuffix(strings.Repeat(one+",", n), ",") + `]}`
 	}
 	f.want("at the limit", f.call(token, "POST", "writes", files(256, "131072")), 200, "")
 	n := len(f.m.seen())

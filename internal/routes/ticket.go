@@ -81,6 +81,9 @@ var (
 	// ErrUnexpectedDigest means that a launch named a build of a route to a
 	// service endpoint, which has none.
 	ErrUnexpectedDigest = errors.New("the route has no builds")
+	// ErrUnexpectedSlot means that a launch named an app state slot for a route
+	// to a service endpoint, which has no app state.
+	ErrUnexpectedSlot = errors.New("the route has no app state")
 	// ErrLaunchRateLimited means that the user launches too many apps.
 	ErrLaunchRateLimited = errors.New("too many launches")
 )
@@ -202,8 +205,9 @@ type Launch struct {
 type LaunchOption func(*domain.RouteTicket)
 
 // WithAppState lets the launched app load and write the app state slot with
-// this ID, and no other. Whether the slot is the user's and of the route's
-// build is checked by the app state service on every request, not here.
+// this ID, and no other. An empty ID means no app state. Whether the slot is
+// the user's and of the route's build is checked by the app state service on
+// every request, not here.
 func WithAppState(slotID string) LaunchOption {
 	return func(t *domain.RouteTicket) { t.State.SlotID = slotID }
 }
@@ -217,7 +221,8 @@ func (g *Registry) AppDomain() string { return g.plane.tickets.appDomain() }
 // build to open: any but the route's is a test build, pinned to the session. It
 // returns ErrNoAppAccess for a route that doesn't exist or isn't served,
 // ErrNotLaunchable for one the user may see that isn't a ticket route,
-// ErrLaunchRateLimited, ErrUnexpectedDigest, and the errors of AppAccess.
+// ErrLaunchRateLimited, ErrUnexpectedDigest, ErrUnexpectedSlot, and the errors
+// of AppAccess.
 func (g *Registry) Launch(ctx context.Context, user, routeID, digest string, opts ...LaunchOption) (Launch, error) {
 	if err := g.plane.tickets.admit(user); err != nil {
 		return Launch{}, err
@@ -301,6 +306,9 @@ func (g *Registry) launch(ctx context.Context, user string, r *pylonv1.Route, di
 	}
 	for _, opt := range opts {
 		opt(&issued)
+	}
+	if bundle == nil && issued.State.SlotID != "" {
+		return Launch{}, ErrUnexpectedSlot
 	}
 	if err := t.cfg.Store.AddRouteTicket(ctx, issued, now); err != nil {
 		return Launch{}, err
@@ -453,7 +461,7 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 			return
 		}
 		if app, ok := t.checkApp(w, req, s.User, r, s.Pin); ok {
-			writeAppProto(w, http.StatusOK, app)
+			writeRedeemed(w, app, s.State)
 		}
 		return
 	}
@@ -494,7 +502,16 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	if checked {
 		setHostCookie(w, pendingCookie, "", -1)
 	}
-	writeAppProto(w, http.StatusOK, app)
+	writeRedeemed(w, app, ticket.State)
+}
+
+// writeRedeemed answers the launch page with app and the app state slot of its
+// session, which the page must name in its writes.
+func writeRedeemed(w http.ResponseWriter, app *pylonv1.RedeemAppTicketResponse, state domain.AppStateRef) {
+	out := &pylonv1.RedeemAppTicketResponse{}
+	proto.Merge(out, app) // app belongs to AppAccess
+	out.SlotId = state.SlotID
+	writeAppProto(w, http.StatusOK, out)
 }
 
 // pinned returns the route to serve user with: r itself, or for a pin a copy of
