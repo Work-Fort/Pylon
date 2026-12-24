@@ -131,6 +131,7 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
   `error` before the first successful sync (so `503` right after the start) or once the copy is stale.
 - `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
   before any. A failed call is `warning` (degraded, not `503`) until a later one succeeds. The check itself never calls Combine.
+- Empty fields are left out: no `connected` in `services` means `0`.
 - `services` is informational: registered services being down **never** affects Pylon's own status.
 
 Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.

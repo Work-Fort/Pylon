@@ -405,7 +405,9 @@ the same `idempotency_key`. Pylon itself answers:
 
 Scope (or any monitoring tool) can check Pylon itself at
 `GET /v1/health` (unauthenticated, on both the public and the mutual TLS
-listener). It uses the same contract as Flow and Hive:
+listener). The body is `PylonHealth` (`workfort.pylon.v1`, `health.proto`),
+without empty fields: `services` without `connected` means that none is
+connected. It uses the same contract as Flow and Hive:
 
 | Status | Meaning |
 |--------|---------|
@@ -563,7 +565,12 @@ the user of a `--local-auth` install. It is empty otherwise.
 
 ## Management API
 
-Errors are `{"error": "..."}`.
+Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
+(`service_admin.proto`, `settings.proto`, `policy_admin.proto`,
+`endpoint_admin.proto`), except the theme, which Pylon stores as it is. An answer
+leaves out empty fields: a missing string is `""`, a missing boolean `false`, a
+missing number `0` and a missing list `[]`. Only the probe result writes them. A
+request with a key that Pylon doesn't know is refused with `400`.
 
 | Route | Success |
 |-------|---------|
@@ -573,7 +580,7 @@ Errors are `{"error": "..."}`.
 | `GET /api/admin/services/{id}` | 200 record |
 | `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`) |
 | `DELETE /api/admin/services/{id}` | 204 |
-| `GET /api/admin/settings` | 200 `Settings`, without empty fields |
+| `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
@@ -629,7 +636,8 @@ It answers `200` whatever the probe outcome:
 HTTP response was received. `manifest` is present only when one was decoded:
 a valid `/ui/health` manifest on `200`/`267`, or a manifest with a `name` from a
 custom `health_path`. `error` is omitted on a healthy probe and otherwise
-describes the transport error, unexpected status or invalid manifest.
+describes the transport error, unexpected status or invalid manifest. A
+manifest without WebSocket paths has `"ws_paths": []`.
 
 `PUT /api/admin/theme` takes a single JSON object of at most 16 KiB and stores
 it as compact JSON without checking its fields. The theme is set only through

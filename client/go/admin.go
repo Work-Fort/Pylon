@@ -11,7 +11,7 @@ import (
 	"net/url"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
-	"github.com/Work-Fort/Proto/wire"
+	"google.golang.org/protobuf/proto"
 )
 
 // The management API below requires the operator role (services, settings, theme) or
@@ -20,69 +20,59 @@ import (
 
 // ServiceRecords lists the configured service catalog.
 func (c *Client) ServiceRecords(ctx context.Context) ([]ServiceRecord, error) {
-	var out struct {
-		Services []ServiceRecord `json:"services"`
+	var out pylonv1.ListServiceRecordsResponse
+	if err := c.doProto(ctx, http.MethodGet, "/api/admin/services", nil, &out); err != nil {
+		return nil, err
 	}
-	err := c.do(ctx, http.MethodGet, "/api/admin/services", nil, &out)
-	return out.Services, err
+	return convertAll(out.GetServices(), serviceRecordOf), nil
 }
 
 // ServiceRecord returns one configured service.
 func (c *Client) ServiceRecord(ctx context.Context, id string) (*ServiceRecord, error) {
-	out := new(ServiceRecord)
-	if err := c.do(ctx, http.MethodGet, "/api/admin/services/"+url.PathEscape(id), nil, out); err != nil {
+	return c.serviceRecord(ctx, http.MethodGet, "/api/admin/services/"+url.PathEscape(id), nil)
+}
+
+func (c *Client) serviceRecord(ctx context.Context, method, path string, in proto.Message) (*ServiceRecord, error) {
+	var out pylonv1.ServiceRecord
+	if err := c.doProto(ctx, method, path, in, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	rec := serviceRecordOf(&out)
+	return &rec, nil
 }
 
 // CreateService adds a service to the catalog.
 func (c *Client) CreateService(ctx context.Context, spec ServiceSpec) (*ServiceRecord, error) {
-	out := new(ServiceRecord)
-	if err := c.do(ctx, http.MethodPost, "/api/admin/services", spec, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return c.serviceRecord(ctx, http.MethodPost, "/api/admin/services", spec.proto())
 }
 
 // UpdateService replaces every field of a configured service.
 func (c *Client) UpdateService(ctx context.Context, id string, spec ServiceSpec) (*ServiceRecord, error) {
-	out := new(ServiceRecord)
-	if err := c.do(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id), spec, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return c.serviceRecord(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id), spec.proto())
 }
 
 // CreateServiceWait is CreateService, but Pylon probes the new service once
 // before answering so it is already listed by Services. The service is created
 // even when the probe fails; it is then listed as disconnected.
 func (c *Client) CreateServiceWait(ctx context.Context, spec ServiceSpec) (*ServiceRecord, error) {
-	out := new(ServiceRecord)
-	if err := c.do(ctx, http.MethodPost, "/api/admin/services?wait=true", spec, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return c.serviceRecord(ctx, http.MethodPost, "/api/admin/services?wait=true", spec.proto())
 }
 
 // UpdateServiceWait is UpdateService, but Pylon probes the service once before
 // answering so Services reflects the change immediately.
 func (c *Client) UpdateServiceWait(ctx context.Context, id string, spec ServiceSpec) (*ServiceRecord, error) {
-	out := new(ServiceRecord)
-	if err := c.do(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id)+"?wait=true", spec, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return c.serviceRecord(ctx, http.MethodPut, "/api/admin/services/"+url.PathEscape(id)+"?wait=true", spec.proto())
 }
 
 // ProbeService probes a prospective service once without changing the catalog.
 // An unreachable or unhealthy service is not an error: inspect the result.
 func (c *Client) ProbeService(ctx context.Context, spec ServiceProbeSpec) (*ServiceProbeResult, error) {
-	out := new(ServiceProbeResult)
-	if err := c.do(ctx, http.MethodPost, "/api/admin/services/probe", spec, out); err != nil {
+	in := &pylonv1.ProbeServiceRequest{Url: spec.URL, ProbeUrl: spec.ProbeURL, HealthPath: spec.HealthPath}
+	var out pylonv1.ProbeServiceResponse
+	if err := c.doProto(ctx, http.MethodPost, "/api/admin/services/probe", in, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return probeResultOf(&out), nil
 }
 
 // DeleteService removes a service from the catalog.
@@ -100,21 +90,13 @@ func (c *Client) GetSettings(ctx context.Context) (*pylonv1.Settings, error) {
 // is replaced as a whole: a non-nil RoutePrivateAddresses without addresses
 // empties it.
 func (c *Client) PatchSettings(ctx context.Context, patch *pylonv1.PatchSettingsRequest) (*pylonv1.Settings, error) {
-	body, err := wire.Marshal(patch)
-	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
-	}
-	return c.settings(ctx, http.MethodPatch, json.RawMessage(body))
+	return c.settings(ctx, http.MethodPatch, patch)
 }
 
-func (c *Client) settings(ctx context.Context, method string, in any) (*pylonv1.Settings, error) {
-	var raw json.RawMessage
-	if err := c.do(ctx, method, "/api/admin/settings", in, &raw); err != nil {
-		return nil, err
-	}
+func (c *Client) settings(ctx context.Context, method string, in proto.Message) (*pylonv1.Settings, error) {
 	out := new(pylonv1.Settings)
-	if err := wire.Unmarshal(raw, out); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	if err := c.doProto(ctx, method, "/api/admin/settings", in, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -123,22 +105,24 @@ func (c *Client) settings(ctx context.Context, method string, in any) (*pylonv1.
 //
 // Deprecated: Use GetSettings, which returns all settings.
 func (c *Client) Settings(ctx context.Context) (*Settings, error) {
-	out := new(Settings)
-	if err := c.do(ctx, http.MethodGet, "/api/admin/settings", nil, out); err != nil {
+	out, err := c.GetSettings(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return settingsOf(out), nil
 }
 
 // UpdateSettings changes the non-nil fields of patch.
 //
 // Deprecated: Use PatchSettings, which can change all settings.
 func (c *Client) UpdateSettings(ctx context.Context, patch SettingsPatch) (*Settings, error) {
-	out := new(Settings)
-	if err := c.do(ctx, http.MethodPatch, "/api/admin/settings", patch, out); err != nil {
+	out, err := c.PatchSettings(ctx, &pylonv1.PatchSettingsRequest{
+		FortName: patch.FortName, PollInterval: patch.PollInterval, ProbeTimeout: patch.ProbeTimeout,
+	})
+	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return settingsOf(out), nil
 }
 
 // Theme returns the fort-wide theme payload, or nil when none is set. Any
@@ -177,21 +161,25 @@ func (c *Client) DeleteTheme(ctx context.Context) error {
 
 // PolicyGrants lists role grants and the permanent super admins.
 func (c *Client) PolicyGrants(ctx context.Context) (*PolicyGrants, error) {
-	out := new(PolicyGrants)
-	if err := c.do(ctx, http.MethodGet, "/api/admin/policy/grants", nil, out); err != nil {
+	var out pylonv1.ListPolicyGrantsResponse
+	if err := c.doProto(ctx, http.MethodGet, "/api/admin/policy/grants", nil, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &PolicyGrants{
+		Grants:          convertAll(out.GetGrants(), grantOf),
+		BootstrapAdmins: convertAll(out.GetBootstrapAdmins(), principalOf),
+	}, nil
 }
 
 // CreatePolicyGrant grants a role to a principal.
 func (c *Client) CreatePolicyGrant(ctx context.Context, principalType, principal, role string) (*Grant, error) {
-	in := map[string]string{"principal_type": principalType, "principal": principal, "role": role}
-	out := new(Grant)
-	if err := c.do(ctx, http.MethodPost, "/api/admin/policy/grants", in, out); err != nil {
+	in := &pylonv1.CreatePolicyGrantRequest{PrincipalType: principalType, Principal: principal, Role: role}
+	var out pylonv1.PolicyGrant
+	if err := c.doProto(ctx, http.MethodPost, "/api/admin/policy/grants", in, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	grant := grantOf(&out)
+	return &grant, nil
 }
 
 // DeletePolicyGrant revokes a grant.
@@ -201,21 +189,22 @@ func (c *Client) DeletePolicyGrant(ctx context.Context, id string) error {
 
 // PolicyGroupMembers lists locally managed group memberships.
 func (c *Client) PolicyGroupMembers(ctx context.Context) ([]GroupMember, error) {
-	var out struct {
-		Members []GroupMember `json:"members"`
+	var out pylonv1.ListPolicyGroupMembersResponse
+	if err := c.doProto(ctx, http.MethodGet, "/api/admin/policy/groups", nil, &out); err != nil {
+		return nil, err
 	}
-	err := c.do(ctx, http.MethodGet, "/api/admin/policy/groups", nil, &out)
-	return out.Members, err
+	return convertAll(out.GetMembers(), groupMemberOf), nil
 }
 
 // AddPolicyGroupMember adds a user or mtls principal to a group.
 func (c *Client) AddPolicyGroupMember(ctx context.Context, group, principalType, principal string) (*GroupMember, error) {
-	in := map[string]string{"principal_type": principalType, "principal": principal}
-	out := new(GroupMember)
-	if err := c.do(ctx, http.MethodPost, "/api/admin/policy/groups/"+url.PathEscape(group)+"/members", in, out); err != nil {
+	in := &pylonv1.AddPolicyGroupMemberRequest{PrincipalType: principalType, Principal: principal}
+	var out pylonv1.PolicyGroupMember
+	if err := c.doProto(ctx, http.MethodPost, "/api/admin/policy/groups/"+url.PathEscape(group)+"/members", in, &out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	member := groupMemberOf(&out)
+	return &member, nil
 }
 
 // RemovePolicyGroupMember removes a principal from a group. An empty

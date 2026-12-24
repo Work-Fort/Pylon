@@ -41,26 +41,26 @@ const (
 
 // Grant binds a principal to a role.
 type Grant struct {
-	ID            string    `json:"id"`
-	PrincipalType string    `json:"principal_type"`
-	Principal     string    `json:"principal"`
-	Role          string    `json:"role"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            string
+	PrincipalType string
+	Principal     string
+	Role          string
+	CreatedAt     time.Time
 }
 
 // GroupMember places a user or mTLS principal into a locally managed group.
 type GroupMember struct {
-	Group         string    `json:"group"`
-	PrincipalType string    `json:"principal_type"`
-	Principal     string    `json:"principal"`
-	CreatedAt     time.Time `json:"created_at"`
+	Group         string
+	PrincipalType string
+	Principal     string
+	CreatedAt     time.Time
 }
 
 // PrincipalRef names a principal. A user principal is either a username or
 // "sub:<subject>"; both only ever match OIDC identities.
 type PrincipalRef struct {
-	Type      string `json:"principal_type"`
-	Principal string `json:"principal"`
+	Type      string
+	Principal string
 }
 
 // ParsePrincipalRef parses "group:<name>", "mtls:<name>", "user:<name>",

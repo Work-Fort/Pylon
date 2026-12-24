@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -92,34 +92,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	}
 }
 
-// decodeBody strictly decodes a single JSON object, answering 400 on failure.
-func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
-		return false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid request body: trailing data")
-		return false
-	}
-	return true
-}
-
 // --- Services ---
-
-type serviceInput struct {
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	ProbeURL   string `json:"probe_url"`
-	HealthPath string `json:"health_path"`
-	Label      string `json:"label"`
-	Route      string `json:"route"`
-	Display    string `json:"display"`
-
-	CommandsPath string `json:"commands_path,omitempty"`
-}
 
 func checkHTTPURL(field, value string) error {
 	u, err := url.Parse(value)
@@ -133,20 +106,20 @@ func checkHTTPURL(field, value string) error {
 }
 
 func (a *Admin) decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord, bool) {
-	var in serviceInput
-	if !decodeBody(w, r, &in) {
+	var in pylonv1.ServiceSpec
+	if !readAdminProto(w, r, &in) {
 		return domain.ServiceRecord{}, false
 	}
 	svc := domain.ServiceRecord{
-		Name:       strings.TrimSpace(in.Name),
-		URL:        strings.TrimSpace(in.URL),
-		ProbeURL:   strings.TrimSpace(in.ProbeURL),
-		HealthPath: strings.TrimSpace(in.HealthPath),
-		Label:      strings.TrimSpace(in.Label),
-		Route:      strings.TrimSpace(in.Route),
-		Display:    strings.TrimSpace(in.Display),
+		Name:       strings.TrimSpace(in.GetName()),
+		URL:        strings.TrimSpace(in.GetUrl()),
+		ProbeURL:   strings.TrimSpace(in.GetProbeUrl()),
+		HealthPath: strings.TrimSpace(in.GetHealthPath()),
+		Label:      strings.TrimSpace(in.GetLabel()),
+		Route:      strings.TrimSpace(in.GetRoute()),
+		Display:    strings.TrimSpace(in.GetDisplay()),
 
-		CommandsPath: strings.TrimSpace(in.CommandsPath),
+		CommandsPath: strings.TrimSpace(in.GetCommandsPath()),
 	}
 	err := checkHTTPURL("url", svc.URL)
 	if err == nil && svc.ProbeURL != "" {
@@ -171,7 +144,7 @@ func (a *Admin) listServices(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"services": records})
+	writeProto(w, http.StatusOK, &pylonv1.ListServiceRecordsResponse{Services: protoList(records, protoService)})
 }
 
 func (a *Admin) getService(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +153,7 @@ func (a *Admin) getService(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, svc)
+	writeProto(w, http.StatusOK, protoService(svc))
 }
 
 // mutateServices runs a catalog write, then reloads the registry. With wait
@@ -250,7 +223,7 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, svc)
+	writeProto(w, http.StatusCreated, protoService(svc))
 }
 
 func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
@@ -271,35 +244,20 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, svc)
-}
-
-type probeInput struct {
-	URL        string `json:"url"`
-	ProbeURL   string `json:"probe_url"`
-	HealthPath string `json:"health_path"`
-}
-
-type probeOutput struct {
-	ProbeURL   string                 `json:"probe_url"`
-	Connected  bool                   `json:"connected"`
-	UI         bool                   `json:"ui"`
-	StatusCode int                    `json:"status_code,omitempty"`
-	Manifest   *domain.HealthManifest `json:"manifest,omitempty"`
-	Error      string                 `json:"error,omitempty"`
+	writeProto(w, http.StatusOK, protoService(svc))
 }
 
 // probeService probes a prospective service once without changing the
 // catalog or the registry.
 func (a *Admin) probeService(w http.ResponseWriter, r *http.Request) {
-	var in probeInput
-	if !decodeBody(w, r, &in) {
+	var in pylonv1.ProbeServiceRequest
+	if !readAdminProto(w, r, &in) {
 		return
 	}
 	target := domain.ServiceTarget{
-		URL:        strings.TrimSpace(in.URL),
-		ProbeURL:   strings.TrimSpace(in.ProbeURL),
-		HealthPath: strings.TrimSpace(in.HealthPath),
+		URL:        strings.TrimSpace(in.GetUrl()),
+		ProbeURL:   strings.TrimSpace(in.GetProbeUrl()),
+		HealthPath: strings.TrimSpace(in.GetHealthPath()),
 	}
 	var err error
 	switch {
@@ -316,19 +274,7 @@ func (a *Admin) probeService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := a.registry.ProbeTarget(r.Context(), target)
-	out := probeOutput{
-		ProbeURL:   res.ProbeURL,
-		Connected:  res.Connected,
-		UI:         res.UI,
-		StatusCode: res.StatusCode,
-		Error:      res.Error,
-	}
-	if res.HasManifest {
-		m := res.Manifest
-		out.Manifest = &m
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeProbe(w, protoProbe(a.registry.ProbeTarget(r.Context(), target)))
 }
 
 func (a *Admin) deleteService(w http.ResponseWriter, r *http.Request) {
@@ -377,36 +323,31 @@ func (a *Admin) listGrants(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	permanent := a.permanent
-	if permanent == nil {
-		permanent = []domain.PrincipalRef{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"grants": grants, "bootstrap_admins": permanent})
+	writeProto(w, http.StatusOK, &pylonv1.ListPolicyGrantsResponse{
+		Grants:          protoList(grants, protoGrant),
+		BootstrapAdmins: protoList(a.permanent, protoPrincipal),
+	})
 }
 
 func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		PrincipalType string `json:"principal_type"`
-		Principal     string `json:"principal"`
-		Role          string `json:"role"`
-	}
-	if !decodeBody(w, r, &in) {
+	var in pylonv1.CreatePolicyGrantRequest
+	if !readAdminProto(w, r, &in) {
 		return
 	}
-	principal, err := checkPrincipal(in.PrincipalType, in.Principal, true)
-	if err == nil && in.Role != domain.RoleNameOperator && in.Role != domain.RoleNameSuperAdmin {
+	principal, err := checkPrincipal(in.GetPrincipalType(), in.GetPrincipal(), true)
+	if err == nil && in.GetRole() != domain.RoleNameOperator && in.GetRole() != domain.RoleNameSuperAdmin {
 		err = errors.New("role must be operator or super_admin")
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	grant, err := a.store.CreateGrant(r.Context(), domain.Grant{PrincipalType: in.PrincipalType, Principal: principal, Role: in.Role})
+	grant, err := a.store.CreateGrant(r.Context(), domain.Grant{PrincipalType: in.GetPrincipalType(), Principal: principal, Role: in.GetRole()})
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, grant)
+	writeProto(w, http.StatusCreated, protoGrant(grant))
 }
 
 func (a *Admin) deleteGrant(w http.ResponseWriter, r *http.Request) {
@@ -423,18 +364,15 @@ func (a *Admin) listGroups(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"members": members})
+	writeProto(w, http.StatusOK, &pylonv1.ListPolicyGroupMembersResponse{Members: protoList(members, protoGroupMember)})
 }
 
 func (a *Admin) addGroupMember(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		PrincipalType string `json:"principal_type"`
-		Principal     string `json:"principal"`
-	}
-	if !decodeBody(w, r, &in) {
+	var in pylonv1.AddPolicyGroupMemberRequest
+	if !readAdminProto(w, r, &in) {
 		return
 	}
-	principal, err := checkPrincipal(in.PrincipalType, in.Principal, false)
+	principal, err := checkPrincipal(in.GetPrincipalType(), in.GetPrincipal(), false)
 	group := strings.TrimSpace(r.PathValue("group"))
 	if err == nil && group == "" {
 		err = errors.New("group is required")
@@ -443,12 +381,12 @@ func (a *Admin) addGroupMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	member, err := a.store.AddGroupMember(r.Context(), domain.GroupMember{Group: group, PrincipalType: in.PrincipalType, Principal: principal})
+	member, err := a.store.AddGroupMember(r.Context(), domain.GroupMember{Group: group, PrincipalType: in.GetPrincipalType(), Principal: principal})
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, member)
+	writeProto(w, http.StatusCreated, protoGroupMember(member))
 }
 
 func (a *Admin) removeGroupMember(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,10 @@ import (
 	"testing"
 	"time"
 
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
@@ -23,21 +27,21 @@ type staticProber struct{ res domain.ProbeResult }
 
 func (p staticProber) Probe(context.Context, string) domain.ProbeResult { return p.res }
 
-func getHealth(t *testing.T, h *Health) (int, HealthReport) {
+func getHealth(t *testing.T, h *Health) (int, *pylonv1.PylonHealth) {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
-	var report HealthReport
-	if err := json.NewDecoder(rec.Body).Decode(&report); err != nil {
+	report := new(pylonv1.PylonHealth)
+	if err := protojson.Unmarshal(rec.Body.Bytes(), report); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
 	return rec.Code, report
 }
 
-func checkByName(t *testing.T, r HealthReport, name string) CheckResult {
+func checkByName(t *testing.T, r *pylonv1.PylonHealth, name string) *pylonv1.PylonHealthCheck {
 	t.Helper()
 	for _, c := range r.Checks {
 		if c.Name == name {
@@ -45,7 +49,7 @@ func checkByName(t *testing.T, r HealthReport, name string) CheckResult {
 		}
 	}
 	t.Fatalf("no %q check in %+v", name, r.Checks)
-	return CheckResult{}
+	return nil
 }
 
 func TestHealth_Version(t *testing.T) {
@@ -53,8 +57,8 @@ func TestHealth_Version(t *testing.T) {
 		version string
 		want    map[string]any
 	}{
-		{"v1.2.3", map[string]any{"status": "healthy", "version": "v1.2.3", "checks": []any{}}},
-		{"", map[string]any{"status": "healthy", "checks": []any{}}},
+		{"v1.2.3", map[string]any{"status": "healthy", "version": "v1.2.3"}},
+		{"", map[string]any{"status": "healthy"}},
 	} {
 		rec := httptest.NewRecorder()
 		NewHealth(tt.version, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
@@ -85,11 +89,11 @@ func TestHealth_Database(t *testing.T) {
 		t.Fatalf("ping failed: %d %q, want 503 unhealthy", code, r.Status)
 	}
 	c := checkByName(t, r, "database")
-	if c.Severity != SeverityError || c.Message != "ping failed" {
+	if c.Severity != SeverityError || c.GetMessage() != "ping failed" {
 		t.Errorf("database = %+v, want error without detail", c)
 	}
-	if r.Version != "v1" {
-		t.Errorf("version = %q, want v1 when unhealthy", r.Version)
+	if r.GetVersion() != "v1" {
+		t.Errorf("version = %q, want v1 when unhealthy", r.GetVersion())
 	}
 }
 
@@ -146,7 +150,7 @@ func TestHealth_ServiceDownDoesNotCascade(t *testing.T) {
 	if code != http.StatusOK || r.Status != HealthHealthy {
 		t.Fatalf("all services down: %d %q, want 200 healthy", code, r.Status)
 	}
-	if r.Services == nil || *r.Services != (ServiceSummary{Total: 2, Connected: 0}) {
+	if !proto.Equal(r.Services, &pylonv1.PylonServiceCounts{Total: 2}) {
 		t.Errorf("services = %+v, want total 2 connected 0", r.Services)
 	}
 }
@@ -166,25 +170,25 @@ func TestHealth_HiveDirectoryAndCombine(t *testing.T) {
 		name     string
 		teams    TeamSync
 		combine  CallReporter
-		want     CheckResult
+		want     *pylonv1.PylonHealthCheck
 		wantCode int
 	}{
 		{"synced", stubTeams{LastSync: ago(12 * time.Second), Fresh: true, Failures: 3}, nil,
-			CheckResult{"hive_directory", SeverityOK, "last sync 12s ago"}, http.StatusOK},
+			healthCheck("hive_directory", SeverityOK, "last sync 12s ago"), http.StatusOK},
 		{"failing, fresh copy", stubTeams{LastSync: ago(2 * time.Minute), Fresh: true, Failure: "timeout"}, nil,
-			CheckResult{"hive_directory", SeverityWarning, "sync failing: timeout; last copy is 2m0s old"}, StatusDegraded},
+			healthCheck("hive_directory", SeverityWarning, "sync failing: timeout; last copy is 2m0s old"), StatusDegraded},
 		{"before the first sync", stubTeams{}, nil,
-			CheckResult{"hive_directory", SeverityError, "not synced yet"}, http.StatusServiceUnavailable},
+			healthCheck("hive_directory", SeverityError, "not synced yet"), http.StatusServiceUnavailable},
 		{"first sync failed", stubTeams{Failure: "status 403"}, nil,
-			CheckResult{"hive_directory", SeverityError, "sync failing: status 403; not synced yet"}, http.StatusServiceUnavailable},
+			healthCheck("hive_directory", SeverityError, "sync failing: status 403; not synced yet"), http.StatusServiceUnavailable},
 		{"stale copy", stubTeams{LastSync: ago(25 * time.Hour), Failure: "unreachable"}, nil,
-			CheckResult{"hive_directory", SeverityError, "sync failing: unreachable; last copy is stale (25h0m0s old)"}, http.StatusServiceUnavailable},
+			healthCheck("hive_directory", SeverityError, "sync failing: unreachable; last copy is stale (25h0m0s old)"), http.StatusServiceUnavailable},
 		{"not called", nil, stubCalls{},
-			CheckResult{"combine", SeverityOK, "not called yet"}, http.StatusOK},
+			healthCheck("combine", SeverityOK, "not called yet"), http.StatusOK},
 		{"call succeeded", nil, stubCalls{At: ago(5 * time.Second)},
-			CheckResult{"combine", SeverityOK, "last call succeeded 5s ago"}, http.StatusOK},
+			healthCheck("combine", SeverityOK, "last call succeeded 5s ago"), http.StatusOK},
 		{"call failed", nil, stubCalls{At: ago(time.Minute), Failure: "status 502"},
-			CheckResult{"combine", SeverityWarning, "last call failed 1m0s ago: status 502"}, StatusDegraded},
+			healthCheck("combine", SeverityWarning, "last call failed 1m0s ago: status 502"), StatusDegraded},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := NewHealth("", nil, nil)
@@ -194,7 +198,7 @@ func TestHealth_HiveDirectoryAndCombine(t *testing.T) {
 				t.Errorf("status = %d, want %d", code, tt.wantCode)
 			}
 			// The check of the service that isn't configured is absent.
-			if len(r.Checks) != 1 || r.Checks[0] != tt.want {
+			if len(r.Checks) != 1 || !proto.Equal(r.Checks[0], tt.want) {
 				t.Errorf("checks = %+v, want only %+v", r.Checks, tt.want)
 			}
 		})
