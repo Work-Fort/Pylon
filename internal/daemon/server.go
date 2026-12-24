@@ -96,6 +96,11 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Routes))
 	}
 
+	if cfg.Routes != nil && cfg.Routes.ChecksBrowsers() {
+		mux.HandleFunc("POST /v1/browser-checks", handleCreateBrowserCheck(cfg.Routes))
+		mux.HandleFunc("GET /v1/browser-checks/{id}", handleGetBrowserCheck(cfg.Routes))
+	}
+
 	return mux
 }
 

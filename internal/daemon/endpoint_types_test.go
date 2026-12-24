@@ -43,6 +43,9 @@ var typedEndpoints = map[string]bodies{
 	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
 	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
 
+	"POST /v1/browser-checks":     {&pylonv1.CreateBrowserCheckRequest{}, &pylonv1.CreateBrowserCheckResponse{}},
+	"GET /v1/browser-checks/{id}": {nil, &pylonv1.GetBrowserCheckResponse{}},
+
 	// Below /.well-known/workfort/app-launch/ and app-state/ on app hosts.
 	"Tickets.serveLaunch > redeem": {&pylonv1.RedeemAppTicketRequest{}, &pylonv1.RedeemAppTicketResponse{}},
 	"stateCall.serve > load":       {&combinev1.LoadAppStateRequest{}, &combinev1.LoadAppStateResponse{}},
@@ -107,6 +110,7 @@ var untypedEndpoints = map[string]string{
 	"browserChecks.serve > setCookie":                noBody,
 	"browserChecks.serve > returnCookie":             noBody,
 	"browserChecks.serve > pass":                     noBody,
+	"browserChecks.serve > fail":                     noBody,
 }
 
 // dynamicRegistrations are the registrations whose pattern isn't a constant.
@@ -119,7 +123,7 @@ var dynamicRegistrations = map[string]string{
 var dispatchers = map[string][]string{
 	"Tickets.serveLaunch": nil,
 	"stateCall.serve":     {"method"},
-	"browserChecks.serve": nil,
+	"browserChecks.serve": {"update"},
 }
 
 // TestEndpointsHaveProtoTypes fails when an HTTP endpoint is registered that

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"github.com/charmbracelet/log"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // On a single computer a browser must first show that it handles apps' addresses
@@ -45,8 +47,22 @@ const (
 	pendingCookie = "__Host-pylon-app-check"
 
 	checkTTL = 60 * time.Second
+	// checkLoadTTL is how long the page of a check begun through the API may take
+	// to load.
+	checkLoadTTL = 15 * time.Second
+	// checkResultTTL is how long the result of such a check is kept after its end.
+	checkResultTTL = 10 * time.Minute
 	// maxStartedChecks limits the checks begun without a ticket.
 	maxStartedChecks = 32
+)
+
+// Why a check didn't pass, as in pylon.v1 BrowserCheck.failures. The pages use
+// the same codes.
+const (
+	failedSecureContext = "secure_context"
+	failedCookie        = "cookie_dropped"
+	failedStorage       = "storage_unavailable"
+	failedToLoad        = "not_reached"
 )
 
 //go:embed check
@@ -78,9 +94,19 @@ var (
 
 // browserCheck is one check of one browser. Secrets are kept as hashes.
 type browserCheck struct {
+	url     string // of the page
+	created time.Time
 	expires time.Time
 	cookie  string // hash of the checkCookie that was set last
-	passed  bool
+	dropped bool   // that cookie didn't come back
+	loaded  bool   // the page was sent
+
+	// The result, once finished is set. Without failures the browser passed.
+	finished time.Time
+	failures []string
+
+	// Of a check begun through the API, which keeps its result:
+	id string
 
 	// Of a check that a launch began:
 	ticket  string // hash
@@ -88,8 +114,61 @@ type browserCheck struct {
 	back    string // URL of the launch page, without a ticket
 }
 
-// browserChecks holds the unfinished checks by host. They are gone after a
-// restart, like the pages that wait for them.
+func (c *browserCheck) passed() bool { return !c.finished.IsZero() && len(c.failures) == 0 }
+
+// deadline is when the check ends if nothing more happens.
+func (c *browserCheck) deadline() time.Time {
+	if load := c.created.Add(checkLoadTTL); c.id != "" && !c.loaded && load.Before(c.expires) {
+		return load
+	}
+	return c.expires
+}
+
+// open reports whether the check still waits for its result.
+func (c *browserCheck) open(now time.Time) bool {
+	return c.finished.IsZero() && c.deadline().After(now)
+}
+
+// kept reports whether anything may still ask for the check.
+func (c *browserCheck) kept(now time.Time) bool {
+	if c.id == "" {
+		return c.expires.After(now)
+	}
+	end := c.finished
+	if end.IsZero() {
+		end = c.deadline()
+	}
+	return end.Add(checkResultTTL).After(now)
+}
+
+// result returns the check as API callers see it.
+func (c *browserCheck) result(now time.Time) *pylonv1.BrowserCheck {
+	out := &pylonv1.BrowserCheck{
+		Id: c.id, Url: c.url, CreatedAt: timestamppb.New(c.created), ExpiresAt: timestamppb.New(c.expires),
+	}
+	switch {
+	case c.passed():
+		out.State = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_PASSED
+	case !c.finished.IsZero():
+		out.State = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_FAILED
+		out.Failures = slices.Clone(c.failures)
+	case c.open(now) && c.loaded:
+		out.State = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_RUNNING
+	case c.open(now):
+		out.State = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_PENDING
+	default:
+		out.State = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_EXPIRED
+		if !c.loaded {
+			out.Failures = []string{failedToLoad}
+		} else if c.dropped { // the page saw it too, but never reported
+			out.Failures = []string{failedCookie}
+		}
+	}
+	return out
+}
+
+// browserChecks holds the checks by host. They are gone after a restart, like
+// the pages that wait for them.
 type browserChecks struct {
 	local *LocalOrigins
 	now   func() time.Time
@@ -101,8 +180,6 @@ type browserChecks struct {
 func newBrowserChecks(local *LocalOrigins, now func() time.Time) *browserChecks {
 	return &browserChecks{local: local, now: now, byHost: map[string]*browserCheck{}}
 }
-
-var errTooManyChecks = errors.New("too many browser checks")
 
 // add begins a check and returns the URL of its page. A launch has one check at
 // most, so a new one replaces the last.
@@ -116,20 +193,22 @@ func (b *browserChecks) add(c *browserCheck) (string, error) {
 	now, started := b.now(), 0
 	for h, old := range b.byHost {
 		switch {
-		case !old.expires.After(now), c.ticket != "" && old.ticket == c.ticket:
+		case !old.kept(now), c.ticket != "" && old.ticket == c.ticket:
 			delete(b.byHost, h)
-		case old.ticket == "":
+		case old.ticket == "" && (old.id == "" || old.open(now)):
 			started++
 		}
 	}
 	if c.ticket == "" && started >= maxStartedChecks {
-		return "", errTooManyChecks
+		return "", ErrTooManyChecks
 	}
+	c.created = now
 	if limit := now.Add(checkTTL); c.expires.IsZero() || c.expires.After(limit) {
 		c.expires = limit
 	}
+	c.url = "http://" + b.local.authority(host) + checkPrefix
 	b.byHost[host] = c
-	return "http://" + b.local.authority(host) + checkPrefix, nil
+	return c.url, nil
 }
 
 // update calls f with the open check at host, and reports whether there is one.
@@ -137,11 +216,24 @@ func (b *browserChecks) update(host string, f func(*browserCheck)) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	c := b.byHost[host]
-	if c == nil || c.passed || !c.expires.After(b.now()) {
+	if c == nil || !c.open(b.now()) {
 		return false
 	}
 	f(c)
 	return true
+}
+
+// result returns the check with this ID, or nil.
+func (b *browserChecks) result(id string) *pylonv1.BrowserCheck {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	for _, c := range b.byHost {
+		if id != "" && c.id == id && c.kept(now) {
+			return c.result(now)
+		}
+	}
+	return nil
 }
 
 // passedTicket returns the hash of the ticket whose check passed in the browser
@@ -154,7 +246,7 @@ func (b *browserChecks) passedTicket(pending string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, c := range b.byHost {
-		if c.passed && c.pending != "" && c.expires.After(b.now()) &&
+		if c.passed() && c.pending != "" && c.expires.After(b.now()) &&
 			subtle.ConstantTimeCompare([]byte(c.pending), []byte(hash)) == 1 {
 			return c.ticket
 		}
@@ -201,6 +293,11 @@ func (b *browserChecks) serve(rw http.ResponseWriter, req *http.Request) {
 		b.returnCookie(w, req, host)
 	case "POST passed":
 		b.pass(w, req, host)
+	case "POST failed":
+		b.fail(w, req, host)
+	case "GET ":
+		b.update(host, func(c *browserCheck) { c.loaded = true })
+		serveAsset(w, req, checkAssets, name)
 	default:
 		serveAsset(w, req, checkAssets, name)
 	}
@@ -208,7 +305,7 @@ func (b *browserChecks) serve(rw http.ResponseWriter, req *http.Request) {
 
 func (b *browserChecks) setCookie(w http.ResponseWriter, host string) {
 	token := newToken()
-	if !b.update(host, func(c *browserCheck) { c.cookie = hashToken(token) }) {
+	if !b.update(host, func(c *browserCheck) { c.cookie, c.dropped = hashToken(token), false }) {
 		writeCheckGone(w)
 		return
 	}
@@ -218,7 +315,10 @@ func (b *browserChecks) setCookie(w http.ResponseWriter, host string) {
 
 func (b *browserChecks) returnCookie(w http.ResponseWriter, req *http.Request, host string) {
 	came := false
-	if !b.update(host, func(c *browserCheck) { came = c.cookieCame(req) }) {
+	if !b.update(host, func(c *browserCheck) {
+		came = c.cookieCame(req)
+		c.dropped = !came
+	}) {
 		writeCheckGone(w)
 		return
 	}
@@ -235,7 +335,10 @@ func (b *browserChecks) pass(w http.ResponseWriter, req *http.Request, host stri
 	came, back := false, ""
 	if !b.update(host, func(c *browserCheck) {
 		came, back = c.cookieCame(req), c.back
-		c.passed = came
+		c.dropped = !came
+		if came {
+			c.finished = b.now()
+		}
 	}) {
 		writeCheckGone(w)
 		return
@@ -247,6 +350,41 @@ func (b *browserChecks) pass(w http.ResponseWriter, req *http.Request, host stri
 	setHostCookie(w, checkCookie, "", -1)
 	if back != "" {
 		w.Header().Set("Location", back)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// fail ends a check that didn't pass, for the reasons in the query. Whether the
+// cookie came back is Pylon's own finding, whatever the page says.
+func (b *browserChecks) fail(w http.ResponseWriter, req *http.Request, host string) {
+	var failures []string
+	for _, reason := range req.URL.Query()["reason"] {
+		switch reason {
+		case failedSecureContext, failedStorage:
+			if !slices.Contains(failures, reason) {
+				failures = append(failures, reason)
+			}
+		case failedCookie:
+		default:
+			writeAppError(w, http.StatusBadRequest, "invalid_request", "Unknown reason.")
+			return
+		}
+	}
+	found := false
+	if !b.update(host, func(c *browserCheck) {
+		if c.dropped {
+			failures = append(failures, failedCookie)
+		}
+		if found = len(failures) > 0; found {
+			c.failures, c.finished = failures, b.now()
+		}
+	}) {
+		writeCheckGone(w)
+		return
+	}
+	if !found {
+		writeAppError(w, http.StatusBadRequest, "invalid_request", "A failed check needs a reason.")
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -366,6 +504,42 @@ func (g *Registry) StartCheck(rw http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusCreated)
+}
+
+// Errors of CreateBrowserCheck and GetBrowserCheck.
+var (
+	ErrNoApps              = errors.New("no app has a route")
+	ErrTooManyChecks       = errors.New("too many browser checks")
+	ErrBrowserCheckUnknown = errors.New("no such browser check")
+)
+
+// CreateBrowserCheck begins a check for a caller that opens its page in a
+// browser and reads the result. Passing it authorizes nothing.
+func (g *Registry) CreateBrowserCheck() (*pylonv1.BrowserCheck, error) {
+	if !g.ChecksBrowsers() {
+		return nil, ErrBrowserCheckUnknown
+	}
+	// The port is open only while an app is served.
+	if !g.servesApps() {
+		return nil, ErrNoApps
+	}
+	// The ID isn't in the page's address: that page must not know it.
+	c := &browserCheck{id: "chk_" + newToken()}
+	checks := g.plane.tickets.checks
+	if _, err := checks.add(c); err != nil {
+		return nil, err
+	}
+	return checks.result(c.id), nil
+}
+
+// GetBrowserCheck returns a check of CreateBrowserCheck as it is now.
+func (g *Registry) GetBrowserCheck(id string) (*pylonv1.BrowserCheck, error) {
+	if g.ChecksBrowsers() {
+		if c := g.plane.tickets.checks.result(id); c != nil {
+			return c, nil
+		}
+	}
+	return nil, ErrBrowserCheckUnknown
 }
 
 // servesApps reports whether any ticket route is being served.

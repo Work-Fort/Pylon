@@ -306,8 +306,25 @@ At the address of an open check, on the app port:
 | `POST cookie` | `204`, sets the test cookie `__Host-pylon-check` |
 | `GET cookie` | `204` if the cookie came back, or `409 cookie_dropped` |
 | `POST passed` | `204`, with the launch page in `Location` if a launch began the check; `409 cookie_dropped` without the cookie |
+| `POST failed?reason=` | `204`, ends the check. `reason`, once or more: `secure_context`, `storage_unavailable` or `cookie_dropped`, which counts only if Pylon saw it. `400 invalid_request` for any other, or if none counts |
 
 A check that has ended answers `404`.
+
+### Browser check results: signed-in person → Pylon
+
+`POST /v1/browser-checks` and `GET /v1/browser-checks/{id}` (`pylon.v1` browser_check.proto), on Pylon's main listener;
+see [browser-check.md](browser-check.md#read-the-result-from-a-program). Errors are `AppAccessError`.
+
+| Status | Code | When |
+|--------|------|------|
+| 200, 201 | | The check |
+| 400 | `invalid_request` | The body isn't valid JSON for the request; no body is fine |
+| 401 | | No valid token |
+| 403 | `people_only` | The caller isn't a signed-in person |
+| 404 | `not_found` | No check with this ID, or its result is no longer kept |
+| 404 | (plain text) | This Pylon doesn't serve apps on a single computer |
+| 409 | `no_apps` | No app is served yet |
+| 429 | `rate_limited` | 32 checks are running |
 
 ### App state: browser → Pylon → Combine
 

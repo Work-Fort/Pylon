@@ -68,27 +68,29 @@ async function works(test, time = patience) {
 
 async function main() {
   const failed = [];
-  if (!isSecureContext) failed.push('secure');
+  if (!isSecureContext) failed.push('secure_context');
 
   if (!saved) {
     const value = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
     await request('POST', 'cookie');
-    if (!await cookieReturns()) failed.push('cookie');
-    if (!await works(async () => { await save(value); return true; })) failed.push('storage');
+    if (!await cookieReturns()) failed.push('cookie_dropped');
+    if (!await works(async () => { await save(value); return true; })) failed.push('storage_unavailable');
     if (failed.length === 0) {
       history.replaceState(null, '', '#' + value);
       location.reload();
       return;
     }
   } else {
-    if (!await cookieReturns()) failed.push('cookie');
-    if (!await works(async () => await load() === saved)) failed.push('storage');
+    if (!await cookieReturns()) failed.push('cookie_dropped');
+    if (!await works(async () => await load() === saved)) failed.push('storage_unavailable');
   }
 
   // Leave nothing behind; if that fails, it does no harm.
   await works(async () => { await finished(indexedDB.deleteDatabase(database)); return true; }, 2000);
   if (failed.length > 0) {
     reportFailures(failed);
+    // The page says what is wrong even if Pylon can't be told.
+    await works(() => request('POST', 'failed?' + new URLSearchParams(failed.map((code) => ['reason', code]))));
     return;
   }
   const next = (await request('POST', 'passed')).headers.get('Location');
