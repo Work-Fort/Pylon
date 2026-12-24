@@ -240,7 +240,22 @@ Grant the hosts in use before turning it on, or their projects can't create thos
    pylon route-certs settings --check-http-names
    ```
 
-These settings are in the database. Change them on the Pylon host, as the user of the daemon, which follows within 30 seconds:
+These settings are in the database. Change them through the API, which implements `pylon.v1` certificate_settings.proto for operators only (403 `forbidden` for anyone else) and applies changes at once, without a restart, to stored routes too:
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /v1/host-suffix-grants?project_id=&limit=&page_token=` | | `grants`, by project and suffix (50 per page, at most 200), and `next_page_token` if there are more. |
+| `PUT /v1/host-suffix-grants/{project_id}/{suffix}` | `{"sources":["internal","public"]}` | The grant. Replaces the sources of one that exists; `["public"]` allows only public certificates. |
+| `DELETE /v1/host-suffix-grants/{project_id}/{suffix}` | | `{}`, or 404 `not_found`. |
+| `GET /v1/internal-suffixes?limit=&page_token=` | | `suffixes`, sorted, in pages like the grants. |
+| `PUT /v1/internal-suffixes/{suffix}` | | The suffix, also if it was marked already. |
+| `DELETE /v1/internal-suffixes/{suffix}` | | `{}`, or 404 `not_found`. |
+| `GET /v1/certificate-settings` | | `settings` with their `revision` and `updated_at`. Empty, false and zero fields are left out. |
+| `PATCH /v1/certificate-settings` | `{"base_revision":"1","public_names_per_week":5}` | The settings. Fields left out stay as they are. `base_revision` must be the current revision; otherwise, also when it's missing, 409 `stale_revision`. |
+
+The settings are `internal_directory_url`, `internal_eab_key_id`, `public_enabled`, `public_directory_url`, `public_dns_provider`, `public_dns_zone_id`, `public_names_per_week` and `check_http_names`. Values that aren't valid get 422 `invalid_route` with the `field`. The API never takes or shows secrets: they stay in the secret file.
+
+Or change them on the Pylon host, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply. `grant add` always allows internal certificates; only the API can grant `public` alone:
 
 ```sh
 pylon route-certs settings --internal-directory https://ca.example.com/acme/pylon/directory --internal-eab-key-id KEY_ID

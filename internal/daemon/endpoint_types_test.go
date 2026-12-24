@@ -66,6 +66,16 @@ var typedEndpoints = map[string]bodies{
 	"PUT /v1/endpoints/{id}/disabled": {&pylonv1.SetEndpointDisabledRequest{}, &pylonv1.SetEndpointDisabledResponse{}},
 	"DELETE /v1/endpoints/{id}":       {nil, &pylonv1.DeleteEndpointResponse{}},
 
+	// The PUT of an internal suffix and the DELETEs have everything in the path.
+	"GET /v1/host-suffix-grants":                          {nil, &pylonv1.ListHostSuffixGrantsResponse{}},
+	"PUT /v1/host-suffix-grants/{project_id}/{suffix}":    {&pylonv1.GrantHostSuffixRequest{}, &pylonv1.GrantHostSuffixResponse{}},
+	"DELETE /v1/host-suffix-grants/{project_id}/{suffix}": {nil, &pylonv1.RevokeHostSuffixResponse{}},
+	"GET /v1/internal-suffixes":                           {nil, &pylonv1.ListInternalSuffixesResponse{}},
+	"PUT /v1/internal-suffixes/{suffix}":                  {nil, &pylonv1.AddInternalSuffixResponse{}},
+	"DELETE /v1/internal-suffixes/{suffix}":               {nil, &pylonv1.RemoveInternalSuffixResponse{}},
+	"GET /v1/certificate-settings":                        {nil, &pylonv1.GetCertificateSettingsResponse{}},
+	"PATCH /v1/certificate-settings":                      {&pylonv1.UpdateCertificateSettingsRequest{}, &pylonv1.UpdateCertificateSettingsResponse{}},
+
 	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
 	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
 

@@ -67,8 +67,21 @@ func TestCommands(t *testing.T) {
 		{"grant remove prj apps.test", "!"},
 	} {
 		out, err := run(strings.Fields(tc.args)...)
+		if tc.args == "settings --public-names-per-week=-1" && (err == nil || strings.Contains(err.Error(), "invalid_route")) {
+			t.Errorf("error %v shows the API's code", err)
+		}
 		if (err != nil) != (tc.want == "!") || (err == nil && !strings.Contains(out, tc.want)) {
 			t.Errorf("%s: %q, %v; want %q", tc.args, out, err, tc.want)
 		}
+	}
+
+	s, err = sqlite.OpenExisting(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Seven of the commands above changed something.
+	if got, err := s.GetCertificateSettings(context.Background()); err != nil || got.Revision != 8 || got.UpdatedAt.IsZero() {
+		t.Errorf("settings %+v, %v; want revision 8", got, err)
 	}
 }

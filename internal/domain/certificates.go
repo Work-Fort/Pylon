@@ -39,6 +39,12 @@ type CertificateSettings struct {
 	// CheckHTTPNames also limits plain http routes to granted host names. Off,
 	// only https and tls routes are.
 	CheckHTTPNames bool
+
+	// Revision starts at 1 and increases with every change. The store sets it.
+	Revision int64
+	// UpdatedAt is when the settings last changed, or zero when that isn't
+	// known. The store sets it.
+	UpdatedAt time.Time
 }
 
 // HostGrant lets a project use a host name suffix: that name itself and every
@@ -46,8 +52,9 @@ type CertificateSettings struct {
 type HostGrant struct {
 	ProjectID string
 	Suffix    string
-	// Public also allows public certificates for these names.
-	Public bool
+	// Sources are the certificate sources allowed for these names, sorted:
+	// CertificateInternal, CertificatePublic or both.
+	Sources []string
 }
 
 // RouteCertificate is the stored certificate of one host name, and how its
@@ -107,7 +114,11 @@ type CertificateState struct {
 // each project may use.
 type HostNameStore interface {
 	GetCertificateSettings(ctx context.Context) (CertificateSettings, error)
-	PutCertificateSettings(ctx context.Context, s CertificateSettings) error
+	// UpdateCertificateSettings stores what change makes of the current settings
+	// and returns the result. Nothing else writes them meanwhile. An error of
+	// change is returned as is and leaves them alone, and so does a change that
+	// changes nothing. change must not use the store.
+	UpdateCertificateSettings(ctx context.Context, change func(*CertificateSettings) error) (CertificateSettings, error)
 
 	// ListInternalSuffixes returns the suffixes whose names never go to a
 	// public CA, sorted.
@@ -118,7 +129,7 @@ type HostNameStore interface {
 
 	// ListHostGrants returns every grant by project and suffix.
 	ListHostGrants(ctx context.Context) ([]HostGrant, error)
-	// PutHostGrant adds a grant or changes its Public.
+	// PutHostGrant adds a grant or replaces its Sources.
 	PutHostGrant(ctx context.Context, g HostGrant) error
 	// DeleteHostGrant returns ErrNotFound for an unknown grant.
 	DeleteHostGrant(ctx context.Context, projectID, suffix string) error

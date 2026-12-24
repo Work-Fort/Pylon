@@ -89,10 +89,11 @@ func (n nameRules) check(r *pylonv1.Route) *Error {
 	refuse := func(field, format string, args ...any) *Error {
 		return &Error{Code: CodeNameNotAllowed, Message: fmt.Sprintf(format, args...), Field: field}
 	}
-	granted, public := false, false
+	granted := false
+	var sources []string
 	for _, g := range n.grants {
 		if g.ProjectID == r.GetProjectId() && underSuffix(host, g.Suffix) {
-			granted, public = true, public || g.Public
+			granted, sources = true, append(sources, g.Sources...)
 		}
 	}
 	if !granted {
@@ -101,14 +102,17 @@ func (n nameRules) check(r *pylonv1.Route) *Error {
 	internal := slices.ContainsFunc(n.internal, func(s string) bool { return underSuffix(host, s) })
 	switch l.GetCertificate().GetSource() {
 	case domain.CertificateInternal:
-		if !internal {
+		switch {
+		case !internal:
 			return refuse(certSourceField, "%s isn't an internal name, so the internal certificate authority can't certify it.", host)
+		case !slices.Contains(sources, domain.CertificateInternal):
+			return refuse(certSourceField, "This project may not use internal certificates for %s.", host)
 		}
 	case domain.CertificatePublic:
 		switch {
 		case internal:
 			return refuse(certSourceField, "%s is an internal name. Public certificate authorities publish every name they certify, so it can't have a public certificate.", host)
-		case !public:
+		case !slices.Contains(sources, domain.CertificatePublic):
 			return refuse(certSourceField, "This project may not use public certificates for %s.", host)
 		}
 	}

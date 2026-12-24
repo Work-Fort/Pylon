@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -330,7 +331,7 @@ INSERT INTO meta VALUES ('seeded_at', '2026-12-14T00:00:00.2Z');
 }
 
 // Settings stored before check_http_names and the DNS provider existed leave
-// them off.
+// them off, and start at revision 1. Grants allowed internal certificates.
 func TestUpgradeAddsCertificateSettings(t *testing.T) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
 	db, err := sql.Open("sqlite", path)
@@ -345,24 +346,64 @@ func TestUpgradeAddsCertificateSettings(t *testing.T) {
 		public_directory      TEXT NOT NULL,
 		public_names_per_week INTEGER NOT NULL
 	);
-	INSERT INTO route_certificate_settings VALUES (1, 'https://ca.test/dir', 'kid', 1, '', 3);`); err != nil {
+	INSERT INTO route_certificate_settings VALUES (1, 'https://ca.test/dir', 'kid', 1, '', 3);
+	CREATE TABLE route_host_grants (
+		project_id TEXT NOT NULL,
+		suffix     TEXT NOT NULL,
+		public     INTEGER NOT NULL,
+		PRIMARY KEY (project_id, suffix)
+	);
+	INSERT INTO route_host_grants VALUES ('prj', 'a.test', 0), ('prj', 'b.test', 1);`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	want := domain.CertificateSettings{InternalDirectory: "https://ca.test/dir", InternalKeyID: "kid", PublicEnabled: true, PublicNamesPerWeek: 3}
+	want := domain.CertificateSettings{InternalDirectory: "https://ca.test/dir", InternalKeyID: "kid", PublicEnabled: true, PublicNamesPerWeek: 3, Revision: 1}
 	store := open(t, path)
 	if got, err := store.GetCertificateSettings(ctx); err != nil || got != want {
 		t.Fatalf("after the upgrade: %+v, %v", got, err)
 	}
-	want.CheckHTTPNames = true
-	want.PublicDNSProvider, want.PublicDNSZoneID = domain.DNSProviderRoute53, "Z1"
-	if err := store.PutCertificateSettings(ctx, want); err != nil {
+	grants := []domain.HostGrant{
+		{ProjectID: "prj", Suffix: "a.test", Sources: []string{"internal"}},
+		{ProjectID: "prj", Suffix: "b.test", Sources: []string{"internal", "public"}},
+	}
+	if got, err := store.ListHostGrants(ctx); err != nil || !reflect.DeepEqual(got, grants) {
+		t.Fatalf("grants after the upgrade: %+v, %v", got, err)
+	}
+	grants[1].Sources = []string{"public"}
+	if err := store.PutHostGrant(ctx, grants[1]); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := open(t, path).GetCertificateSettings(ctx); err != nil || got != want {
+	want.CheckHTTPNames = true
+	want.PublicDNSProvider, want.PublicDNSZoneID = domain.DNSProviderRoute53, "Z1"
+	put := func(s *domain.CertificateSettings) error { *s = want; return nil }
+	stored, err := store.UpdateCertificateSettings(ctx, put)
+	if err != nil || stored.Revision != 2 || stored.UpdatedAt.IsZero() {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	// Neither the same settings nor a refused change count.
+	if got, err := store.UpdateCertificateSettings(ctx, put); err != nil || got.Revision != 2 || !got.UpdatedAt.Equal(stored.UpdatedAt) {
+		t.Errorf("stored again: %+v, %v", got, err)
+	}
+	refused := errors.New("refused")
+	if _, err := store.UpdateCertificateSettings(ctx, func(s *domain.CertificateSettings) error {
+		s.PublicEnabled = false
+		return refused
+	}); !errors.Is(err, refused) {
+		t.Errorf("refused change: %v", err)
+	}
+	want.Revision, want.UpdatedAt = 2, stored.UpdatedAt
+	reopened := open(t, path)
+	got, err := reopened.GetCertificateSettings(ctx)
+	if !got.UpdatedAt.Equal(want.UpdatedAt) {
+		t.Errorf("updated at %v, want %v", got.UpdatedAt, want.UpdatedAt)
+	}
+	if got.UpdatedAt = want.UpdatedAt; err != nil || got != want {
 		t.Errorf("after reopening: %+v, %v", got, err)
+	}
+	if got, err := reopened.ListHostGrants(ctx); err != nil || !reflect.DeepEqual(got, grants) {
+		t.Errorf("grants after reopening: %+v, %v", got, err)
 	}
 }

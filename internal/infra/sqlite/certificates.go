@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -31,30 +32,58 @@ func fromMillis(ms int64) time.Time {
 // GetCertificateSettings returns the defaults, with everything off, until
 // settings are stored.
 func (s *Store) GetCertificateSettings(ctx context.Context) (domain.CertificateSettings, error) {
+	return certificateSettings(ctx, s.db)
+}
+
+func certificateSettings(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (domain.CertificateSettings, error) {
 	var c domain.CertificateSettings
-	err := s.db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
-		public_dns_provider, public_dns_zone_id, check_http_names FROM route_certificate_settings WHERE id = 1`).
+	var updated string
+	err := db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
+		public_dns_provider, public_dns_zone_id, check_http_names, revision, updated_at FROM route_certificate_settings WHERE id = 1`).
 		Scan(&c.InternalDirectory, &c.InternalKeyID, &c.PublicEnabled, &c.PublicDirectory, &c.PublicNamesPerWeek,
-			&c.PublicDNSProvider, &c.PublicDNSZoneID, &c.CheckHTTPNames)
+			&c.PublicDNSProvider, &c.PublicDNSZoneID, &c.CheckHTTPNames, &c.Revision, &updated)
 	if isNoRows(err) {
-		return domain.CertificateSettings{PublicNamesPerWeek: defaultPublicNamesPerWeek}, nil
+		return domain.CertificateSettings{PublicNamesPerWeek: defaultPublicNamesPerWeek, Revision: 1}, nil
 	}
 	if err != nil {
 		return domain.CertificateSettings{}, fmt.Errorf("get certificate settings: %w", err)
 	}
+	c.UpdatedAt = parseTime(updated)
 	return c, nil
 }
 
-// PutCertificateSettings replaces the settings.
-func (s *Store) PutCertificateSettings(ctx context.Context, c domain.CertificateSettings) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_certificate_settings
-		(id, internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
-		public_dns_provider, public_dns_zone_id, check_http_names) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.InternalDirectory, c.InternalKeyID, c.PublicEnabled, c.PublicDirectory, c.PublicNamesPerWeek,
-		c.PublicDNSProvider, c.PublicDNSZoneID, c.CheckHTTPNames); err != nil {
-		return fmt.Errorf("store certificate settings: %w", err)
+// UpdateCertificateSettings changes the settings and increases their revision.
+func (s *Store) UpdateCertificateSettings(ctx context.Context, change func(*domain.CertificateSettings) error) (domain.CertificateSettings, error) {
+	var c domain.CertificateSettings
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		cur, err := certificateSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		c = cur
+		if err := change(&c); err != nil {
+			return err
+		}
+		c.Revision, c.UpdatedAt = cur.Revision, cur.UpdatedAt
+		if c == cur {
+			return nil
+		}
+		c.Revision, c.UpdatedAt = cur.Revision+1, now()
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO route_certificate_settings
+			(id, internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
+			public_dns_provider, public_dns_zone_id, check_http_names, revision, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.InternalDirectory, c.InternalKeyID, c.PublicEnabled, c.PublicDirectory, c.PublicNamesPerWeek,
+			c.PublicDNSProvider, c.PublicDNSZoneID, c.CheckHTTPNames, c.Revision, formatTime(c.UpdatedAt)); err != nil {
+			return fmt.Errorf("store certificate settings: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.CertificateSettings{}, err
 	}
-	return nil
+	return c, nil
 }
 
 // ListInternalSuffixes returns the internal suffixes, sorted.
@@ -90,7 +119,7 @@ func (s *Store) DeleteInternalSuffix(ctx context.Context, suffix string) error {
 
 // ListHostGrants returns every grant by project and suffix.
 func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, suffix, public FROM route_host_grants ORDER BY project_id, suffix`)
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, suffix, internal, public FROM route_host_grants ORDER BY project_id, suffix`)
 	if err != nil {
 		return nil, fmt.Errorf("list host grants: %w", err)
 	}
@@ -98,8 +127,15 @@ func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) 
 	var out []domain.HostGrant
 	for rows.Next() {
 		var g domain.HostGrant
-		if err := rows.Scan(&g.ProjectID, &g.Suffix, &g.Public); err != nil {
+		var internal, public bool
+		if err := rows.Scan(&g.ProjectID, &g.Suffix, &internal, &public); err != nil {
 			return nil, fmt.Errorf("list host grants: %w", err)
+		}
+		if internal {
+			g.Sources = append(g.Sources, domain.CertificateInternal)
+		}
+		if public {
+			g.Sources = append(g.Sources, domain.CertificatePublic)
 		}
 		out = append(out, g)
 	}
@@ -108,8 +144,8 @@ func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) 
 
 // PutHostGrant adds or replaces a grant.
 func (s *Store) PutHostGrant(ctx context.Context, g domain.HostGrant) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_host_grants (project_id, suffix, public) VALUES (?, ?, ?)`,
-		g.ProjectID, g.Suffix, g.Public); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_host_grants (project_id, suffix, internal, public) VALUES (?, ?, ?, ?)`,
+		g.ProjectID, g.Suffix, slices.Contains(g.Sources, domain.CertificateInternal), slices.Contains(g.Sources, domain.CertificatePublic)); err != nil {
 		return fmt.Errorf("store host grant: %w", err)
 	}
 	return nil

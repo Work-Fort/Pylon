@@ -29,7 +29,7 @@ import (
 // and grants the project "prj" the names under "test".
 func addPolicies(t *testing.T, store domain.Store) {
 	t.Helper()
-	if err := store.PutHostGrant(context.Background(), domain.HostGrant{ProjectID: "prj", Suffix: "test"}); err != nil {
+	if err := store.PutHostGrant(context.Background(), domain.HostGrant{ProjectID: "prj", Suffix: "test", Sources: []string{"internal"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ImportNetworkPolicies(context.Background(), store, "local=127.0.0.0/8,none=10.255.0.0/16"); err != nil {
