@@ -12,7 +12,8 @@ const (
 	CertificateInternal = "internal"
 )
 
-// CertificateSettings are the runtime settings of route certificates.
+// CertificateSettings are the runtime settings of route certificates and host
+// names.
 type CertificateSettings struct {
 	// InternalDirectory is the ACME directory URL of the installation's own
 	// CA. Empty: no internal certificates.
@@ -27,6 +28,9 @@ type CertificateSettings struct {
 	// PublicNamesPerWeek is how many new public names each project may take in
 	// seven days.
 	PublicNamesPerWeek int
+	// CheckHTTPNames also limits plain http routes to granted host names. Off,
+	// only https and tls routes are.
+	CheckHTTPNames bool
 }
 
 // HostGrant lets a project use a host name suffix: that name itself and every
