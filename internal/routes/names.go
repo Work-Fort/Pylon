@@ -56,6 +56,8 @@ func underSuffix(host, suffix string) bool {
 type nameRules struct {
 	internal []string
 	grants   []domain.HostGrant
+	// http is CertificateSettings.CheckHTTPNames.
+	http bool
 }
 
 func (g *Registry) nameRules(ctx context.Context) (nameRules, error) {
@@ -64,15 +66,23 @@ func (g *Registry) nameRules(ctx context.Context) (nameRules, error) {
 	if n.internal, err = g.store.ListInternalSuffixes(ctx); err != nil {
 		return nameRules{}, err
 	}
-	n.grants, err = g.store.ListHostGrants(ctx)
-	return n, err
+	if n.grants, err = g.store.ListHostGrants(ctx); err != nil {
+		return nameRules{}, err
+	}
+	s, err := g.store.GetCertificateSettings(ctx)
+	if err != nil {
+		return nameRules{}, err
+	}
+	n.http = s.CheckHTTPNames
+	return n, nil
 }
 
-// check returns name_not_allowed when the project of an https or tls route may
-// not use its host name, or not with a certificate from that source.
+// check returns name_not_allowed when the project of a route may not use its
+// host name, or not with a certificate from that source. Names of plain http
+// routes are only checked when that is turned on.
 func (n nameRules) check(r *pylonv1.Route) *Error {
 	l := r.GetListener()
-	if !needsGrant(l) {
+	if !needsGrant(l) && (!n.http || l.GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP) {
 		return nil
 	}
 	host := l.GetMatch().GetHost()
@@ -133,14 +143,14 @@ func keepsName(cur, r *pylonv1.Route) bool {
 	cl, l := cur.GetListener(), r.GetListener()
 	return cl.GetMatch().GetHost() == l.GetMatch().GetHost() &&
 		cl.GetCertificate().GetSource() == l.GetCertificate().GetSource() &&
-		// Otherwise an http route, whose name was never checked, could turn into
-		// a tls one.
+		// Otherwise an http route, whose name may never have been checked, could
+		// turn into a tls one.
 		needsGrant(cl) == needsGrant(l) && terminates(cl) == terminates(l)
 }
 
-// needsGrant reports whether a listener's host name must be granted.
-//
-// Plain http routes don't need it yet: the ones that exist have no grants.
+// needsGrant reports whether a listener's host name must always be granted.
+// Plain http routes need it only with CertificateSettings.CheckHTTPNames,
+// because older ones may have no grants.
 func needsGrant(l *pylonv1.Listener) bool {
 	return l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS || l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS
 }

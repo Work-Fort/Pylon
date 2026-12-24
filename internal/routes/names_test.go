@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"testing"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -257,5 +258,92 @@ func TestDisableAndRenameAlwaysWork(t *testing.T) {
 				t.Errorf("enable: %v, %v, want %v", err, s, tc.enabled)
 			}
 		})
+	}
+}
+
+// Plain http routes need a grant only while the setting is on, and then only
+// for a name they don't have yet. Stored routes keep running.
+func TestCheckHTTPNames(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	g := New(Config{Store: store})
+	defer g.Close()
+	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
+	addEndpoint(t, store, "ep_o", "other", "http://127.0.0.1:1")
+	turn := func(on bool) {
+		t.Helper()
+		if err := store.PutCertificateSettings(ctx, domain.CertificateSettings{CheckHTTPNames: on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	port := freePort(t)
+
+	// Off by default.
+	r := mustCreate(t, g, endpointRoute(port, "old.test"))
+	turn(true)
+	if err := g.store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "in.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	active := func(what string) {
+		t.Helper()
+		got, err := g.Get(ctx, r.GetId(), operator)
+		if err != nil || got.GetStatus().GetState() != pylonv1.RouteState_ROUTE_STATE_ACTIVE {
+			t.Errorf("%s: %v, %v", what, got.GetStatus(), err)
+		}
+	}
+	active("stored route")
+
+	for _, host := range []string{"in.test", "a.in.test"} {
+		mustCreate(t, g, endpointRoute(port, host))
+	}
+	for _, host := range []string{"new.test", "notin.test"} {
+		_, err := g.Create(ctx, endpointRoute(port, host), operator)
+		var re *Error
+		if !errors.As(err, &re) || re.Code != CodeNameNotAllowed || re.Field != hostField {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	// A grant is for one project.
+	other := endpointRoute(port, "b.in.test")
+	other.ProjectId = "other"
+	other.GetUpstream().GetServiceEndpoint().EndpointId = "ep_o"
+	if _, err := g.Create(ctx, other, operator); !hasCode(err, CodeNameNotAllowed) {
+		t.Errorf("grant of another project: %v", err)
+	}
+
+	update := func(edit func(*pylonv1.Route), disabled *bool) error {
+		in := cloneInput(r)
+		edit(in)
+		out, err := g.Update(ctx, r.GetId(), in, r.GetRevision(), disabled, operator)
+		if err == nil {
+			r = out
+		}
+		return err
+	}
+	yes, no := true, false
+	for _, d := range []*bool{&yes, &no} {
+		if err := update(func(*pylonv1.Route) {}, d); err != nil {
+			t.Errorf("disabled %v: %v", *d, err)
+		}
+	}
+	if err := update(func(r *pylonv1.Route) { r.Listener.Match.PathPrefix = "/x" }, nil); err != nil {
+		t.Errorf("same host: %v", err)
+	}
+	active("changed route on the same host")
+	toHost := func(host string) func(*pylonv1.Route) {
+		return func(r *pylonv1.Route) { r.Listener.Match.Host = host }
+	}
+	if err := update(toHost("new.test"), nil); !hasCode(err, CodeNameNotAllowed) {
+		t.Errorf("another host: %v", err)
+	}
+	if err := update(toHost("c.in.test"), nil); err != nil {
+		t.Errorf("another host with a grant: %v", err)
+	}
+	turn(false)
+	if err := update(toHost("new.test"), nil); err != nil {
+		t.Errorf("another host, turned off: %v", err)
 	}
 }

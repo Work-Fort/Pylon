@@ -214,7 +214,30 @@ Without a certificate a route is `pending`, or `failed` when the CA refuses the 
 
 HTTPS and TLS routes, with `passthrough` too, may only use names under suffixes granted to their project; others get 403 `name_not_allowed`. So does `public` without a grant for it, and always under an internal suffix, because public CAs publish every name. A project may take a limited number of new public names in seven days (429 `name_quota_exceeded`). Removing a grant turns the project's routes with a certificate `failed`; stored `passthrough` routes keep running. An update that keeps the host and the certificate source isn't checked against these rules again, so such routes can still be disabled, renamed or changed otherwise.
 
-Plain HTTP routes aren't checked against grants yet: any project can use any host name no other project uses.
+Plain HTTP routes, `ticket` ones included, are checked against grants only with `check-http-names`, which is off by default: until then any project can use any host name no other project uses. Turned on, a new HTTP route, or an update that changes the host or turns another kind of route into an HTTP one, gets 403 `name_not_allowed` without a grant. Stored HTTP routes keep running without one, and can still be disabled, enabled, renamed or changed otherwise while they keep their host.
+
+Grant the hosts in use before turning it on, or their projects can't create those routes again:
+
+1. As an operator, list the project and host of every HTTP route, disabled ones too. `GET /v1/routes` has at most 200 per page; repeat with `page_token` while there is a `next_page_token`:
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $TOKEN" "$PYLON_URL/v1/routes?limit=200" | jq -r '
+     (.routes[]? | select(.listener.protocol == "ROUTE_PROTOCOL_HTTP") | [.project_id, .listener.match.host] | @tsv),
+     (.next_page_token // empty | "more: page_token=" + .)' | sort -u
+   ```
+
+2. Grant each project its hosts, or a suffix that covers them and the names it will need. `grant add` replaces a grant of the same project and suffix, so check `grant list` first and repeat `--public` where it has `public`:
+
+   ```sh
+   pylon route-certs grant list
+   pylon route-certs grant add PROJECT_ID wiki.hosted.example.com
+   ```
+
+3. Turn the check on (`--check-http-names=false` turns it off again):
+
+   ```sh
+   pylon route-certs settings --check-http-names
+   ```
 
 These settings are in the database. Change them on the Pylon host, as the user of the daemon, which follows within 30 seconds:
 
