@@ -74,7 +74,7 @@ func (l *udpListener) serve() {
 		}
 		run := table[0]
 		// Every datagram passes the policy; denied ones never open a flow.
-		if !run.conns.allows(net.UDPAddrFromAddrPort(from)) {
+		if !run.conns.allows(net.UDPAddrFromAddrPort(from)) || run.target.unavailable {
 			continue
 		}
 		f := l.flow(run, from)

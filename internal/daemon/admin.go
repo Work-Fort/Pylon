@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/log"
+
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
@@ -93,8 +95,28 @@ func (a *Admin) reloadServices(ctx context.Context) error {
 	for i, r := range records {
 		targets[i] = r.Target()
 	}
+	endpoints, err := a.store.ListEndpoints(ctx)
+	if err != nil {
+		return fmt.Errorf("load endpoints: %w", err)
+	}
+	for _, e := range endpoints {
+		if e.ServesUI() {
+			targets = append(targets, domain.ServiceTarget{ID: e.ID, URL: e.URL, Name: e.ID, Label: e.Name, ProjectID: e.ProjectID})
+		}
+	}
 	a.registry.SetTargets(targets)
 	return nil
+}
+
+// EndpointsChanged updates discovery after a change of the stored endpoints.
+func (a *Admin) EndpointsChanged(ctx context.Context) {
+	a.writeMu.Lock()
+	defer a.writeMu.Unlock()
+	if err := a.reloadServices(ctx); err != nil {
+		log.Error("discovery still has the old endpoints", "err", err)
+		return
+	}
+	a.registry.Trigger()
 }
 
 // role resolves the caller's authorization tier from the current policy.

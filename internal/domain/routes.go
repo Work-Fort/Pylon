@@ -16,14 +16,49 @@ type RouteRecord struct {
 	CreatedAt  time.Time
 }
 
-// Endpoint is a running service an operator registered for one project.
-// Routes of that project may name it; nothing else may supply an address.
+// Sources of endpoints. Other sources may exist; the set is open.
+const (
+	SourceOperator = "operator" // registered by hand
+	SourceNexus    = "nexus"    // endpoints of Nexus VMs
+)
+
+// EndpointState is whether the service behind an endpoint takes traffic.
+type EndpointState string
+
+// Endpoint states, as in pylon.v1.
+const (
+	EndpointAvailable EndpointState = "available"
+	EndpointStopped   EndpointState = "stopped"
+	EndpointMissing   EndpointState = "missing"
+)
+
+// RoleUI is the endpoint role of a service with a UI, which Pylon probes and
+// lists in discovery.
+const RoleUI = "ui"
+
+// Endpoint is a running service registered for one project. Routes of that
+// project may name it; nothing else may supply an address. Source, SourceRef
+// and Name together are unique.
 type Endpoint struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"project_id"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string
+	ProjectID string
+	// URL is <protocol>://<host>:<port>, without the host and port while the
+	// address isn't known.
+	URL string
+	// Source owns the endpoint and SourceRef is its ID for what runs it.
+	// CreateEndpoint reads an empty Source as SourceOperator, with the
+	// endpoint's ID as SourceRef and Name.
+	Source, SourceRef, Name string
+	Roles                   []string
+	State                   EndpointState // empty means available on create
+	// Disabled is set by operators only, whatever the source reports.
+	Disabled             bool
+	Revision             int64
+	CreatedAt, UpdatedAt time.Time
 }
+
+// Serving reports whether traffic may go to the endpoint.
+func (e Endpoint) Serving() bool { return e.State == EndpointAvailable && !e.Disabled }
 
 // NetworkPolicy lists the source networks that may connect to the tcp, tls
 // and udp routes naming it in Access.policy_ref.

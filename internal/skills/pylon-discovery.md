@@ -38,7 +38,8 @@ On the mTLS listener this route also needs a client certificate (only `/v1/healt
 ## 2. `GET /api/services` (any authenticated caller)
 
 Send `Authorization: Bearer <JWT>` on the main listener, or a client certificate on the mTLS listener. Any valid
-caller may read the listing; no role is needed. Without a token the answer is `401` with
+caller may read the listing; no role is needed. Services hosted for a project are listed only for callers who can access
+that project, and for operators. Without a token the answer is `401` with
 `{"error":"authentication required","discovery_url":"/api/discovery"}` and `WWW-Authenticate: Bearer`; a bad token
 gets `401 {"error":"invalid token"}`.
 
@@ -67,9 +68,11 @@ The body is `{"services": [ServiceEntry, ...]}` in registration order, served fr
 | `ui_hash` | string? | Hash of the UI bundle, for cache busting. |
 | `commands_path` | string? | Same-service path of the service's command catalog (e.g. `/api/commands`). Resolve it against `base_url`. |
 | `notification_sounds` | map? | Up to 8 `key -> /ui/...` paths of notification sounds, relative to `base_url`. |
+| `project_id` | string? | Hive project of a hosted service; omitted for a fort-wide one. |
 
 Notes:
 
+- A hosted service that takes the `name` or `route` of a fort-wide service is left out.
 - When a service goes down, Pylon keeps serving the **last good manifest** fields with `connected: false`, so names
   and routes stay stable.
 - `commands_path` comes from the manifest, else from the registered fallback; any value failing validation is dropped

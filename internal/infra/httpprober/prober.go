@@ -49,6 +49,14 @@ func NewWithCACert(timeout time.Duration, caCertPath string) (*Prober, error) {
 	return &Prober{client: client}, nil
 }
 
+// WithoutRedirects returns a Prober that takes a redirect as the answer. It is
+// for services that must not choose where else Pylon sends requests.
+func (p *Prober) WithoutRedirects() *Prober {
+	c := *p.client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Prober{client: &c}
+}
+
 // resolveProbeURL returns the full URL to probe and whether it targets a
 // standard /ui/health manifest endpoint. When targetURL has no path (or "/"),
 // "/ui/health" is appended.

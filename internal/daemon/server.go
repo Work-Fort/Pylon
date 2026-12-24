@@ -39,6 +39,11 @@ type ServerConfig struct {
 	// Projects says whose projects a caller may manage routes of. Without it
 	// only operators can. Optional.
 	Projects domain.ProjectAccess
+	// Sources maps the name in a client certificate to the endpoint source
+	// that the caller stands for. Optional.
+	Sources map[string]string
+	// VMEvents takes the lifecycle webhooks of Nexus. Optional.
+	VMEvents VMEvents
 	// Teams is reported by the GET /v1/health hive_directory check. Optional.
 	Teams TeamSync
 	// Combine is reported by the GET /v1/health combine check. Optional.
@@ -79,7 +84,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 		fortName = cfg.Admin.FortName
 		cfg.Admin.register(mux)
 		if cfg.Routes != nil {
-			cfg.Admin.registerRoutes(mux, cfg.Routes, cfg.Projects)
+			cfg.Admin.registerRoutes(mux, cfg)
 		}
 	}
 
@@ -90,10 +95,14 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal
-	mux.HandleFunc("GET /api/services", HandleServices(cfg.Registry))
+	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects))
 	if cfg.Routes != nil && cfg.Routes.LaunchEnabled() {
 		mux.HandleFunc("POST /api/apps/launch", handleAppLaunch(cfg.Routes))
 		mux.HandleFunc("POST "+deprecatedLaunchPath, handleDeprecatedLaunch(cfg.Routes))
+	}
+
+	if cfg.VMEvents != nil {
+		mux.HandleFunc("POST /v1/webhooks/nexus", handleVMEvent(cfg.VMEvents, cfg.Sources))
 	}
 
 	if cfg.Routes != nil && cfg.Routes.ChecksBrowsers() {

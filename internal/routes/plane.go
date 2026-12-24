@@ -119,6 +119,7 @@ const shutdownGrace = 5 * time.Second
 type plane struct {
 	validator domain.TokenValidator
 	projects  domain.ProjectAccess // nil lets nobody through
+	roles     domain.RoleAccess    // nil: nobody holds any role
 	bundles   *Bundles
 	tickets   *Tickets // nil refuses ticket routes
 	grace     time.Duration
@@ -130,9 +131,9 @@ type plane struct {
 	draining  sync.WaitGroup
 }
 
-func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles, t *Tickets) *plane {
+func newPlane(v domain.TokenValidator, a domain.ProjectAccess, roles domain.RoleAccess, b *Bundles, t *Tickets) *plane {
 	return &plane{
-		validator: v, projects: a, bundles: b, tickets: t, grace: shutdownGrace, udpIdle: udpIdle,
+		validator: v, projects: a, roles: roles, bundles: b, tickets: t, grace: shutdownGrace, udpIdle: udpIdle,
 		listeners: map[string]routeListener{}, running: map[string]*running{},
 	}
 }
@@ -141,7 +142,10 @@ func newPlane(v domain.TokenValidator, a domain.ProjectAccess, b *Bundles, t *Ti
 type target struct {
 	route     *pylonv1.Route
 	addresses []string
-	endpoint  *url.URL // nil for a static bundle
+	endpoint  *url.URL // nil for a static bundle, or if unavailable
+	// unavailable is set while the service endpoint takes no traffic. The route
+	// keeps its listener and refuses requests, connections and datagrams.
+	unavailable bool
 	// networks may connect to a tcp, tls or udp route (its network policy).
 	networks []netip.Prefix
 	// cert ends tls on a tls terminate route.
@@ -159,6 +163,7 @@ func sameServing(a, b target) bool {
 		// The launch page of a ticket route shows its name.
 		(!isTicket(a.route) || a.route.GetDisplayName() == b.route.GetDisplayName()) &&
 		slices.Equal(a.addresses, b.addresses) &&
+		a.unavailable == b.unavailable &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
 		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String())
 }
@@ -410,7 +415,12 @@ func pathUnder(p, prefix string) bool {
 
 func (p *plane) routeHandler(t target) http.Handler {
 	var next http.Handler
-	if t.endpoint != nil {
+	switch {
+	case t.unavailable:
+		next = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		})
+	case t.endpoint != nil:
 		u := t.endpoint
 		next = &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
@@ -427,14 +437,14 @@ func (p *plane) routeHandler(t target) http.Handler {
 				http.Error(w, "upstream unreachable", http.StatusBadGateway)
 			},
 		}
-	} else {
+	default:
 		next = p.bundles.handler(t.route)
 	}
 	switch t.route.GetAccess().GetMode() {
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN:
 		return next
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED:
-		return p.requireMember(t.route.GetProjectId(), next)
+		return p.requireMember(t.route.GetProjectId(), t.route.GetAccess().RequiredRoleId, next)
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET:
 		return p.tickets.handler(t.route, next)
 	default:
@@ -446,8 +456,8 @@ func (p *plane) routeHandler(t target) http.Handler {
 }
 
 // requireMember admits only signed-in members of the team that owns the
-// project.
-func (p *plane) requireMember(projectID string, next http.Handler) http.Handler {
+// project. With a roleID they must also hold that Hive role.
+func (p *plane) requireMember(projectID string, roleID *string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || strings.TrimSpace(raw) == "" || p.validator == nil {
@@ -463,6 +473,10 @@ func (p *plane) requireMember(projectID string, next http.Handler) http.Handler 
 		}
 		claims.AuthMethod = domain.AuthOIDC
 		if p.projects == nil || !p.projects.AllowsProject(claims, projectID) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if roleID != nil && (p.roles == nil || !p.roles.HoldsRole(r.Context(), claims, *roleID)) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
