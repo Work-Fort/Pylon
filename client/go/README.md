@@ -16,4 +16,18 @@ c := client.New("https://fort.example.com:16444", "", client.WithHTTPClient(hc))
 rec, err := c.CreateService(ctx, client.ServiceSpec{Name: "api", URL: "https://api.example.com"})
 ```
 
+`GetSettings` and `PatchSettings` use the generated `pylon.v1` types of
+`github.com/Work-Fort/Proto`. An absent field is left unchanged, and an address
+list without addresses empties it:
+
+```go
+s, err := c.PatchSettings(ctx, &pylonv1.PatchSettingsRequest{
+	AppDomain:             proto.String("apps.example"),
+	RoutePrivateAddresses: &pylonv1.RoutePrivateAddresses{}, // loopback only
+})
+```
+
+`Settings` and `UpdateSettings` are deprecated: they don't have
+`route_private_addresses` and `app_domain`.
+
 See [HTTP Status Code Contract](../../docs/http-status-codes.md) and [requirements](../../docs/2026-04-05-go-client-requirements.md) for API details.
