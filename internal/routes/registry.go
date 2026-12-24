@@ -139,18 +139,19 @@ func (g *Registry) Create(ctx context.Context, in *pylonv1.Route, c Caller) (*py
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.check(ctx, r, c); err != nil {
+	if err := g.check(ctx, nil, r, c); err != nil {
 		return nil, err
 	}
 	rec, err := record(r)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.takePublicName(ctx, r); err != nil {
+	take, err := g.publicName(ctx, nil, r)
+	if err != nil {
 		return nil, err
 	}
-	if err := g.store.CreateRoute(ctx, rec); err != nil {
-		return nil, err
+	if err := g.store.CreateRoute(ctx, rec, take); err != nil {
+		return nil, nameLimit(err, take)
 	}
 	// The write committed: finish applying it even if the caller left.
 	if err := g.reload(context.WithoutCancel(ctx)); err != nil {
@@ -248,18 +249,19 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	if isDisabled {
 		r.Status = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_DISABLED}
 	}
-	if err := g.check(ctx, r, c); err != nil {
+	if err := g.check(ctx, cur, r, c); err != nil {
 		return nil, err
 	}
 	rec, err := record(r)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.takePublicName(ctx, r); err != nil {
+	take, err := g.publicName(ctx, cur, r)
+	if err != nil {
 		return nil, err
 	}
-	if err := g.store.UpdateRoute(ctx, rec); err != nil {
-		return nil, err
+	if err := g.store.UpdateRoute(ctx, rec, take); err != nil {
+		return nil, nameLimit(err, take)
 	}
 	if err := g.reload(context.WithoutCancel(ctx)); err != nil {
 		return nil, err
@@ -386,10 +388,14 @@ func (g *Registry) listenerOpen(r *pylonv1.Route, all []*pylonv1.Route) bool {
 }
 
 // check validates r and checks its bind, upstream and conflicts, and that
-// the caller may use its protocol, listener and access mode.
-func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error {
+// the caller may use its protocol, listener and access mode. cur is the
+// stored version that r replaces, or nil.
+func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) error {
 	Normalize(r)
-	if err := Validate(r); err != nil {
+	sameName := keepsName(cur, r)
+	// A route from before Listener.certificate existed keeps its operator
+	// certificate while it keeps its host.
+	if err := validate(r, sameName && cur.GetListener().GetCertificate() == nil); err != nil {
 		return err
 	}
 	if err := protocolAllowed(r, c); err != nil {
@@ -401,12 +407,14 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	if _, err := g.addresses(r); err != nil {
 		return err
 	}
-	rules, err := g.nameRules(ctx)
-	if err != nil {
-		return err
-	}
-	if err := rules.check(r); err != nil {
-		return err
+	if !sameName {
+		rules, err := g.nameRules(ctx)
+		if err != nil {
+			return err
+		}
+		if err := rules.check(r); err != nil {
+			return err
+		}
 	}
 	if err := ReservedConflict(r, g.reserved); err != nil {
 		return err
@@ -486,6 +494,7 @@ func (g *Registry) reload(ctx context.Context) error {
 		}
 		l := r.GetListener()
 		t := target{route: r}
+		st := &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_ACTIVE}
 		if !isHTTP(l.GetProtocol()) {
 			networks, ok := policies[r.GetAccess().GetPolicyRef()]
 			if !ok {
@@ -506,8 +515,12 @@ func (g *Registry) reload(ctx context.Context) error {
 			}
 			cert, wait := g.routeCertificate(l)
 			if wait != nil {
-				status[r.GetId()] = wait
-				continue
+				if g.issued == nil || l.GetCertificate().GetSource() != domain.CertificateInternal {
+					status[r.GetId()] = wait
+					continue
+				}
+				// The CA may check the name on this very listener.
+				t.waiting, st = true, wait
 			}
 			t.cert = cert
 		}
@@ -537,7 +550,7 @@ func (g *Registry) reload(ctx context.Context) error {
 		}
 		t.addresses, t.endpoint = addrs, u
 		targets = append(targets, t)
-		status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_ACTIVE}
+		status[r.GetId()] = st
 	}
 	for id, msg := range g.plane.apply(targets) {
 		status[id] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}

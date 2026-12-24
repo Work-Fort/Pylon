@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -69,13 +70,9 @@ func (g *Registry) nameRules(ctx context.Context) (nameRules, error) {
 
 // check returns name_not_allowed when the project of an https or tls route may
 // not use its host name, or not with a certificate from that source.
-//
-// Plain http routes aren't checked yet: the ones that exist have no grants.
 func (n nameRules) check(r *pylonv1.Route) *Error {
 	l := r.GetListener()
-	switch l.GetProtocol() {
-	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS, pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS:
-	default:
+	if !needsGrant(l) {
 		return nil
 	}
 	host := l.GetMatch().GetHost()
@@ -125,29 +122,59 @@ func sameSource(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 	return nil
 }
 
-// takePublicName counts a new public name against the project's limit, and
-// refuses it while public certificates are turned off. Routes stored before
-// that keep their certificate as long as it is valid.
-func (g *Registry) takePublicName(ctx context.Context, r *pylonv1.Route) error {
-	if r.GetListener().GetCertificate().GetSource() != domain.CertificatePublic {
-		return nil
+// keepsName reports whether r, an update of cur, uses its host name as cur
+// does. Such an update isn't checked against the rules for names again, so
+// that nobody is kept from disabling or renaming a route that lost its name;
+// reload decides whether it is served. A nil cur is a new route.
+func keepsName(cur, r *pylonv1.Route) bool {
+	if cur == nil {
+		return false
+	}
+	cl, l := cur.GetListener(), r.GetListener()
+	return cl.GetMatch().GetHost() == l.GetMatch().GetHost() &&
+		cl.GetCertificate().GetSource() == l.GetCertificate().GetSource() &&
+		// Otherwise an http route, whose name was never checked, could turn into
+		// a tls one.
+		needsGrant(cl) == needsGrant(l) && terminates(cl) == terminates(l)
+}
+
+// needsGrant reports whether a listener's host name must be granted.
+//
+// Plain http routes don't need it yet: the ones that exist have no grants.
+func needsGrant(l *pylonv1.Listener) bool {
+	return l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS || l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS
+}
+
+// publicName returns the public name to count when r is stored, or nil. It
+// refuses public certificates while they are turned off. Routes stored before
+// that keep their certificate as long as it is valid. cur is the stored
+// version, or nil.
+func (g *Registry) publicName(ctx context.Context, cur, r *pylonv1.Route) (*domain.PublicNameTake, error) {
+	if r.GetListener().GetCertificate().GetSource() != domain.CertificatePublic || keepsName(cur, r) {
+		return nil, nil
 	}
 	s, err := g.store.GetCertificateSettings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !s.PublicEnabled {
-		return &Error{Code: CodeNameNotAllowed, Message: "Public certificates are turned off on this Pylon.", Field: certSourceField}
+		return nil, &Error{Code: CodeNameNotAllowed, Message: "Public certificates are turned off on this Pylon.", Field: certSourceField}
 	}
 	now := g.now()
-	oldest, ok, err := g.store.TakePublicName(ctx, r.GetProjectId(), r.GetListener().GetMatch().GetHost(), s.PublicNamesPerWeek, now.Add(-publicNameWindow), now)
-	if err != nil || ok {
+	return &domain.PublicNameTake{Host: r.GetListener().GetMatch().GetHost(), Limit: s.PublicNamesPerWeek, Since: now.Add(-publicNameWindow), At: now}, nil
+}
+
+// nameLimit turns the store's refusal of a public name into the one callers
+// see. Other errors stay as they are.
+func nameLimit(err error, take *domain.PublicNameTake) error {
+	var over *domain.PublicNameLimitError
+	if !errors.As(err, &over) {
 		return err
 	}
 	msg := "This project may not take new public certificate names."
-	if s.PublicNamesPerWeek > 0 {
+	if take.Limit > 0 {
 		msg = fmt.Sprintf("This project has taken its %d new public certificate names of the week. It can take another one after %s.",
-			s.PublicNamesPerWeek, oldest.Add(publicNameWindow).Format(time.RFC3339))
+			take.Limit, over.Oldest.Add(publicNameWindow).Format(time.RFC3339))
 	}
 	return &Error{Code: CodeNameQuotaExceeded, Message: msg, Field: hostField}
 }

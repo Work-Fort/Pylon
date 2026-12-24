@@ -117,38 +117,33 @@ func (s *Store) DeleteHostGrant(ctx context.Context, projectID, suffix string) e
 	return affected(s.db.ExecContext(ctx, `DELETE FROM route_host_grants WHERE project_id = ? AND suffix = ?`, projectID, suffix))
 }
 
-// TakePublicName counts a new public name of a project against its limit.
-func (s *Store) TakePublicName(ctx context.Context, projectID, host string, limit int, since, now time.Time) (time.Time, bool, error) {
-	var oldest time.Time
-	ok := false
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var known, taken int
-		var first sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM route_public_names WHERE project_id = ? AND host = ?`,
-			projectID, host).Scan(&known); err != nil {
-			return err
-		}
-		if known > 0 {
-			ok = true
-			return nil
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), MIN(taken_at) FROM route_public_names WHERE project_id = ? AND taken_at > ?`,
-			projectID, millis(since)).Scan(&taken, &first); err != nil {
-			return err
-		}
-		if taken >= limit {
-			oldest = fromMillis(first.Int64)
-			return nil
-		}
-		ok = true
-		_, err := tx.ExecContext(ctx, `INSERT INTO route_public_names (project_id, host, taken_at) VALUES (?, ?, ?)`,
-			projectID, host, millis(now))
-		return err
-	})
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("take public name: %w", err)
+// takePublicName counts a new public name of a project against its limit. A
+// nil take does nothing.
+func takePublicName(ctx context.Context, tx *sql.Tx, projectID string, take *domain.PublicNameTake) error {
+	if take == nil {
+		return nil
 	}
-	return oldest, ok, nil
+	var known, taken int
+	var first sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM route_public_names WHERE project_id = ? AND host = ?`,
+		projectID, take.Host).Scan(&known); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	if known > 0 {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), MIN(taken_at) FROM route_public_names WHERE project_id = ? AND taken_at > ?`,
+		projectID, millis(take.Since)).Scan(&taken, &first); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	if taken >= take.Limit {
+		return &domain.PublicNameLimitError{Oldest: fromMillis(first.Int64)}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO route_public_names (project_id, host, taken_at) VALUES (?, ?, ?)`,
+		projectID, take.Host, millis(take.At)); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	return nil
 }
 
 const routeCertificateColumns = `host, source, chain, sealed_key, not_before, not_after, order_source, last_error, denied, failures, next_attempt`

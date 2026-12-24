@@ -77,19 +77,48 @@ func TestTakePublicName(t *testing.T) {
 	defer s.Close()
 	const week = 7 * 24 * time.Hour
 	start := time.Now().Truncate(time.Millisecond)
-	take := func(project, host string, at time.Time, want bool) time.Time {
+	taking := func(host string, at time.Time) *domain.PublicNameTake {
+		return &domain.PublicNameTake{Host: host, Limit: 1, Since: at.Add(-week), At: at}
+	}
+	route := func(id, project, body string) domain.RouteRecord {
+		return domain.RouteRecord{ID: id, ProjectID: project, Body: []byte(body), CreatedAt: start}
+	}
+	refused := func(err error) {
 		t.Helper()
-		oldest, ok, err := s.TakePublicName(ctx, project, host, 1, at.Add(-week), at)
-		if err != nil || ok != want {
-			t.Fatalf("%s takes %s: %v, %v", project, host, ok, err)
+		var over *domain.PublicNameLimitError
+		if !errors.As(err, &over) || !over.Oldest.Equal(start) {
+			t.Fatalf("over the limit: %v", err)
 		}
-		return oldest
 	}
-	take("p", "a.test", start, true)
-	if oldest := take("p", "b.test", start.Add(time.Hour), false); !oldest.Equal(start) {
-		t.Errorf("oldest %v, want %v", oldest, start)
+	// A route that isn't stored takes no name.
+	if err := s.UpdateRoute(ctx, route("none", "p", "{}"), taking("lost.test", start)); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal(err)
 	}
-	take("p", "a.test", start.Add(time.Hour), true) // not new
-	take("q", "b.test", start, true)
-	take("p", "b.test", start.Add(week+time.Second), true)
+	if err := s.CreateRoute(ctx, route("r1", "p", "{}"), taking("a.test", start)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateRoute(ctx, route("r1", "q", "{}"), taking("lost.test", start)); !errors.Is(err, domain.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := s.CreateRoute(ctx, route("r2", "q", "{}"), taking("b.test", start)); err != nil {
+		t.Fatal(err)
+	}
+
+	// And a name over the limit stores no route.
+	hour := start.Add(time.Hour)
+	refused(s.CreateRoute(ctx, route("r3", "p", "{}"), taking("b.test", hour)))
+	if _, err := s.GetRoute(ctx, "r3"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("refused route: %v", err)
+	}
+	refused(s.UpdateRoute(ctx, route("r1", "p", `{"x":1}`), taking("b.test", hour)))
+	if r, err := s.GetRoute(ctx, "r1"); err != nil || string(r.Body) != "{}" {
+		t.Errorf("refused update stored %s, %v", r.Body, err)
+	}
+
+	if err := s.UpdateRoute(ctx, route("r1", "p", "{}"), taking("a.test", hour)); err != nil {
+		t.Errorf("known name: %v", err)
+	}
+	if err := s.UpdateRoute(ctx, route("r1", "p", "{}"), taking("b.test", start.Add(week+time.Second))); err != nil {
+		t.Errorf("a week later: %v", err)
+	}
 }

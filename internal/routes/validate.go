@@ -100,7 +100,11 @@ func Normalize(r *pylonv1.Route) {
 
 // Validate checks a normalized route against the contract. It doesn't look
 // at other routes, binds or registered upstreams.
-func Validate(r *pylonv1.Route) *Error {
+func Validate(r *pylonv1.Route) *Error { return validate(r, false) }
+
+// validate is Validate. With operatorCert, a route whose TLS Pylon ends may
+// also have no certificate source.
+func validate(r *pylonv1.Route, operatorCert bool) *Error {
 	if id := r.GetProjectId(); id == "" || len(id) > maxIDBytes {
 		return invalid("route.project_id", "project_id is required, with at most %d bytes.", maxIDBytes)
 	}
@@ -165,7 +169,7 @@ func Validate(r *pylonv1.Route) *Error {
 	switch src := l.GetCertificate().GetSource(); {
 	case !terminates(l) && l.GetCertificate() != nil:
 		return invalid("route.listener.certificate", "Only an https listener, or a tls listener with tls_mode terminate, takes a certificate.")
-	case !terminates(l):
+	case !terminates(l) || operatorCert && l.GetCertificate() == nil:
 	case src != domain.CertificatePublic && src != domain.CertificateInternal:
 		return invalid(certSourceField, "certificate.source must be public or internal.")
 	}

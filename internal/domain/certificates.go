@@ -110,12 +110,25 @@ type HostNameStore interface {
 	PutHostGrant(ctx context.Context, g HostGrant) error
 	// DeleteHostGrant returns ErrNotFound for an unknown grant.
 	DeleteHostGrant(ctx context.Context, projectID, suffix string) error
-
-	// TakePublicName counts host as a public name of the project, unless it is
-	// one already. It reports false, changing nothing, when the project took
-	// limit names or more after since; oldest is then the first of those.
-	TakePublicName(ctx context.Context, projectID, host string, limit int, since, now time.Time) (oldest time.Time, ok bool, err error)
 }
+
+// PublicNameTake counts Host as a public name of a route's project, unless it
+// is one already.
+type PublicNameTake struct {
+	Host string
+	// Limit is how many names the project may take after Since.
+	Limit int
+	Since time.Time
+	At    time.Time
+}
+
+// PublicNameLimitError reports that a project took all the public names it may.
+type PublicNameLimitError struct {
+	// Oldest is when it took the first of those that count.
+	Oldest time.Time
+}
+
+func (e *PublicNameLimitError) Error() string { return "public name limit reached" }
 
 // CertificateStore persists route certificates and ACME accounts.
 type CertificateStore interface {

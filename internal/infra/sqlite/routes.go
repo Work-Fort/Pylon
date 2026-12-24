@@ -49,22 +49,29 @@ func (s *Store) GetRoute(ctx context.Context, id string) (domain.RouteRecord, er
 }
 
 // CreateRoute stores a new route. endpoint is the service endpoint it names.
-func (s *Store) CreateRoute(ctx context.Context, r domain.RouteRecord) error {
-	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO routes (id, project_id, endpoint, body, created_at) VALUES (?, ?, ?, ?, ?)`,
-		r.ID, r.ProjectID, r.EndpointID, string(r.Body), formatTime(r.CreatedAt)); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			return domain.ErrConflict
+func (s *Store) CreateRoute(ctx context.Context, r domain.RouteRecord, take *domain.PublicNameTake) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO routes (id, project_id, endpoint, body, created_at) VALUES (?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.EndpointID, string(r.Body), formatTime(r.CreatedAt)); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE") {
+				return domain.ErrConflict
+			}
+			return fmt.Errorf("create route: %w", err)
 		}
-		return fmt.Errorf("create route: %w", err)
-	}
-	return nil
+		return takePublicName(ctx, tx, r.ProjectID, take)
+	})
 }
 
 // UpdateRoute replaces a route's body.
-func (s *Store) UpdateRoute(ctx context.Context, r domain.RouteRecord) error {
-	return affected(s.db.ExecContext(ctx,
-		`UPDATE routes SET endpoint = ?, body = ? WHERE id = ?`, r.EndpointID, string(r.Body), r.ID))
+func (s *Store) UpdateRoute(ctx context.Context, r domain.RouteRecord, take *domain.PublicNameTake) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affected(tx.ExecContext(ctx,
+			`UPDATE routes SET endpoint = ?, body = ? WHERE id = ?`, r.EndpointID, string(r.Body), r.ID)); err != nil {
+			return err
+		}
+		return takePublicName(ctx, tx, r.ProjectID, take)
+	})
 }
 
 // DeleteRoute removes a route.

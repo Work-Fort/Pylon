@@ -106,8 +106,8 @@ func (l *streamListener) handle(c net.Conn) {
 				break
 			}
 		}
-		if run == nil || !run.conns.allows(c.RemoteAddr()) {
-			c.Close() //nolint:errcheck // no route or denied
+		if run == nil || run.target.waiting || !run.conns.allows(c.RemoteAddr()) {
+			c.Close() //nolint:errcheck // no route, no certificate or denied
 			return
 		}
 		client = &prefixConn{Conn: c, r: io.MultiReader(bytes.NewReader(hello), c)}

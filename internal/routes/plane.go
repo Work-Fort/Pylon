@@ -100,7 +100,9 @@ func (l *httpListener) start() {
 func (l *httpListener) update(runs []*running) {
 	table := make([]served, 0, len(runs))
 	for _, r := range runs {
-		table = append(table, r.served)
+		if !r.target.waiting {
+			table = append(table, r.served)
+		}
 	}
 	l.routes.Store(&table)
 }
@@ -157,8 +159,11 @@ type target struct {
 	endpoint  *url.URL // nil for a static bundle
 	// networks may connect to a tcp, tls or udp route (its network policy).
 	networks []netip.Prefix
-	// cert ends tls on a tls terminate route.
+	// cert ends tls on https and tls terminate routes.
 	cert *routeCert
+	// waiting routes have no certificate yet: their listener only answers the
+	// CA's challenge.
+	waiting bool
 }
 
 // sameServing reports whether both targets take and send traffic alike, so
@@ -171,6 +176,7 @@ func sameServing(a, b target) bool {
 		proto.Equal(a.route.GetAccess(), b.route.GetAccess()) &&
 		// The launch page of a ticket route shows its name.
 		(!isTicket(a.route) || a.route.GetDisplayName() == b.route.GetDisplayName()) &&
+		a.waiting == b.waiting &&
 		slices.Equal(a.addresses, b.addresses) &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
 		(a.endpoint == nil || a.endpoint.String() == b.endpoint.String())

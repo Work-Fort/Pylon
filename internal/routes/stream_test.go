@@ -69,7 +69,7 @@ func storeOld(t *testing.T, g *Registry, id string, r *pylonv1.Route) *pylonv1.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.store.CreateRoute(ctx, rec); err != nil {
+	if err := g.store.CreateRoute(ctx, rec, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.Refresh(ctx); err != nil {
