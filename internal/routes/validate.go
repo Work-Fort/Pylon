@@ -72,7 +72,8 @@ func isTicket(r *pylonv1.Route) bool {
 
 // Normalize fills the defaults the contract defines, so that stored routes
 // compare simply: an unset bind scope is loopback, a zero http(s) port is the
-// default port and an empty path prefix is "/".
+// default port, an empty path prefix is "/" and an unset tls mode of an https
+// or tls listener is terminate.
 func Normalize(r *pylonv1.Route) {
 	l := r.GetListener()
 	if l == nil {
@@ -95,8 +96,11 @@ func Normalize(r *pylonv1.Route) {
 	if isHTTP(l.Protocol) && l.Match != nil && l.Match.PathPrefix == "" {
 		l.Match.PathPrefix = "/"
 	}
-	if l.Protocol == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS && l.TlsMode == pylonv1.TlsMode_TLS_MODE_UNSPECIFIED {
-		l.TlsMode = pylonv1.TlsMode_TLS_MODE_TERMINATE
+	if l.TlsMode == pylonv1.TlsMode_TLS_MODE_UNSPECIFIED {
+		switch l.Protocol {
+		case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS, pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS:
+			l.TlsMode = pylonv1.TlsMode_TLS_MODE_TERMINATE
+		}
 	}
 }
 
@@ -156,6 +160,7 @@ func validate(r *pylonv1.Route, operatorCert bool) *Error {
 	switch t := l.GetTlsMode(); p {
 	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS:
 		if t == pylonv1.TlsMode_TLS_MODE_UNSPECIFIED {
+			// Normalize makes this terminate.
 			return invalid("route.listener.tls_mode", "A tls listener needs tls_mode passthrough or terminate.")
 		}
 	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS:
@@ -244,12 +249,21 @@ func validate(r *pylonv1.Route, operatorCert bool) *Error {
 	return nil
 }
 
-// EndpointProtocol is the protocol Pylon speaks to a service endpoint.
+// EndpointProtocol is the protocol a route asks Pylon to speak to its service
+// endpoint. Unset, it is the listener's, without the TLS that Pylon ends.
 func EndpointProtocol(r *pylonv1.Route) pylonv1.RouteProtocol {
 	if p := r.GetUpstream().GetServiceEndpoint().GetProtocol(); p != pylonv1.RouteProtocol_ROUTE_PROTOCOL_UNSPECIFIED {
 		return p
 	}
-	return r.GetListener().GetProtocol()
+	l := r.GetListener()
+	switch {
+	case !terminates(l):
+		return l.GetProtocol()
+	case isHTTP(l.GetProtocol()):
+		return pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP
+	default:
+		return pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP
+	}
 }
 
 func protocolsCompatible(listener, upstream pylonv1.RouteProtocol) bool {

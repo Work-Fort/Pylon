@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
 const (
@@ -153,6 +155,9 @@ func TestValidate(t *testing.T) {
 			AppId: "app", Digest: "0000000000000000000000000000000000000000000000000000000000000000"}}}
 	}
 	netPolicy := access(policy, "pol_1")
+	internalCert := func(r *pylonv1.Route) {
+		r.Listener.Certificate = &pylonv1.ListenerCertificate{Source: domain.CertificateInternal}
+	}
 	tests := []struct {
 		name  string
 		route *pylonv1.Route
@@ -165,7 +170,8 @@ func TestValidate(t *testing.T) {
 		{"static bundle on tcp", mkRoute("", pTCP, 9000, "", "", netPolicy, static), "route.upstream.static_bundle"},
 		{"path prefix on tcp", mkRoute("", pTCP, 9000, "", "/x", netPolicy), "route.listener.match"},
 		{"open without policy", mkRoute("", pHTTP, 0, "a.test", "", access(open, "")), "route.access.policy_ref"},
-		{"tls without tls_mode", mkRoute("", pTLS, 9000, "a.test", "", netPolicy), "route.listener.tls_mode"},
+		{"tls without tls_mode", mkRoute("", pTLS, 9000, "a.test", "", netPolicy, internalCert), ""},
+		{"tls without tls_mode or certificate", mkRoute("", pTLS, 9000, "a.test", "", netPolicy), "route.listener.certificate.source"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -178,6 +184,38 @@ func TestValidate(t *testing.T) {
 			}
 			if err == nil || err.Code != CodeInvalidRoute || err.Field != tt.field {
 				t.Fatalf("Validate() = %+v, want %s on %s", err, CodeInvalidRoute, tt.field)
+			}
+		})
+	}
+}
+
+func TestEndpointProtocol(t *testing.T) {
+	const unset = pylonv1.RouteProtocol_ROUTE_PROTOCOL_UNSPECIFIED
+	passthrough := sni("a.test", pylonv1.TlsMode_TLS_MODE_PASSTHROUGH)
+	for _, tt := range []struct {
+		name                     string
+		listener, endpoint, want pylonv1.RouteProtocol
+		edit                     func(*pylonv1.Route)
+	}{
+		{"http", pHTTP, unset, pHTTP, nil},
+		{"https is plain by default", pHTTPS, unset, pHTTP, nil},
+		{"https to https", pHTTPS, pHTTPS, pHTTPS, nil},
+		{"tcp", pTCP, unset, pTCP, nil},
+		{"tcp to tls", pTCP, pTLS, pTLS, nil},
+		{"terminate is plain by default", pTLS, unset, pTCP, nil},
+		{"terminate to tls", pTLS, pTLS, pTLS, nil},
+		{"passthrough stays tls", pTLS, unset, pTLS, passthrough},
+		{"udp", pUDP, unset, pUDP, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := mkRoute("", tt.listener, 9000, "a.test", "", func(r *pylonv1.Route) {
+				r.GetUpstream().GetServiceEndpoint().Protocol = tt.endpoint
+				if tt.edit != nil {
+					tt.edit(r)
+				}
+			})
+			if got := EndpointProtocol(r); got != tt.want {
+				t.Errorf("EndpointProtocol() = %v, want %v", got, tt.want)
 			}
 		})
 	}

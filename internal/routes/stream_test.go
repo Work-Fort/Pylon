@@ -501,6 +501,104 @@ func TestTLSTerminate(t *testing.T) {
 	}
 }
 
+// oneCertificate is an issuer that already has the certificate of every name.
+type oneCertificate struct{ cert *tls.Certificate }
+
+func (o oneCertificate) Want([]domain.CertificateName)                {}
+func (o oneCertificate) Certificate(string) (*tls.Certificate, error) { return o.cert, nil }
+func (o oneCertificate) State(string, string) domain.CertificateState {
+	return domain.CertificateState{}
+}
+func (o oneCertificate) Challenge(context.Context, string) (*tls.Certificate, error) {
+	return nil, domain.ErrNotFound
+}
+
+// firstBytes accepts connections and sends the start of what each one gets.
+func firstBytes(t *testing.T) (string, <-chan []byte) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	got := make(chan []byte, 1)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.SetDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck // test
+			b := make([]byte, 5)
+			n, _ := io.ReadFull(c, b)
+			c.Close()
+			got <- b[:n]
+		}
+	}()
+	return ln.Addr().String(), got
+}
+
+// A tls listener without a tls mode ends TLS. Its endpoint gets the plain
+// stream, unless the endpoint's protocol or URL says tls.
+func TestTLSModeUnsetTerminates(t *testing.T) {
+	const unset = pylonv1.RouteProtocol_ROUTE_PROTOCOL_UNSPECIFIED
+	for _, tt := range []struct {
+		name, scheme string
+		protocol     pylonv1.RouteProtocol
+		encrypted    bool
+	}{
+		{"unset endpoint protocol", "tcp", unset, false},
+		{"tcp endpoint protocol", "tcp", pTCP, false},
+		{"tls endpoint protocol", "tcp", pTLS, true},
+		{"tls endpoint url", "tls", unset, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := openStore(t)
+			addPolicies(t, store)
+			if err := store.AddInternalSuffix(ctx, "test"); err != nil {
+				t.Fatal(err)
+			}
+			cert := selfSigned(t, "t.test")
+			g := New(Config{Store: store, Issued: oneCertificate{cert}})
+			t.Cleanup(g.Close)
+			backend, got := firstBytes(t)
+			addEndpoint(t, store, "ep_t", "prj", tt.scheme+"://"+backend)
+			port := freePort(t)
+			r := mustCreate(t, g, rawRoute(pTLS, port, "ep_t", "local", sni("t.test", pylonv1.TlsMode_TLS_MODE_UNSPECIFIED), func(r *pylonv1.Route) {
+				r.Listener.Certificate = &pylonv1.ListenerCertificate{Source: domain.CertificateInternal}
+				r.GetUpstream().GetServiceEndpoint().Protocol = tt.protocol
+			}))
+			if m := r.GetListener().GetTlsMode(); m != pylonv1.TlsMode_TLS_MODE_TERMINATE {
+				t.Errorf("stored tls mode %v, want terminate", m)
+			}
+
+			c, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))),
+				&tls.Config{ServerName: "t.test", InsecureSkipVerify: true}) //nolint:gosec // test certificate
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if !c.ConnectionState().PeerCertificates[0].Equal(mustParse(t, cert)) {
+				t.Error("Pylon didn't end TLS with the route's certificate")
+			}
+			c.Write([]byte("plain")) //nolint:errcheck // test
+			select {
+			case b := <-got:
+				// A TLS connection starts with a handshake record, type 22.
+				if tt.encrypted && (len(b) == 0 || b[0] != 22) {
+					t.Errorf("endpoint got %q, want a TLS handshake", b)
+				}
+				if !tt.encrypted && string(b) != "plain" {
+					t.Errorf("endpoint got %q, want the plain stream", b)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("nothing reached the endpoint")
+			}
+		})
+	}
+}
+
 func mustParse(t *testing.T, c *tls.Certificate) *x509.Certificate {
 	t.Helper()
 	x, err := x509.ParseCertificate(c.Certificate[0])
