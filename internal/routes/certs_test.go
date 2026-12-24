@@ -54,10 +54,7 @@ func TestTLSTerminateServesRenewedCertificate(t *testing.T) {
 	addEndpoint(t, store, "ep_t", "prj", "tcp://"+tcpBackend(t, &accepted))
 	port := freePort(t)
 
-	r, err := g.Create(context.Background(), rawRoute(pTLS, port, "ep_t", "local", sni(host, pylonv1.TlsMode_TLS_MODE_TERMINATE)), operator)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := storeOld(t, g, "rte_t", rawRoute(pTLS, port, "ep_t", "local", sni(host, pylonv1.TlsMode_TLS_MODE_TERMINATE)))
 	if s := r.GetStatus().GetState(); s != pylonv1.RouteState_ROUTE_STATE_PENDING {
 		t.Fatalf("route without a certificate: %v", s)
 	}

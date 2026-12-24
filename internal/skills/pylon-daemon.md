@@ -46,7 +46,10 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--app-session-ttl` | `12h` | How long a browser may use an app opened through a `ticket` route before it has to be opened again. |
 | `--route-private-addrs` | | Deprecated one-time import of the `route_private_addresses` setting (see section 3), as a comma-separated list: the approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
 | `--route-network-policies` | | Deprecated: a one-time import of network access policies, as `ref=cidr\|cidr,ref2=cidr` (a bare IP is one address). Copied into the database if it never held a policy; after that the flag is ignored, with a warning, and operators manage policies with `/v1/network-policies` (see Routes). TCP, TLS and UDP routes name a policy in `access.policy_ref`; a route naming one that isn't in the database is `failed`. |
-| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files for TLS `terminate` routes. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
+| `--route-secret-file` | | File with the secrets for getting route certificates (see *Route certificates*). Empty: Pylon gets none, and routes that need one stay `pending`. |
+| `--route-challenge-addrs` | | Comma-separated `ip:port` addresses, loopback or in `--route-private-addrs`, where Pylon always answers the internal CA's `tls-alpn-01` check; normally port 443 of the address that route names resolve to. |
+| `--route-acme-ca-cert` | | CA bundle for the ACME servers, added to the system roots. |
+| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files, only for HTTPS and TLS `terminate` routes stored before routes had a `certificate` field. They can be updated without adding one as long as their host stays the same. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
 | `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
@@ -142,6 +145,7 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
 | `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
+| `pylon_route_certificate_expiry_seconds` | gauge | `route_id`, `project_id` | Seconds left until the certificate of an enabled route expires, not a Unix time: compare it with a duration, for example `< 86400` for less than a day. Negative once it has expired. Routes without a certificate have no series. Only with `--route-secret-file`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
 | `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
 
@@ -158,7 +162,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ## Routes
 
-`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: the ID of an entry in the endpoint registry (see Endpoints). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP/HTTPS routes on a host another project already serves (any port). Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). This version serves HTTP, TCP, TLS and UDP routes; HTTPS routes are stored and checked but stay `pending`. Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and either passes the stream through or ends TLS with the host's certificate and forwards the plain stream (TLS to the endpoint only when its protocol or URL says `tls`). TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
+`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: the ID of an entry in the endpoint registry (see Endpoints). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP, HTTPS and TLS routes on a host another project already uses (any port). An update that only disables or renames a route always works, also when its address, endpoint or host is no longer available to it. Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). HTTPS routes speak HTTP/1.1, and the `Host` header must be the SNI name (421 otherwise). Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and either passes the stream through or ends TLS with the host's certificate (see *Route certificates*) and forwards the plain stream (TLS to the endpoint only when its protocol or URL says `tls`). TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
 
 `access.required_role_id` on an `authenticated` route asks for a Hive role on top of the project: callers without it get 403. **Hive can't tell Pylon yet which roles a person holds, so for now everybody gets 403 on such a route.** It is refused with any other access mode. `admin_only` in a service's manifest protects nothing; it only hides the menu entry.
 
@@ -198,6 +202,38 @@ An available HTTP or HTTPS endpoint with the role `ui` is also probed on `/ui/he
 | `DELETE /v1/network-policies/{name}` | | `{}`, also while routes name the policy. |
 
 A missing or invalid field gets 422 `invalid_policy`, with `field` naming it.
+
+### Route certificates
+
+Pylon gets, serves and renews the certificate of every HTTPS and TLS `terminate` route over ACME, one per host name. The route says which CA with `listener.certificate.source`:
+
+- `internal`: the installation's own CA, for names under an internal suffix. Pylon answers its `tls-alpn-01` check on the listeners of HTTPS and TLS routes and on `--route-challenge-addrs`, so the CA must reach the name there on port 443. A route on port 443 needs no challenge address: while it is `pending` its listener is open for that check only and refuses every other connection. Routes on other ports need one.
+- `public`: a public CA, with `dns-01`. Off by default, and this version has no DNS provider yet: turned on, such routes stay `pending`.
+
+Without a certificate a route is `pending`, or `failed` when the CA refuses the name. `status.certificate` has `not_after`, `source` and `last_error`. Pylon renews at two thirds of the lifetime. It tries again after a failure in 1 minute (`public`: 15), then doubling up to an hour, and meanwhile serves the certificate it has.
+
+HTTPS and TLS routes, with `passthrough` too, may only use names under suffixes granted to their project; others get 403 `name_not_allowed`. So does `public` without a grant for it, and always under an internal suffix, because public CAs publish every name. A project may take a limited number of new public names in seven days (429 `name_quota_exceeded`). Removing a grant turns the project's routes with a certificate `failed`; stored `passthrough` routes keep running. An update that keeps the host and the certificate source isn't checked against these rules again, so such routes can still be disabled, renamed or changed otherwise.
+
+Plain HTTP routes aren't checked against grants yet: any project can use any host name no other project uses.
+
+These settings are in the database. Change them on the Pylon host, as the user of the daemon, which follows within 30 seconds:
+
+```sh
+pylon route-certs settings --internal-directory https://ca.example.com/acme/pylon/directory --internal-eab-key-id KEY_ID
+pylon route-certs internal add hosted.example.com
+pylon route-certs grant add PROJECT_ID wiki.hosted.example.com   # --public also allows public certificates
+pylon route-certs grant list
+pylon route-certs settings --public-names-per-week 5
+```
+
+The secret file has one `name=value` per line. Make it readable only by the daemon:
+
+```sh
+( umask 077; echo "encryption_key=$(head -c 32 /dev/urandom | base64)" > /etc/pylon/route-secrets )
+# If the CA uses External Account Binding, add its HMAC key: internal_eab_hmac=<base64url>
+```
+
+`encryption_key` encrypts the private keys and ACME account keys in the database. Keep a copy: Pylon doesn't start with another key. Instances sharing a database share certificates, and only one of them orders for a host at a time.
 
 `ticket` routes (`pylon.v1` app_access.proto) need the `app_domain` setting, or on a single computer `--local-app-port` (`pylon skills show pylon-local`); without either they are refused, and stored ones turn `failed`. The host must be exactly one label under that domain and is shared with no other HTTP, HTTPS or TLS route on any port, `path_prefix` must be `/`, and a project has at most one ticket route per static bundle app: update its digest for a new build. Pylon itself serves the launch page and redeem endpoint under `/.well-known/workfort/app-launch/`, and app state under `/.well-known/workfort/app-state/` (only for static bundles launched with a slot, 404 otherwise), and never forwards those paths. Everything else needs the session cookie a redeemed ticket sets, which the upstream never sees. `POST /api/apps/launch` issues a ticket for the route named by `route_id`, or by `project_id` and `app_id`, and returns the launch page's URL on the route's host, which is the same for every user and build. A ticket works once, on its host, within 60 seconds. Requests other than GET, HEAD and OPTIONS, and WebSocket upgrades, need an `Origin` of exactly `https://<host>` (`http://<host>:<public port>` with `--local-app-port`), so TLS must end at the default port in front of an `http` route and the proxy must keep the `Host` header.
 

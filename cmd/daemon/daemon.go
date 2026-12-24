@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Pylon/internal/applaunch"
+	"github.com/Work-Fort/Pylon/internal/certs"
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -68,6 +70,9 @@ type runOptions struct {
 	bundleDir       string
 	routePolicies   string
 	routeCertDir    string
+	routeSecretFile string
+	routeACMECACert string
+	routeChallenges string
 	hiveURL         string
 	hiveCert        string
 	hiveKey         string
@@ -181,6 +186,9 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.bundleDir, "bundle-dir")
 			fromViper(&opts.routePolicies, "route-network-policies")
 			fromViper(&opts.routeCertDir, "route-cert-dir")
+			fromViper(&opts.routeSecretFile, "route-secret-file")
+			fromViper(&opts.routeACMECACert, "route-acme-ca-cert")
+			fromViper(&opts.routeChallenges, "route-challenge-addrs")
 			fromViper(&opts.hiveURL, "hive-url")
 			fromViper(&opts.hiveCert, "hive-cert")
 			fromViper(&opts.hiveKey, "hive-key")
@@ -241,7 +249,10 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
-	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates for tls terminate routes, as <host>.crt and <host>.key (empty leaves them pending)")
+	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
+	cmd.Flags().StringVar(&opts.routeSecretFile, "route-secret-file", "", "File with the secrets for getting route certificates, as lines of encryption_key=<32 bytes in base64> and internal_eab_hmac=<base64url> (empty: Pylon gets no certificates)")
+	cmd.Flags().StringVar(&opts.routeACMECACert, "route-acme-ca-cert", "", "Optional PEM CA certificate bundle for the ACME servers, besides the system's")
+	cmd.Flags().StringVar(&opts.routeChallenges, "route-challenge-addrs", "", "Comma-separated ip:port addresses, loopback or in --route-private-addrs, where Pylon always answers the tls-alpn-01 challenge of the internal CA, normally port 443")
 	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes, except ticket routes, which use --combine-url)")
 	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
@@ -732,6 +743,45 @@ func importNetworkPolicies(ctx context.Context, store domain.RouteStore, flag st
 	return nil
 }
 
+// newIssuer returns what gets route certificates, or nil without
+// --route-secret-file, and the addresses where it answers challenges.
+func newIssuer(ctx context.Context, store domain.CertificateStore, binds routes.Binds, opts runOptions) (*certs.Manager, []string, error) {
+	addrs := config.ParseCSV(opts.routeChallenges)
+	if opts.routeSecretFile == "" {
+		if len(addrs) > 0 || opts.routeACMECACert != "" {
+			log.Warn("route certificate options are set but --route-secret-file is not; Pylon gets no certificates")
+		}
+		return nil, nil, nil
+	}
+	for i, a := range addrs {
+		ap, err := netip.ParseAddrPort(a)
+		if err != nil || ap.Port() == 0 {
+			return nil, nil, fmt.Errorf("--route-challenge-addrs: %q is not ip:port", a)
+		}
+		ip := ap.Addr().Unmap()
+		if !ip.IsLoopback() && !slices.ContainsFunc(binds.Private, func(p net.IP) bool { return p.Equal(ip.AsSlice()) }) {
+			return nil, nil, fmt.Errorf("--route-challenge-addrs: %s is neither a loopback address nor in the route_private_addresses setting", ip)
+		}
+		if slices.Contains(ownPorts(opts), uint32(ap.Port())) {
+			return nil, nil, fmt.Errorf("--route-challenge-addrs: port %d is already the port of another listener of Pylon", ap.Port())
+		}
+		addrs[i] = netip.AddrPortFrom(ip, ap.Port()).String()
+	}
+	secrets, err := certs.ReadSecrets(opts.routeSecretFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("--route-secret-file: %w", err)
+	}
+	client, err := certs.NewHTTPClient(opts.routeACMECACert)
+	if err != nil {
+		return nil, nil, fmt.Errorf("--route-acme-ca-cert: %w", err)
+	}
+	m, err := certs.New(ctx, certs.Config{Store: store, Secrets: secrets, HTTPClient: client})
+	if err != nil {
+		return nil, nil, fmt.Errorf("route certificates: %w", err)
+	}
+	return m, addrs, nil
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -871,7 +921,11 @@ func run(opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	routeRegistry := routes.New(routes.Config{
+	issuer, challenges, err := newIssuer(daemonCtx, store, binds, opts)
+	if err != nil {
+		return err
+	}
+	routeConfig := routes.Config{
 		Reserved:  ownPorts(opts),
 		Store:     store,
 		Binds:     binds,
@@ -880,16 +934,34 @@ func run(opts runOptions) error {
 		Projects:  projects,
 		Tickets:   tickets,
 
-		Certificates: routes.CertDir(opts.routeCertDir),
+		Certificates:   routes.CertDir(opts.routeCertDir),
+		ChallengeAddrs: challenges,
 
 		// No Roles: Hive can't say yet which roles a person holds, so nobody
 		// passes a route that requires one.
 		EndpointsChanged: admin.EndpointsChanged,
-	})
+	}
+	if issuer != nil {
+		routeConfig.Issued = issuer
+		metrics.ObserveCertificates(issuer)
+	}
+	routeRegistry := routes.New(routeConfig)
 	if err := routeRegistry.Load(daemonCtx); err != nil {
 		return fmt.Errorf("load routes: %w", err)
 	}
 	defer routeRegistry.Close()
+	if issuer != nil {
+		issuing := make(chan struct{})
+		go func() {
+			defer close(issuing)
+			issuer.Run(daemonCtx, func() error { return routeRegistry.Refresh(daemonCtx) })
+		}()
+		// It frees its locks in the store, which closes after this.
+		defer func() {
+			daemonCancel()
+			<-issuing
+		}()
+	}
 	admin.Reconfigure = routeRegistry.Reconfigure
 	follower, err := newFollower(opts, routeRegistry)
 	if err != nil {

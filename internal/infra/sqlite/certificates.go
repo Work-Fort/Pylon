@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"fmt"
+	"time"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// defaultPublicNamesPerWeek applies until the settings are stored.
+const defaultPublicNamesPerWeek = 5
+
+func millis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func fromMillis(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+// GetCertificateSettings returns the defaults, with everything off, until
+// settings are stored.
+func (s *Store) GetCertificateSettings(ctx context.Context) (domain.CertificateSettings, error) {
+	var c domain.CertificateSettings
+	err := s.db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week
+		FROM route_certificate_settings WHERE id = 1`).
+		Scan(&c.InternalDirectory, &c.InternalKeyID, &c.PublicEnabled, &c.PublicDirectory, &c.PublicNamesPerWeek)
+	if isNoRows(err) {
+		return domain.CertificateSettings{PublicNamesPerWeek: defaultPublicNamesPerWeek}, nil
+	}
+	if err != nil {
+		return domain.CertificateSettings{}, fmt.Errorf("get certificate settings: %w", err)
+	}
+	return c, nil
+}
+
+// PutCertificateSettings replaces the settings.
+func (s *Store) PutCertificateSettings(ctx context.Context, c domain.CertificateSettings) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_certificate_settings
+		(id, internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week) VALUES (1, ?, ?, ?, ?, ?)`,
+		c.InternalDirectory, c.InternalKeyID, c.PublicEnabled, c.PublicDirectory, c.PublicNamesPerWeek); err != nil {
+		return fmt.Errorf("store certificate settings: %w", err)
+	}
+	return nil
+}
+
+// ListInternalSuffixes returns the internal suffixes, sorted.
+func (s *Store) ListInternalSuffixes(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT suffix FROM route_internal_suffixes ORDER BY suffix`)
+	if err != nil {
+		return nil, fmt.Errorf("list internal suffixes: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var suffix string
+		if err := rows.Scan(&suffix); err != nil {
+			return nil, fmt.Errorf("list internal suffixes: %w", err)
+		}
+		out = append(out, suffix)
+	}
+	return out, rows.Err()
+}
+
+// AddInternalSuffix marks a suffix as internal.
+func (s *Store) AddInternalSuffix(ctx context.Context, suffix string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO route_internal_suffixes (suffix) VALUES (?)`, suffix); err != nil {
+		return fmt.Errorf("add internal suffix: %w", err)
+	}
+	return nil
+}
+
+// DeleteInternalSuffix removes the mark.
+func (s *Store) DeleteInternalSuffix(ctx context.Context, suffix string) error {
+	return affected(s.db.ExecContext(ctx, `DELETE FROM route_internal_suffixes WHERE suffix = ?`, suffix))
+}
+
+// ListHostGrants returns every grant by project and suffix.
+func (s *Store) ListHostGrants(ctx context.Context) ([]domain.HostGrant, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, suffix, public FROM route_host_grants ORDER BY project_id, suffix`)
+	if err != nil {
+		return nil, fmt.Errorf("list host grants: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.HostGrant
+	for rows.Next() {
+		var g domain.HostGrant
+		if err := rows.Scan(&g.ProjectID, &g.Suffix, &g.Public); err != nil {
+			return nil, fmt.Errorf("list host grants: %w", err)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// PutHostGrant adds or replaces a grant.
+func (s *Store) PutHostGrant(ctx context.Context, g domain.HostGrant) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_host_grants (project_id, suffix, public) VALUES (?, ?, ?)`,
+		g.ProjectID, g.Suffix, g.Public); err != nil {
+		return fmt.Errorf("store host grant: %w", err)
+	}
+	return nil
+}
+
+// DeleteHostGrant removes a grant.
+func (s *Store) DeleteHostGrant(ctx context.Context, projectID, suffix string) error {
+	return affected(s.db.ExecContext(ctx, `DELETE FROM route_host_grants WHERE project_id = ? AND suffix = ?`, projectID, suffix))
+}
+
+// takePublicName counts a new public name of a project against its limit. A
+// nil take does nothing.
+func takePublicName(ctx context.Context, tx *sql.Tx, projectID string, take *domain.PublicNameTake) error {
+	if take == nil {
+		return nil
+	}
+	var known, taken int
+	var first sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM route_public_names WHERE project_id = ? AND host = ?`,
+		projectID, take.Host).Scan(&known); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	if known > 0 {
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), MIN(taken_at) FROM route_public_names WHERE project_id = ? AND taken_at > ?`,
+		projectID, millis(take.Since)).Scan(&taken, &first); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	if taken >= take.Limit {
+		return &domain.PublicNameLimitError{Oldest: fromMillis(first.Int64)}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO route_public_names (project_id, host, taken_at) VALUES (?, ?, ?)`,
+		projectID, take.Host, millis(take.At)); err != nil {
+		return fmt.Errorf("take public name: %w", err)
+	}
+	return nil
+}
+
+const routeCertificateColumns = `host, source, chain, sealed_key, not_before, not_after, order_source, last_error, denied, failures, next_attempt`
+
+func scanRouteCertificate(row interface{ Scan(...any) error }) (domain.RouteCertificate, error) {
+	var c domain.RouteCertificate
+	var before, after, next int64
+	if err := row.Scan(&c.Host, &c.Source, &c.Chain, &c.SealedKey, &before, &after,
+		&c.OrderSource, &c.LastError, &c.Denied, &c.Failures, &next); err != nil {
+		return domain.RouteCertificate{}, err
+	}
+	c.NotBefore, c.NotAfter, c.NextAttempt = fromMillis(before), fromMillis(after), fromMillis(next)
+	return c, nil
+}
+
+// ListRouteCertificates returns the certificates of every host.
+func (s *Store) ListRouteCertificates(ctx context.Context) ([]domain.RouteCertificate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+routeCertificateColumns+` FROM route_certificates ORDER BY host`)
+	if err != nil {
+		return nil, fmt.Errorf("list route certificates: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.RouteCertificate
+	for rows.Next() {
+		c, err := scanRouteCertificate(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list route certificates: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// LockRouteCertificate takes the order lock of a host.
+func (s *Store) LockRouteCertificate(ctx context.Context, host, holder string, now, until time.Time) (domain.RouteCertificate, bool, error) {
+	var c domain.RouteCertificate
+	locked := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO route_certificates (host) VALUES (?)`, host); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE route_certificates SET lock_holder = ?, lock_until = ?, challenge = x''
+			WHERE host = ? AND (lock_holder = '' OR lock_until <= ?)`, holder, millis(until), host, millis(now))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		locked = n > 0
+		c, err = scanRouteCertificate(tx.QueryRowContext(ctx,
+			`SELECT `+routeCertificateColumns+` FROM route_certificates WHERE host = ?`, host))
+		return err
+	})
+	if err != nil {
+		return domain.RouteCertificate{}, false, fmt.Errorf("lock route certificate: %w", err)
+	}
+	return c, locked, nil
+}
+
+// held maps an update by a holder that lost its lock to ErrConflict.
+func held(res sql.Result, err error) error {
+	if err := affected(res, err); err != domain.ErrNotFound { //nolint:errorlint // returned as is
+		return err
+	}
+	return domain.ErrConflict
+}
+
+// SetCertificateChallenge stores the challenge digest of an open order.
+func (s *Store) SetCertificateChallenge(ctx context.Context, host, holder string, digest []byte) error {
+	return held(s.db.ExecContext(ctx, `UPDATE route_certificates SET challenge = ? WHERE host = ? AND lock_holder = ?`,
+		digest, host, holder))
+}
+
+// GetCertificateChallenge returns the challenge digest of an open order.
+func (s *Store) GetCertificateChallenge(ctx context.Context, host string, now time.Time) ([]byte, error) {
+	var digest []byte
+	err := s.db.QueryRowContext(ctx, `SELECT challenge FROM route_certificates
+		WHERE host = ? AND lock_holder <> '' AND lock_until > ? AND length(challenge) > 0`, host, millis(now)).Scan(&digest)
+	if isNoRows(err) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get certificate challenge: %w", err)
+	}
+	return digest, nil
+}
+
+// FinishRouteCertificate stores the result of an order and frees its lock.
+func (s *Store) FinishRouteCertificate(ctx context.Context, c domain.RouteCertificate, holder string) error {
+	key := c.SealedKey
+	if key == nil {
+		key = []byte{} // the column takes no NULL
+	}
+	return held(s.db.ExecContext(ctx, `UPDATE route_certificates SET source = ?, chain = ?, sealed_key = ?, not_before = ?, not_after = ?,
+		order_source = ?, last_error = ?, denied = ?, failures = ?, next_attempt = ?, lock_holder = '', lock_until = 0, challenge = x''
+		WHERE host = ? AND lock_holder = ?`,
+		c.Source, c.Chain, key, millis(c.NotBefore), millis(c.NotAfter),
+		c.OrderSource, c.LastError, c.Denied, c.Failures, millis(c.NextAttempt), c.Host, holder))
+}
+
+// UnlockRouteCertificate frees the order lock of a host.
+func (s *Store) UnlockRouteCertificate(ctx context.Context, host, holder string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE route_certificates SET lock_holder = '', lock_until = 0, challenge = x''
+		WHERE host = ? AND lock_holder = ?`, host, holder)
+	return err
+}
+
+// AddACMEAccount stores an account key unless there is one.
+func (s *Store) AddACMEAccount(ctx context.Context, directory, keyID string, sealedKey []byte) ([]byte, error) {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO route_acme_accounts (directory, key_id, sealed_key) VALUES (?, ?, ?)`,
+		directory, keyID, sealedKey); err != nil {
+		return nil, fmt.Errorf("add acme account: %w", err)
+	}
+	return s.GetACMEAccount(ctx, directory, keyID)
+}
+
+// GetACMEAccount returns the encrypted account key.
+func (s *Store) GetACMEAccount(ctx context.Context, directory, keyID string) ([]byte, error) {
+	var key []byte
+	err := s.db.QueryRowContext(ctx, `SELECT sealed_key FROM route_acme_accounts WHERE directory = ? AND key_id = ?`,
+		directory, keyID).Scan(&key)
+	if isNoRows(err) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get acme account: %w", err)
+	}
+	return key, nil
+}
+
+// CertificateKeyCheck stores the check value once and returns the stored one.
+func (s *Store) CertificateKeyCheck(ctx context.Context, check []byte) ([]byte, error) {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('route_certificate_key_check', ?)`,
+		base64.StdEncoding.EncodeToString(check)); err != nil {
+		return nil, fmt.Errorf("store certificate key check: %w", err)
+	}
+	var v string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'route_certificate_key_check'`).Scan(&v); err != nil {
+		return nil, fmt.Errorf("get certificate key check: %w", err)
+	}
+	return base64.StdEncoding.DecodeString(v)
+}

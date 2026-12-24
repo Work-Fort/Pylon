@@ -116,6 +116,7 @@ type Store interface {
 	LocalAuthStore
 	RouteStore
 	RouteTicketStore
+	CertificateStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.
 	Seed(ctx context.Context, seed Seed) (bool, error)
@@ -127,13 +128,19 @@ type Store interface {
 // RouteStore persists routes (pylon.v1 Route, stored as ProtoJSON) and the
 // service endpoints routes may name.
 type RouteStore interface {
+	HostNameStore
+
 	// ListRoutes returns every route, newest first.
 	ListRoutes(ctx context.Context) ([]RouteRecord, error)
 	// GetRoute returns ErrNotFound for an unknown ID.
 	GetRoute(ctx context.Context, id string) (RouteRecord, error)
-	CreateRoute(ctx context.Context, r RouteRecord) error
-	// UpdateRoute returns ErrNotFound for an unknown ID.
-	UpdateRoute(ctx context.Context, r RouteRecord) error
+	// CreateRoute stores a route and, unless take is nil, counts its public
+	// name. It does both or neither: over the limit it returns a
+	// *PublicNameLimitError.
+	CreateRoute(ctx context.Context, r RouteRecord, take *PublicNameTake) error
+	// UpdateRoute returns ErrNotFound for an unknown ID. It handles take as
+	// CreateRoute does.
+	UpdateRoute(ctx context.Context, r RouteRecord, take *PublicNameTake) error
 	// DeleteRoute returns ErrNotFound for an unknown ID.
 	DeleteRoute(ctx context.Context, id string) error
 

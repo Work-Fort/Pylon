@@ -442,6 +442,7 @@ bound.
 | `pylon_database_up` | gauge | 1 when the registry database answered a ping at scrape time, else 0 |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | Unix time Hive last confirmed the team directory; 0 before the first successful sync. Only with `--hive-url` |
 | `pylon_hive_directory_sync_errors_total` | counter | Syncs of the Hive team directory that failed. Only with `--hive-url` |
+| `pylon_route_certificate_expiry_seconds{route_id,project_id}` | gauge | Seconds until the certificate of an enabled route expires; negative once it has. Only with `--route-secret-file` |
 | `pylon_build_info{version}` | gauge | Always 1, labelled with the running release |
 
 `service` is the advertised service name, or the service record ID when the

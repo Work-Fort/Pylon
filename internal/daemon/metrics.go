@@ -64,6 +64,18 @@ func (m *Metrics) ObserveTeamSync(teams TeamSync) {
 	m.reg.MustRegister(teamSyncCollector{teams})
 }
 
+// CertificateExpiries lists the enabled routes that have a certificate, also
+// an expired one.
+type CertificateExpiries interface {
+	Expiries() []domain.CertificateExpiry
+}
+
+// ObserveCertificates adds the metric of the certificates Pylon gets for
+// routes. Call it once.
+func (m *Metrics) ObserveCertificates(certs CertificateExpiries) {
+	m.reg.MustRegister(certificateCollector{certs})
+}
+
 // ObserveProbe records a cached probe.
 func (m *Metrics) ObserveProbe(service string, d time.Duration, res domain.ProbeResult) {
 	m.probeDuration.Observe(d.Seconds())
@@ -147,6 +159,22 @@ func (c teamSyncCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	ch <- prometheus.MustNewConstMetric(lastSyncDesc, prometheus.GaugeValue, last)
 	ch <- prometheus.MustNewConstMetric(syncErrorsDesc, prometheus.CounterValue, float64(st.Failures))
+}
+
+var certificateExpiryDesc = prometheus.NewDesc("pylon_route_certificate_expiry_seconds",
+	"Seconds until the certificate of the route expires; negative once it has. Routes without one have no series.",
+	[]string{"route_id", "project_id"}, nil)
+
+// certificateCollector reports the time left at scrape time.
+type certificateCollector struct{ certs CertificateExpiries }
+
+func (c certificateCollector) Describe(ch chan<- *prometheus.Desc) { ch <- certificateExpiryDesc }
+
+func (c certificateCollector) Collect(ch chan<- prometheus.Metric) {
+	for _, e := range c.certs.Expiries() {
+		ch <- prometheus.MustNewConstMetric(certificateExpiryDesc, prometheus.GaugeValue,
+			time.Until(e.NotAfter).Seconds(), e.Route.ID, e.Route.ProjectID)
+	}
 }
 
 func boolValue(b bool) float64 {

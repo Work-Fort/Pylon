@@ -3,7 +3,10 @@ package routes
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"io"
+	stdlog "log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -27,6 +30,7 @@ import (
 type served struct {
 	route   *pylonv1.Route
 	handler http.Handler
+	cert    *routeCert // https routes
 }
 
 // running is a route being served, with its open connections.
@@ -59,11 +63,14 @@ type routeListener interface {
 }
 
 // listenerKind is the listener a protocol needs: http routes share an HTTP
-// server, tcp and tls routes a stream listener, udp routes a UDP socket.
+// server, https routes one that ends TLS, tcp and tls routes a stream
+// listener, udp routes a UDP socket.
 func listenerKind(p pylonv1.RouteProtocol) string {
 	switch p {
-	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP, pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS:
+	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP:
 		return "http"
+	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS:
+		return "https"
 	case pylonv1.RouteProtocol_ROUTE_PROTOCOL_UDP:
 		return "udp"
 	default:
@@ -78,6 +85,7 @@ type httpListener struct {
 	stopping atomic.Bool
 	local    *LocalOrigins  // set on the listener of local origins
 	checks   *browserChecks // set with local
+	tls      bool           // https
 	routes   atomic.Pointer[[]served]
 }
 
@@ -92,7 +100,9 @@ func (l *httpListener) start() {
 func (l *httpListener) update(runs []*running) {
 	table := make([]served, 0, len(runs))
 	for _, r := range runs {
-		table = append(table, r.served)
+		if !r.target.waiting {
+			table = append(table, r.served)
+		}
 	}
 	l.routes.Store(&table)
 }
@@ -124,11 +134,16 @@ type plane struct {
 	tickets   *Tickets // nil refuses ticket routes
 	grace     time.Duration
 	udpIdle   time.Duration
+	// challenge answers CAs on every https and tls listener, and on
+	// challengeAddrs also without one.
+	challenge      challengeSource
+	challengeAddrs []string
 
 	mu        sync.Mutex
 	listeners map[string]routeListener // "kind/address:port"
 	running   map[string]*running      // by route ID
 	draining  sync.WaitGroup
+	closing   bool // keeps no challenge listeners
 }
 
 func newPlane(v domain.TokenValidator, a domain.ProjectAccess, roles domain.RoleAccess, b *Bundles, t *Tickets) *plane {
@@ -148,8 +163,11 @@ type target struct {
 	unavailable bool
 	// networks may connect to a tcp, tls or udp route (its network policy).
 	networks []netip.Prefix
-	// cert ends tls on a tls terminate route.
+	// cert ends tls on https and tls terminate routes.
 	cert *routeCert
+	// waiting routes have no certificate yet: their listener only answers the
+	// CA's challenge.
+	waiting bool
 }
 
 // sameServing reports whether both targets take and send traffic alike, so
@@ -162,6 +180,7 @@ func sameServing(a, b target) bool {
 		proto.Equal(a.route.GetAccess(), b.route.GetAccess()) &&
 		// The launch page of a ticket route shows its name.
 		(!isTicket(a.route) || a.route.GetDisplayName() == b.route.GetDisplayName()) &&
+		a.waiting == b.waiting &&
 		slices.Equal(a.addresses, b.addresses) &&
 		a.unavailable == b.unavailable &&
 		(a.endpoint == nil) == (b.endpoint == nil) &&
@@ -192,6 +211,16 @@ func (p *plane) apply(targets []target) map[string]string {
 		for _, a := range t.addresses {
 			key := kind + "/" + net.JoinHostPort(a, strconv.Itoa(int(t.route.GetListener().GetPort())))
 			tables[key] = append(tables[key], run)
+		}
+	}
+
+	if !p.closing {
+		for _, addr := range p.challengeAddrs {
+			// A raw tcp or http route may have the port; then the CA gets no
+			// answer.
+			if tables["https/"+addr] == nil && tables["stream/"+addr] == nil && tables["http/"+addr] == nil {
+				tables[challengeKind+"/"+addr] = nil
+			}
 		}
 	}
 
@@ -234,7 +263,7 @@ func (p *plane) apply(targets []target) map[string]string {
 			}
 		}
 		table = slices.DeleteFunc(table, func(r *running) bool { return failed[r.target.route.GetId()] != "" })
-		if len(table) == 0 {
+		if len(table) == 0 && !strings.HasPrefix(key, challengeKind+"/") {
 			l.stop()
 			p.drain(l.drain)
 			delete(p.listeners, key)
@@ -259,13 +288,13 @@ func (p *plane) apply(targets []target) map[string]string {
 
 func (p *plane) newRunning(t target) *running {
 	run := &running{target: t}
-	if listenerKind(t.route.GetListener().GetProtocol()) != "http" {
+	if !isHTTP(t.route.GetListener().GetProtocol()) {
 		run.conns = newConnSet(t.networks)
 		return run
 	}
 	l, h := newLive(), p.routeHandler(t)
 	run.live = l
-	run.served = served{route: t.route, handler: http.HandlerFunc(
+	run.served = served{route: t.route, cert: t.cert, handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) { l.serve(h, w, r) })}
 	return run
 }
@@ -288,7 +317,13 @@ func (p *plane) listen(kind, addr string) (routeListener, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &streamListener{ln: ln}, nil
+		return &streamListener{ln: ln, challenge: p.challenge}, nil
+	case challengeKind:
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		return &challengeListener{ln: ln, challenge: p.challenge}, nil
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -308,6 +343,16 @@ func (p *plane) listen(kind, addr string) (routeListener, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	if kind == "https" {
+		l.tls = true
+		l.ln = tls.NewListener(ln, l.tlsConfig(p.challenge))
+		// Failed handshakes of strangers aren't worth a line each.
+		l.srv.ErrorLog = stdlog.New(io.Discard, "", 0)
+		// A CA has seen all it needs when the handshake is done.
+		l.srv.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+			acmeProtocol: func(_ *http.Server, c *tls.Conn, _ http.Handler) { c.Close() }, //nolint:errcheck // done
+		}
+	}
 	return l, nil
 }
 
@@ -323,6 +368,9 @@ func (p *plane) drain(f func(context.Context)) {
 // close stops every listener and waits until all connections are closed,
 // at most for the grace period.
 func (p *plane) close() {
+	p.mu.Lock()
+	p.closing = true
+	p.mu.Unlock()
 	p.apply(nil)
 	p.draining.Wait()
 }
@@ -350,6 +398,11 @@ func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 		host = h
 	}
 	host = strings.TrimSuffix(host, ".")
+	// The client checked the certificate of the SNI name only.
+	if l.tls && (r.TLS == nil || strings.TrimSuffix(strings.ToLower(r.TLS.ServerName), ".") != host) {
+		http.Error(w, "this connection is for another host", http.StatusMisdirectedRequest)
+		return
+	}
 	var best *served
 	table := *l.routes.Load()
 	if !clean {

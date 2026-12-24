@@ -202,8 +202,8 @@ type cancelOnWrite struct {
 	cancel context.CancelFunc
 }
 
-func (c cancelOnWrite) CreateRoute(ctx context.Context, r domain.RouteRecord) error {
-	err := c.Store.CreateRoute(ctx, r)
+func (c cancelOnWrite) CreateRoute(ctx context.Context, r domain.RouteRecord, take *domain.PublicNameTake) error {
+	err := c.Store.CreateRoute(ctx, r, take)
 	c.cancel()
 	return err
 }

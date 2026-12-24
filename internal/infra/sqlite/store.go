@@ -126,6 +126,51 @@ CREATE TABLE IF NOT EXISTS route_network_policies (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS route_certificate_settings (
+	id                    INTEGER PRIMARY KEY CHECK (id = 1),
+	internal_directory    TEXT NOT NULL,
+	internal_key_id       TEXT NOT NULL,
+	public_enabled        INTEGER NOT NULL,
+	public_directory      TEXT NOT NULL,
+	public_names_per_week INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS route_internal_suffixes (
+	suffix TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS route_host_grants (
+	project_id TEXT NOT NULL,
+	suffix     TEXT NOT NULL,
+	public     INTEGER NOT NULL,
+	PRIMARY KEY (project_id, suffix)
+);
+CREATE TABLE IF NOT EXISTS route_public_names (
+	project_id TEXT NOT NULL,
+	host       TEXT NOT NULL,
+	taken_at   INTEGER NOT NULL, -- Unix milliseconds
+	PRIMARY KEY (project_id, host)
+);
+CREATE TABLE IF NOT EXISTS route_certificates (
+	host         TEXT PRIMARY KEY,
+	source       TEXT NOT NULL DEFAULT '',
+	chain        TEXT NOT NULL DEFAULT '',   -- PEM, leaf first
+	sealed_key   BLOB NOT NULL DEFAULT x'',  -- encrypted with the key of the secret file
+	not_before   INTEGER NOT NULL DEFAULT 0, -- Unix milliseconds, like all times here
+	not_after    INTEGER NOT NULL DEFAULT 0,
+	order_source TEXT NOT NULL DEFAULT '',
+	last_error   TEXT NOT NULL DEFAULT '',
+	denied       INTEGER NOT NULL DEFAULT 0,
+	failures     INTEGER NOT NULL DEFAULT 0,
+	next_attempt INTEGER NOT NULL DEFAULT 0,
+	lock_holder  TEXT NOT NULL DEFAULT '',
+	lock_until   INTEGER NOT NULL DEFAULT 0,
+	challenge    BLOB NOT NULL DEFAULT x''   -- tls-alpn-01 digest of the open order
+);
+CREATE TABLE IF NOT EXISTS route_acme_accounts (
+	directory  TEXT NOT NULL,
+	key_id     TEXT NOT NULL, -- External Account Binding, or ''
+	sealed_key BLOB NOT NULL, -- encrypted with the key of the secret file
+	PRIMARY KEY (directory, key_id)
+);
 CREATE TABLE IF NOT EXISTS route_tickets (
 	ticket_hash TEXT PRIMARY KEY,
 	route_id    TEXT NOT NULL,

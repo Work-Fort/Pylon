@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
 // Error codes of RouteError.
@@ -27,6 +29,8 @@ const (
 	CodeUpstreamUnreachable = "upstream_unreachable"
 	CodeInvalidPolicy       = "invalid_policy"
 	CodePolicyExists        = "policy_exists"
+	CodeNameNotAllowed      = "name_not_allowed"
+	CodeNameQuotaExceeded   = "name_quota_exceeded"
 	CodeInvalidEndpoint     = "invalid_endpoint"
 	CodeEndpointExists      = "endpoint_exists"
 )
@@ -98,7 +102,11 @@ func Normalize(r *pylonv1.Route) {
 
 // Validate checks a normalized route against the contract. It doesn't look
 // at other routes, binds or registered upstreams.
-func Validate(r *pylonv1.Route) *Error {
+func Validate(r *pylonv1.Route) *Error { return validate(r, false) }
+
+// validate is Validate. With operatorCert, a route whose TLS Pylon ends may
+// also have no certificate source.
+func validate(r *pylonv1.Route, operatorCert bool) *Error {
 	if id := r.GetProjectId(); id == "" || len(id) > maxIDBytes {
 		return invalid("route.project_id", "project_id is required, with at most %d bytes.", maxIDBytes)
 	}
@@ -158,6 +166,14 @@ func Validate(r *pylonv1.Route) *Error {
 		if t != pylonv1.TlsMode_TLS_MODE_UNSPECIFIED {
 			return invalid("route.listener.tls_mode", "A %s listener takes no tls_mode.", protoName(p))
 		}
+	}
+
+	switch src := l.GetCertificate().GetSource(); {
+	case !terminates(l) && l.GetCertificate() != nil:
+		return invalid("route.listener.certificate", "Only an https listener, or a tls listener with tls_mode terminate, takes a certificate.")
+	case !terminates(l) || operatorCert && l.GetCertificate() == nil:
+	case src != domain.CertificatePublic && src != domain.CertificateInternal:
+		return invalid(certSourceField, "certificate.source must be public or internal.")
 	}
 
 	switch u := r.GetUpstream().GetKind().(type) {

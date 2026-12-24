@@ -242,6 +242,13 @@ func TestOnlyOperatorsOpenListeners(t *testing.T) {
 	}
 	https := endpointRoute(port, "s.test")
 	https.Listener.Protocol = pHTTPS
+	https.Listener.Certificate = &pylonv1.ListenerCertificate{Source: domain.CertificateInternal}
+	if err := store.PutHostGrant(ctx, domain.HostGrant{ProjectID: "prj", Suffix: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddInternalSuffix(ctx, "test"); err != nil {
+		t.Fatal(err)
+	}
 
 	create(endpointRoute(port, "op.test"), operator)
 	off := create(endpointRoute(closed, "off.test"), operator)
