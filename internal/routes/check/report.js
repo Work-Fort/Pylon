@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 'use strict';
 
-// What can fail, in the words shown to people.
+// What can fail, by its code in pylon.v1 BrowserCheck, in the words shown to people.
 const reasons = {
-  address: "It can't reach Pylon at an address that ends in .localhost.",
-  secure: "It doesn't treat .localhost addresses as secure.",
-  cookie: 'It drops the secure cookie that keeps you signed in to an app. Safari does this at .localhost addresses.',
-  storage: "It doesn't keep an app's saved data (IndexedDB) when the page reloads.",
+  not_reached: "It can't reach Pylon at an address that ends in .localhost.",
+  secure_context: "It doesn't treat .localhost addresses as secure.",
+  cookie_dropped: 'It drops the secure cookie that keeps you signed in to an app. Safari does this at .localhost addresses.',
+  storage_unavailable: "It doesn't keep an app's saved data (IndexedDB) when the page reloads.",
 };
 
 const byId = (id) => document.getElementById(id);

@@ -14,7 +14,7 @@ async function main() {
   try {
     await request('GET', page + 'reach');
   } catch {
-    reportFailures(['address']);
+    reportFailures(['not_reached']);
     return;
   }
   location.replace(page);
