@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -20,6 +21,9 @@ import (
 type Registry struct {
 	prober domain.Prober
 	hosted domain.Prober // for targets with a ProjectID
+	// hostedRoute returns the route that serves the hosted service with a
+	// target ID, if any. Nil has none.
+	hostedRoute func(id string) (domain.EndpointRoute, bool)
 
 	// trigger and reset wake the poll loop; both hold at most one signal.
 	trigger chan struct{}
@@ -143,6 +147,14 @@ func (r *Registry) SetProbeTimeout(d time.Duration) {
 // the others. Call it before Start.
 func (r *Registry) SetHostedProber(p domain.Prober) { r.hosted = p }
 
+// SetHostedRoutes sets what finds the route that serves a hosted service, by
+// its target ID. One without a route isn't listed, so by default none is. route
+// is called at every listing and must not call the Registry. Call it before
+// Start.
+func (r *Registry) SetHostedRoutes(route func(id string) (domain.EndpointRoute, bool)) {
+	r.hostedRoute = route
+}
+
 // SetProbeObserver sets the observer of cached probes. Call it before Start.
 func (r *Registry) SetProbeObserver(o ProbeObserver) {
 	r.mu.Lock()
@@ -221,9 +233,9 @@ func signalOnce(ch chan struct{}) {
 }
 
 // Services returns a snapshot of the current service list, in target order.
-// A hosted service with the name or route of a fort-wide one is left out:
-// clients tell services apart by these, and would send it what is meant for
-// the other.
+// Clients tell services apart by name and route, so a hosted service has those
+// of the Pylon route that serves it, not the ones it picks itself. Without such
+// a route, or if a fort-wide service has the same name or route, it is left out.
 func (r *Registry) Services() []domain.ServiceEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -237,8 +249,20 @@ func (r *Registry) Services() []domain.ServiceEntry {
 	out := make([]domain.ServiceEntry, 0, len(r.targets))
 	for _, t := range r.targets {
 		if e, ok := r.entries[t.ID]; ok {
-			if t.ProjectID != "" && (names[e.Name] || paths[e.Route]) {
-				continue
+			if t.ProjectID != "" {
+				if r.hostedRoute == nil {
+					continue
+				}
+				route, ok := r.hostedRoute(t.ID)
+				if !ok {
+					continue
+				}
+				e.Name, e.Route, e.BaseURL = route.ID, "/"+route.ID, route.URL
+				if names[e.Name] || paths[e.Route] {
+					continue
+				}
+				m := r.lastManifest[t.ID]
+				e.Label = cmp.Or(m.Label, m.Name, route.DisplayName, e.Label)
 			}
 			e.NotificationSounds = maps.Clone(e.NotificationSounds)
 			e.Capabilities = slices.Clone(e.Capabilities)

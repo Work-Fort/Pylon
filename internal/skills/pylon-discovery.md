@@ -53,10 +53,10 @@ The body is `{"services": [ServiceEntry, ...]}` in registration order, served fr
 
 | Field | Type | Meaning |
 |---|---|---|
-| `name` | string | Service name from its manifest, else the registered fallback name. |
-| `label` | string | Display label; manifest, else registered label, else registered name. |
-| `route` | string | Scope route; manifest, else registered route, else `/<name>`. |
-| `base_url` | string | The **advertised** URL clients should call (the registered `url`, never the internal probe URL). |
+| `name` | string | Service name from its manifest, else the registered fallback name. For a hosted service, the ID of the Pylon route that serves it (`rte_...`). |
+| `label` | string | Display label; manifest, else registered label, else registered name. For a hosted service: the label or name in its manifest, else the display name of the route, else the name of the endpoint. |
+| `route` | string | Scope route; manifest, else registered route, else `/<name>`. For a hosted service always `/<route ID>`. |
+| `base_url` | string | The **advertised** URL clients should call (the registered `url`, never the internal probe URL). For a hosted service, the URL of a Pylon route to it: scheme, host, port unless it is the default, and path prefix unless it is `/`. |
 | `ui` | bool | `true` when `/ui/health` answered `200` (service ships a UI); `false` for `267` or custom health paths. |
 | `connected` | bool | The last probe reached the service and got an accepted answer. |
 | `setup_mode` | bool | Service reports it still needs first-time setup. |
@@ -72,7 +72,12 @@ The body is `{"services": [ServiceEntry, ...]}` in registration order, served fr
 
 Notes:
 
-- A hosted service that takes the `name` or `route` of a fort-wide service is left out.
+- A hosted service is listed only while an active route serves its endpoint; with several, `base_url` is that of the
+  oldest. It never shows the endpoint's own address. The route checks access: an `authenticated` one needs the user's
+  bearer token. Pylon passes the path prefix on to the service.
+- `name` and `route` of a hosted service stay the same while the same route serves it, whatever its manifest says. Two
+  projects can both host a `dashboard`: tell them apart by `name`, and show `label`. One with the `name` or `route` of a
+  fort-wide service is left out.
 - When a service goes down, Pylon keeps serving the **last good manifest** fields with `connected: false`, so names
   and routes stay stable.
 - `commands_path` comes from the manifest, else from the registered fallback; any value failing validation is dropped

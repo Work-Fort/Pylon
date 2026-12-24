@@ -110,20 +110,33 @@ func TestHostedServiceFollowsItsVM(t *testing.T) {
 	services := func(token string) string {
 		return string(call(t, http.DefaultClient, token, "GET", public+"/api/services", "", http.StatusOK))
 	}
-	eventually("the project's member sees the service", func() bool {
-		out := services(alice)
-		return strings.Contains(out, `"name":"wiki"`) && strings.Contains(out, `"project_id":"prj_svc"`)
-	})
-	if out := services(mallory); strings.Contains(out, "prj_svc") {
-		t.Errorf("a stranger sees %s", out)
+	if out := services(alice); strings.Contains(out, "prj_svc") {
+		t.Errorf("listed without a route: %s", out)
 	}
 
 	listen := freeAddr(t)
 	_, port, _ := net.SplitHostPort(listen)
-	call(t, http.DefaultClient, root, "POST", public+"/v1/routes", `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+
+	created := call(t, http.DefaultClient, root, "POST", public+"/v1/routes", `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+
 		`,"match":{"host":"wiki.test"}},"upstream":{"service_endpoint":{"endpoint_id":"`+id+`"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, http.StatusCreated)
+	var answer struct{ Route struct{ ID string } }
+	if err := json.Unmarshal(created, &answer); err != nil || answer.Route.ID == "" {
+		t.Fatalf("created route: %v %s", err, created)
+	}
+	routeID := answer.Route.ID
 	if code, body := get(t, listen, "wiki.test", alice); code != http.StatusOK || body != "first" {
 		t.Fatalf("running: %d %q", code, body)
+	}
+
+	eventually("the project's member sees the service", func() bool {
+		out := services(alice)
+		if strings.Contains(out, first) {
+			t.Fatalf("the node's address is in %s", out)
+		}
+		return strings.Contains(out, `"name":"`+routeID+`"`) && strings.Contains(out, `"label":"Wiki"`) && strings.Contains(out, `"project_id":"prj_svc"`) &&
+			strings.Contains(out, `"base_url":"http://wiki.test:`+port+`"`)
+	})
+	if out := services(mallory); strings.Contains(out, "prj_svc") {
+		t.Errorf("a stranger sees %s", out)
 	}
 
 	event := func(hc *http.Client, key []byte) int {

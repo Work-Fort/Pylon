@@ -950,6 +950,7 @@ func run(opts runOptions) error {
 		return fmt.Errorf("load routes: %w", err)
 	}
 	defer routeRegistry.Close()
+	registry.SetHostedRoutes(routeRegistry.EndpointRoute)
 	if issuer != nil {
 		issuing := make(chan struct{})
 		go func() {

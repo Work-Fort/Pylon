@@ -112,7 +112,8 @@ func (a *Admin) reloadServices(ctx context.Context) error {
 	}
 	for _, e := range endpoints {
 		if e.ServesUI() {
-			targets = append(targets, domain.ServiceTarget{ID: e.ID, URL: e.URL, Name: e.ID, Label: e.Name, ProjectID: e.ProjectID})
+			// Only Pylon may see the endpoint's own address, so it isn't the URL.
+			targets = append(targets, domain.ServiceTarget{ID: e.ID, ProbeURL: e.URL, Name: e.ID, Label: e.Name, ProjectID: e.ProjectID})
 		}
 	}
 	a.registry.SetTargets(targets)
