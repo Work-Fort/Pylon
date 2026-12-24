@@ -431,6 +431,8 @@ func (p *plane) routeHandler(t target) http.Handler {
 				pr.SetXForwarded()
 				// The caller's Pylon credentials are never passed on.
 				pr.Out.Header.Del("Authorization")
+				dropIdentityHeaders(pr.Out.Header)
+				dropIdentityHeaders(pr.Out.Trailer)
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				log.Warn("route upstream unreachable", "route", t.route.GetId(), "err", err)
@@ -452,6 +454,19 @@ func (p *plane) routeHandler(t target) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 		})
+	}
+}
+
+// identityHeaderPrefix starts the names of the headers that tell an upstream
+// who the caller is. Only Pylon may set them.
+const identityHeaderPrefix = "x-workfort-"
+
+// dropIdentityHeaders removes the identity headers a client sent, in any case.
+func dropIdentityHeaders(h http.Header) {
+	for name := range h {
+		if strings.HasPrefix(strings.ToLower(name), identityHeaderPrefix) {
+			delete(h, name)
+		}
 	}
 }
 
