@@ -339,6 +339,18 @@ func protocolAllowed(r *pylonv1.Route, c Caller) error {
 	return nil
 }
 
+// servesAlike reports whether r, an update of cur, differs from it at most in
+// its display name and in being disabled. A nil cur is a new route.
+func servesAlike(cur, r *pylonv1.Route) bool {
+	if cur == nil {
+		return false
+	}
+	a, b := cloneInput(cur), cloneInput(r)
+	a.DisplayName, b.DisplayName = "", ""
+	Normalize(a)
+	return proto.Equal(a, b)
+}
+
 func disabledRoute(r *pylonv1.Route) bool {
 	return r.GetStatus().GetState() == pylonv1.RouteState_ROUTE_STATE_DISABLED
 }
@@ -378,6 +390,9 @@ func (g *Registry) listenerOpen(r *pylonv1.Route, all []*pylonv1.Route) bool {
 // check validates r and checks its bind, upstream and conflicts, and that
 // the caller may use its protocol, listener and access mode. cur is the
 // stored version that r replaces, or nil.
+//
+// Disabling or renaming a route works whatever became of its address, endpoint
+// or host since it was stored: reload decides whether it is served.
 func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) error {
 	Normalize(r)
 	sameName := keepsName(cur, r)
@@ -388,6 +403,16 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	}
 	if err := protocolAllowed(r, c); err != nil {
 		return err
+	}
+	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
+		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
+	}
+	if servesAlike(cur, r) {
+		if disabledRoute(cur) && !disabledRoute(r) {
+			// reload doesn't check who may open a listener or share a host.
+			return g.checkOthers(ctx, r, c)
+		}
+		return nil
 	}
 	if err := g.plane.tickets.checkRoute(r); err != nil {
 		return err
@@ -407,14 +432,17 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	if err := ReservedConflict(r, g.reserved); err != nil {
 		return err
 	}
-	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
-		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
-	}
 	if _, err := g.upstream(ctx, r); errors.Is(err, domain.ErrNotFound) {
 		return errEndpointNotAllowed()
 	} else if err != nil {
 		return err
 	}
+	return g.checkOthers(ctx, r, c)
+}
+
+// checkOthers checks r against the other stored routes: that its listener is
+// open, unless the caller may open one, and that it can share it and its host.
+func (g *Registry) checkOthers(ctx context.Context, r *pylonv1.Route, c Caller) error {
 	all, err := g.all(ctx)
 	if err != nil {
 		return err
