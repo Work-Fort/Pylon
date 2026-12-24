@@ -2,13 +2,18 @@
 package routes
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 )
 
 // setCookies returns the cookies of an answer by name, and fails for one that is
@@ -54,6 +59,11 @@ func (f *localFixture) at(page, method, name string, edit ...func(*http.Request)
 // passCheck does what a good browser does, and returns where it goes next.
 func (f *localFixture) passCheck(page string) string {
 	f.t.Helper()
+	return f.passedAnswer(page).Header.Get("Location")
+}
+
+func (f *localFixture) passedAnswer(page string) answer {
+	f.t.Helper()
 	c := header("Cookie", checkCookie+"="+f.setCookies(f.at(page, "POST", "cookie"))[checkCookie])
 	if a := f.at(page, "GET", "cookie", c); a.StatusCode != 204 {
 		f.t.Fatalf("returned cookie = %d %s", a.StatusCode, a.body)
@@ -62,7 +72,7 @@ func (f *localFixture) passCheck(page string) string {
 	if a.StatusCode != 204 {
 		f.t.Fatalf("passed = %d %s", a.StatusCode, a.body)
 	}
-	return a.Header.Get("Location")
+	return a
 }
 
 func (f *localFixture) wantCode(what string, a answer, status int, code string) {
@@ -274,4 +284,197 @@ func TestPendingCookieStaysWithPylon(t *testing.T) {
 	if got := h.Values("Set-Cookie"); len(got) != 1 || got[0] != "own=b" {
 		t.Errorf("browser gets %v", got)
 	}
+}
+
+// begin starts a check as the API does.
+func (f *localFixture) begin() *pylonv1.BrowserCheck {
+	f.t.Helper()
+	c, err := f.g.CreateBrowserCheck()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return c
+}
+
+// wantResult reads a check and compares what can change about it.
+func (f *localFixture) wantResult(id string, state pylonv1.BrowserCheckState, failures ...string) {
+	f.t.Helper()
+	c, err := f.g.GetBrowserCheck(id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if c.GetState() != state || !slices.Equal(c.GetFailures(), failures) {
+		f.t.Errorf("check is %v %v, want %v %v", c.GetState(), c.GetFailures(), state, failures)
+	}
+}
+
+const (
+	statePending = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_PENDING
+	stateRunning = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_RUNNING
+	statePassed  = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_PASSED
+	stateFailed  = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_FAILED
+	stateExpired = pylonv1.BrowserCheckState_BROWSER_CHECK_STATE_EXPIRED
+)
+
+func newCheckFixture(t *testing.T) (*localFixture, *clock) {
+	t.Helper()
+	f := newLocalFixture(t)
+	c := f.withClock()
+	f.create(localRoute(f.port, "one", "app", "a"))
+	return f, c
+}
+
+func TestCheckResultPassed(t *testing.T) {
+	f, c := newCheckFixture(t)
+	check := f.begin()
+	if check.GetState() != statePending || check.GetExpiresAt().AsTime().Sub(check.GetCreatedAt().AsTime()) != checkTTL {
+		t.Errorf("new check = %v", check)
+	}
+	page := fmt.Sprintf(`^http://pylon-check-[0-9a-f]+\.localhost:%d/\.well-known/workfort/browser-check/$`, localPublic)
+	if !regexp.MustCompile(page).MatchString(check.GetUrl()) || strings.Contains(check.GetUrl(), check.GetId()) {
+		t.Errorf("check page at %q", check.GetUrl())
+	}
+
+	// Only the page itself shows that the browser got there.
+	f.at(check.GetUrl(), "HEAD", "")
+	f.at(check.GetUrl(), "GET", "reach")
+	f.wantResult(check.GetId(), statePending)
+	c.add(checkLoadTTL - time.Second)
+	f.at(check.GetUrl(), "GET", "")
+	c.add(checkTTL - checkLoadTTL) // a loaded page has the full time
+	f.wantResult(check.GetId(), stateRunning)
+	if next := f.passCheck(check.GetUrl()); next != "" {
+		t.Errorf("the check goes on to %s", next)
+	}
+	f.wantResult(check.GetId(), statePassed)
+	if a := f.at(check.GetUrl(), "POST", "failed?reason=storage_unavailable"); a.StatusCode != 404 {
+		t.Errorf("failure after the end = %d, want 404", a.StatusCode)
+	}
+
+	c.add(checkResultTTL - time.Second)
+	f.begin() // clears away what is no longer kept
+	f.wantResult(check.GetId(), statePassed)
+	c.add(time.Second)
+	if _, err := f.g.GetBrowserCheck(check.GetId()); !errors.Is(err, ErrBrowserCheckUnknown) {
+		t.Errorf("old result: %v", err)
+	}
+	c.add(checkTTL + checkResultTTL)
+	f.begin()
+	if n := len(f.g.plane.tickets.checks.byHost); n != 1 {
+		t.Errorf("%d checks in memory, want 1", n)
+	}
+}
+
+func TestCheckResultFailed(t *testing.T) {
+	f, _ := newCheckFixture(t)
+	for query, want := range map[string][]string{
+		"reason=secure_context":      {"secure_context"},
+		"reason=storage_unavailable": {"storage_unavailable"},
+		"reason=secure_context&reason=storage_unavailable&reason=secure_context": {"secure_context", "storage_unavailable"},
+	} {
+		check := f.begin()
+		f.at(check.GetUrl(), "GET", "")
+		if a := f.at(check.GetUrl(), "POST", "failed?"+query); a.StatusCode != 204 {
+			t.Fatalf("%s = %d %s", query, a.StatusCode, a.body)
+		}
+		f.wantResult(check.GetId(), stateFailed, want...)
+	}
+
+	// Pylon itself sees whether the cookie came back.
+	check := f.begin()
+	page := check.GetUrl()
+	f.at(page, "GET", "")
+	for _, query := range []string{"", "reason=cookie_dropped", "reason=other", "reason=not_reached"} {
+		f.wantCode(query, f.at(page, "POST", "failed?"+query), 400, "invalid_request")
+	}
+	f.wantCode("another origin", f.at(page, "POST", "failed?reason=storage_unavailable", header("Origin", "null")), 403, "invalid_request")
+	f.at(page, "POST", "cookie")
+	f.wantCode("dropped cookie", f.at(page, "GET", "cookie"), 409, "cookie_dropped")
+	f.wantResult(check.GetId(), stateRunning)
+	if a := f.at(page, "POST", "failed?reason=storage_unavailable"); a.StatusCode != 204 {
+		t.Fatalf("failed = %d %s", a.StatusCode, a.body)
+	}
+	f.wantResult(check.GetId(), stateFailed, "storage_unavailable", "cookie_dropped")
+}
+
+func TestCheckResultExpired(t *testing.T) {
+	f, c := newCheckFixture(t)
+	unopened, silent, dropped := f.begin(), f.begin(), f.begin()
+	f.at(silent.GetUrl(), "GET", "")
+	f.at(dropped.GetUrl(), "GET", "")
+	f.at(dropped.GetUrl(), "POST", "cookie")
+	f.at(dropped.GetUrl(), "GET", "cookie")
+
+	c.add(checkLoadTTL - time.Second)
+	f.wantResult(unopened.GetId(), statePending)
+	c.add(time.Second)
+	f.wantResult(unopened.GetId(), stateExpired, "not_reached")
+	if a := f.at(unopened.GetUrl(), "GET", ""); a.StatusCode != 404 {
+		t.Errorf("page after its time = %d, want 404", a.StatusCode)
+	}
+	f.wantResult(unopened.GetId(), stateExpired, "not_reached")
+	f.wantResult(silent.GetId(), stateRunning)
+
+	c.add(checkTTL - checkLoadTTL)
+	f.wantResult(silent.GetId(), stateExpired)
+	f.wantResult(dropped.GetId(), stateExpired, "cookie_dropped")
+
+	// Results are kept from the end of each check.
+	c.add(checkResultTTL - (checkTTL - checkLoadTTL))
+	if _, err := f.g.GetBrowserCheck(unopened.GetId()); !errors.Is(err, ErrBrowserCheckUnknown) {
+		t.Errorf("old result: %v", err)
+	}
+	f.wantResult(silent.GetId(), stateExpired)
+}
+
+func TestCheckResultErrors(t *testing.T) {
+	f := newLocalFixture(t)
+	c := f.withClock()
+	if _, err := f.g.CreateBrowserCheck(); !errors.Is(err, ErrNoApps) {
+		t.Errorf("without an app: %v", err)
+	}
+	f.create(localRoute(f.port, "one", "app", "a"))
+	if _, err := f.g.plane.tickets.checks.add(&browserCheck{}); err != nil { // has no ID
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", "chk_x"} {
+		if _, err := f.g.GetBrowserCheck(id); !errors.Is(err, ErrBrowserCheckUnknown) {
+			t.Errorf("check %q: %v", id, err)
+		}
+	}
+	first := f.begin()
+	for range maxStartedChecks - 2 {
+		f.begin()
+	}
+	if _, err := f.g.CreateBrowserCheck(); !errors.Is(err, ErrTooManyChecks) {
+		t.Errorf("too many: %v", err)
+	}
+	f.passCheck(first.GetUrl()) // only running checks count
+	f.begin()
+	if _, err := f.g.CreateBrowserCheck(); !errors.Is(err, ErrTooManyChecks) {
+		t.Errorf("too many again: %v", err)
+	}
+	c.add(checkLoadTTL)
+	f.begin()
+
+	fort := newTicketFixture(t).g
+	if _, err := fort.CreateBrowserCheck(); !errors.Is(err, ErrBrowserCheckUnknown) {
+		t.Errorf("create on a fort: %v", err)
+	}
+	if _, err := fort.GetBrowserCheck(first.GetId()); !errors.Is(err, ErrBrowserCheckUnknown) {
+		t.Errorf("get on a fort: %v", err)
+	}
+}
+
+// Passing a check of the API opens nothing: a launch still begins its own.
+func TestCheckResultAuthorizesNothing(t *testing.T) {
+	f := newLocalFixture(t)
+	r := f.create(localRoute(f.port, "one", "app", "a"))
+	a := f.passedAnswer(f.begin().GetUrl())
+	for _, c := range a.Cookies() {
+		if c.Value != "" {
+			t.Errorf("a passed check leaves the cookie %s", c.Name)
+		}
+	}
+	f.beginCheck(f.launch(r)) // fails unless Pylon asks for a check
 }

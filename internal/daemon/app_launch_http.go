@@ -65,13 +65,8 @@ func handleAppLaunch(apps *routes.Registry) http.HandlerFunc {
 // readLaunch decodes a launch request into req and returns the subject of the
 // person who sent it. When it reports false, it has written the error.
 func readLaunch(w http.ResponseWriter, r *http.Request, req proto.Message) (user string, ok bool) {
-	claims, ok := ClaimsFromContext(r.Context())
+	user, ok = signedInPerson(w, r, "Only a signed-in person can launch an app.")
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return "", false
-	}
-	if claims.AuthMethod != domain.AuthOIDC || claims.Machine {
-		writeLaunchError(w, http.StatusForbidden, "people_only", "Only a signed-in person can launch an app.")
 		return "", false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLaunchBody))
@@ -87,6 +82,21 @@ func readLaunch(w http.ResponseWriter, r *http.Request, req proto.Message) (user
 	// Unknown fields are ignored, above all one that names a user.
 	if err := wire.Unmarshal(body, req); err != nil {
 		writeLaunchError(w, http.StatusBadRequest, "invalid_request", "The request is not valid JSON for an app launch.")
+		return "", false
+	}
+	return user, true
+}
+
+// signedInPerson returns the subject of the person who sent r. For anyone else
+// it answers with an error, refusal, and reports false.
+func signedInPerson(w http.ResponseWriter, r *http.Request, refusal string) (subject string, ok bool) {
+	claims, ok := ClaimsFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return "", false
+	}
+	if claims.AuthMethod != domain.AuthOIDC || claims.Machine {
+		writeLaunchError(w, http.StatusForbidden, "people_only", refusal)
 		return "", false
 	}
 	return claims.Subject, true

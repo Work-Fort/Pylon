@@ -195,6 +195,45 @@ func (a localApp) launch(t *testing.T) string {
 	return out.LaunchURL
 }
 
+type checkBody struct {
+	Check struct {
+		ID, URL, State string
+		Failures       []string
+	}
+}
+
+// beginCheck begins a check through the API and returns its ID and page.
+func (a localApp) beginCheck(t *testing.T) (id, page string) {
+	t.Helper()
+	var out checkBody
+	if err := json.Unmarshal(call(t, http.DefaultClient, a.token, "POST", a.base+"/v1/browser-checks", "{}", http.StatusCreated), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Check.ID, out.Check.URL
+}
+
+// waitForResult reads the check until it ends, as a caller does.
+func (a localApp) waitForResult(t *testing.T, id, state string, failures ...string) {
+	t.Helper()
+	deadline := time.Now().Add(65 * time.Second)
+	for time.Now().Before(deadline) {
+		var out checkBody
+		if err := json.Unmarshal(call(t, http.DefaultClient, a.token, "GET", a.base+"/v1/browser-checks/"+id, "", http.StatusOK), &out); err != nil {
+			t.Fatal(err)
+		}
+		switch got := out.Check; got.State {
+		case "BROWSER_CHECK_STATE_PENDING", "BROWSER_CHECK_STATE_RUNNING":
+			time.Sleep(100 * time.Millisecond)
+		default:
+			if got.State != state || !slices.Equal(got.Failures, failures) {
+				t.Errorf("check ended as %s %v, want %s %v", got.State, got.Failures, state, failures)
+			}
+			return
+		}
+	}
+	t.Fatal("the check never ended")
+}
+
 const (
 	redeemPath   = "POST /.well-known/workfort/app-launch/redeem "
 	cookieBack   = "GET " + browserCheckPath + "cookie 204"
@@ -232,6 +271,20 @@ func TestBrowserCheck(t *testing.T) {
 				f := forward(t, a.publicPort, a.appPort, nil, "127.0.0.1", "::1")
 				openBrowser(t, name, a.base+browserCheckPath)
 				f.waitFor(t, checkPassed, 1)
+			})
+			t.Run("result for the caller", func(t *testing.T) {
+				a := startLocalApp(t)
+				forward(t, a.publicPort, a.appPort, nil, "127.0.0.1", "::1")
+				id, page := a.beginCheck(t)
+				openBrowser(t, name, page)
+				a.waitForResult(t, id, "BROWSER_CHECK_STATE_PASSED")
+			})
+			t.Run("failure for the caller", func(t *testing.T) {
+				a := startLocalApp(t)
+				forward(t, a.publicPort, a.appPort, func(r *http.Response) { r.Header.Del("Set-Cookie") }, "127.0.0.1", "::1")
+				id, page := a.beginCheck(t)
+				openBrowser(t, name, page)
+				a.waitForResult(t, id, "BROWSER_CHECK_STATE_FAILED", "cookie_dropped")
 			})
 			// Safari on macOS 26 loads the pages but drops such cookies.
 			t.Run("cookie dropped", func(t *testing.T) {

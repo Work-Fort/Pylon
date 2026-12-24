@@ -123,7 +123,8 @@ checks, and `403` to requests from app pages. The daemon refuses to start if the
 
 Before a browser opens its first app, Pylon checks it at a random `pylon-check-<random>.localhost` address, and doesn't open
 the app if it fails. To check a browser without opening an app, open `/.well-known/workfort/browser-check/` on Pylon's
-main address (`127.0.0.1`); at least one app must have a route. See `docs/browser-check.md` in the repository.
+main address (`127.0.0.1`); at least one app must have a route. A program can begin a check and read its result with
+`/v1/browser-checks` (`pylon skills show pylon-daemon`, Routes). See `docs/browser-check.md` in the repository.
 
 ## 3. `pylon local-secret reset`
 
