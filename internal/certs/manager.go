@@ -173,16 +173,19 @@ func (m *Manager) Challenge(ctx context.Context, host string) (*tls.Certificate,
 
 // Run orders and renews certificates until ctx ends, and returns when its
 // orders have stopped. It calls changed, never twice at once, when routes may
-// have to start, stop or show something else.
-func (m *Manager) Run(ctx context.Context, changed func()) {
+// have to start, stop or show something else, and again at the next look if
+// that fails.
+func (m *Manager) Run(ctx context.Context, changed func() error) {
 	var orders sync.WaitGroup
 	defer orders.Wait()
 	slots := make(chan struct{}, parallelOrders)
 	tick := time.NewTicker(checkInterval)
 	defer tick.Stop()
 	rules := m.rules(ctx)
+	update := false // changed has something to do
 	for {
-		update, err := m.refresh(ctx)
+		news, err := m.refresh(ctx)
+		update = update || news
 		if err != nil && ctx.Err() == nil {
 			m.log.Error("read route certificates", "err", err)
 		}
@@ -190,7 +193,11 @@ func (m *Manager) Run(ctx context.Context, changed func()) {
 			rules, update = now, true
 		}
 		if update {
-			changed()
+			if err := changed(); err == nil {
+				update = false
+			} else if ctx.Err() == nil {
+				m.log.Error("apply routes; trying again soon", "err", err)
+			}
 		}
 		for _, n := range m.due() {
 			orders.Go(func() {
@@ -306,6 +313,24 @@ func renewAt(notBefore, notAfter time.Time) time.Time {
 	return notBefore.Add(notAfter.Sub(notBefore) / 3 * 2)
 }
 
+// check refuses a new certificate that can't be used now or would be due for
+// renewal at once: storing it would order the next one right away, forever.
+func (c *issued) check(now time.Time) error {
+	what := ""
+	switch {
+	case now.Before(c.leaf.NotBefore):
+		what = "isn't valid yet"
+	case !now.Before(c.leaf.NotAfter):
+		what = "has already expired"
+	case !now.Before(renewAt(c.leaf.NotBefore, c.leaf.NotAfter)):
+		what = "is already due for renewal"
+	default:
+		return nil
+	}
+	return failed("The certificate authority answered with a certificate that "+what+".",
+		fmt.Errorf("new certificate %s: valid from %s to %s", what, c.leaf.NotBefore.Format(time.RFC3339), c.leaf.NotAfter.Format(time.RFC3339)))
+}
+
 // needsOrder reports whether to order a certificate from source now.
 func (h *heldCert) needsOrder(source string, now time.Time) bool {
 	if h == nil {
@@ -375,6 +400,9 @@ func (m *Manager) renew(ctx context.Context, n domain.CertificateName) bool {
 			m.log.Error("unlock route certificate", "host", n.Host, "err", err)
 		}
 		return false
+	}
+	if err == nil {
+		err = c.check(m.cfg.Now())
 	}
 	if err == nil {
 		err = m.fill(&rec, c)

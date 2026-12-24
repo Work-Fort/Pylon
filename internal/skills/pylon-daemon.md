@@ -49,7 +49,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--route-secret-file` | | File with the secrets for getting route certificates (see *Route certificates*). Empty: Pylon gets none, and routes that need one stay `pending`. |
 | `--route-challenge-addrs` | | Comma-separated `ip:port` addresses, loopback or in `--route-private-addrs`, where Pylon always answers the internal CA's `tls-alpn-01` check; normally port 443 of the address that route names resolve to. |
 | `--route-acme-ca-cert` | | CA bundle for the ACME servers, added to the system roots. |
-| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files, only for HTTPS and TLS `terminate` routes stored before routes had a `certificate` field, until their next update. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
+| `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files, only for HTTPS and TLS `terminate` routes stored before routes had a `certificate` field. They can be updated without adding one as long as their host stays the same. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
 | `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
@@ -122,7 +122,7 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
 | `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
-| `pylon_route_certificate_expiry_seconds` | gauge | `route_id`, `project_id` | Seconds until the certificate of an enabled route expires; negative once it has. Routes without a certificate have no series. Only with `--route-secret-file`. |
+| `pylon_route_certificate_expiry_seconds` | gauge | `route_id`, `project_id` | Seconds left until the certificate of an enabled route expires, not a Unix time: compare it with a duration, for example `< 86400` for less than a day. Negative once it has expired. Routes without a certificate have no series. Only with `--route-secret-file`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
 | `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
 
@@ -157,12 +157,14 @@ A missing or invalid field gets 422 `invalid_policy`, with `field` naming it.
 
 Pylon gets, serves and renews the certificate of every HTTPS and TLS `terminate` route over ACME, one per host name. The route says which CA with `listener.certificate.source`:
 
-- `internal`: the installation's own CA, for names under an internal suffix. Pylon answers its `tls-alpn-01` check on the listeners of HTTPS and TLS routes and on `--route-challenge-addrs`, so the CA must reach the name there on port 443.
+- `internal`: the installation's own CA, for names under an internal suffix. Pylon answers its `tls-alpn-01` check on the listeners of HTTPS and TLS routes and on `--route-challenge-addrs`, so the CA must reach the name there on port 443. A route on port 443 needs no challenge address: while it is `pending` its listener is open for that check only and refuses every other connection. Routes on other ports need one.
 - `public`: a public CA, with `dns-01`. Off by default, and this version has no DNS provider yet: turned on, such routes stay `pending`.
 
 Without a certificate a route is `pending`, or `failed` when the CA refuses the name. `status.certificate` has `not_after`, `source` and `last_error`. Pylon renews at two thirds of the lifetime. It tries again after a failure in 1 minute (`public`: 15), then doubling up to an hour, and meanwhile serves the certificate it has.
 
-HTTPS and TLS routes, with `passthrough` too, may only use names under suffixes granted to their project; others get 403 `name_not_allowed`. So does `public` without a grant for it, and always under an internal suffix, because public CAs publish every name. A project may take a limited number of new public names in seven days (429 `name_quota_exceeded`). Removing a grant turns the project's routes with a certificate `failed`.
+HTTPS and TLS routes, with `passthrough` too, may only use names under suffixes granted to their project; others get 403 `name_not_allowed`. So does `public` without a grant for it, and always under an internal suffix, because public CAs publish every name. A project may take a limited number of new public names in seven days (429 `name_quota_exceeded`). Removing a grant turns the project's routes with a certificate `failed`; stored `passthrough` routes keep running. An update that keeps the host and the certificate source isn't checked against these rules again, so such routes can still be disabled, renamed or changed otherwise.
+
+Plain HTTP routes aren't checked against grants yet: any project can use any host name no other project uses.
 
 These settings are in the database. Change them on the Pylon host, as the user of the daemon, which follows within 30 seconds:
 

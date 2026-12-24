@@ -236,7 +236,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Comma-separated approved private IP addresses route listeners may bind besides loopback")
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
-	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source")
+	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
 	cmd.Flags().StringVar(&opts.routeSecretFile, "route-secret-file", "", "File with the secrets for getting route certificates, as lines of encryption_key=<32 bytes in base64> and internal_eab_hmac=<base64url> (empty: Pylon gets no certificates)")
 	cmd.Flags().StringVar(&opts.routeACMECACert, "route-acme-ca-cert", "", "Optional PEM CA certificate bundle for the ACME servers, besides the system's")
 	cmd.Flags().StringVar(&opts.routeChallenges, "route-challenge-addrs", "", "Comma-separated ip:port addresses, loopback or in --route-private-addrs, where Pylon always answers the tls-alpn-01 challenge of the internal CA, normally port 443")
@@ -771,11 +771,7 @@ func run(opts runOptions) error {
 		issuing := make(chan struct{})
 		go func() {
 			defer close(issuing)
-			issuer.Run(daemonCtx, func() {
-				if err := routeRegistry.Refresh(daemonCtx); err != nil && daemonCtx.Err() == nil {
-					log.Error("apply routes", "err", err)
-				}
-			})
+			issuer.Run(daemonCtx, func() error { return routeRegistry.Refresh(daemonCtx) })
 		}()
 		// It frees its locks in the store, which closes after this.
 		defer func() {

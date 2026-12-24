@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -296,9 +298,29 @@ func findProblem(err error) *acme.Error {
 	return nil
 }
 
-// clean makes the CA's text one short line.
+var (
+	ipv4Text = regexp.MustCompile(`\d{1,3}(\.\d{1,3}){3}(:\d{1,5})?`)
+	// ipv6Text also matches other text; cutIPv6 looks closer.
+	ipv6Text = regexp.MustCompile(`\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*`)
+)
+
+const someAddress = "(address)"
+
+// cutIPv6 replaces the IPv6 address that s starts with, if any.
+func cutIPv6(s string) string {
+	for i := len(s); i > 1; i-- {
+		if _, err := netip.ParseAddr(s[:i]); err == nil {
+			return someAddress + s[i:]
+		}
+	}
+	return s
+}
+
+// clean makes the CA's text one short line without IP addresses, which would
+// show members of a project how the network is laid out.
 func clean(s string) string {
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	s = ipv4Text.ReplaceAllString(ipv6Text.ReplaceAllStringFunc(s, cutIPv6), someAddress)
 	if r := []rune(s); len(r) > 300 {
 		s = string(r[:300]) + "…"
 	}

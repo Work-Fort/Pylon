@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -95,6 +96,8 @@ type fixture struct {
 	api     http.Handler
 	port    int
 	stop    func()
+	// noChallenges leaves out the challenge listener.
+	noChallenges bool
 }
 
 func readSecrets(t *testing.T, content string) (*certs.Secrets, error) {
@@ -168,7 +171,11 @@ func (f *fixture) start() {
 	f.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f.issuer = f.manager()
-	f.reg = routes.New(routes.Config{Store: f.store, Issued: f.issuer, ChallengeAddrs: []string{f.ca.challengeAddr()}})
+	cfg := routes.Config{Store: f.store, Issued: f.issuer}
+	if !f.noChallenges {
+		cfg.ChallengeAddrs = []string{f.ca.challengeAddr()}
+	}
+	f.reg = routes.New(cfg)
 	if err := f.reg.Load(ctx); err != nil {
 		f.t.Fatal(err)
 	}
@@ -183,10 +190,12 @@ func (f *fixture) start() {
 	issuer, reg := f.issuer, f.reg
 	go func() {
 		defer close(done)
-		issuer.Run(ctx, func() {
-			if err := reg.Refresh(ctx); err != nil && ctx.Err() == nil {
+		issuer.Run(ctx, func() error {
+			err := reg.Refresh(ctx)
+			if err != nil && ctx.Err() == nil {
 				f.t.Errorf("refresh: %v", err)
 			}
+			return err
 		})
 	}()
 	f.stop = func() { cancel(); <-done; reg.Close() }
@@ -329,16 +338,14 @@ func TestIssueServeAndRenew(t *testing.T) {
 	}
 
 	// Not before two thirds of the lifetime.
-	f.clock.add(certHours * time.Hour / 2)
-	f.touch()
+	f.age(host, certHours*time.Hour/2)
 	time.Sleep(300 * time.Millisecond)
 	if !f.served(f.port, host).Equal(first) {
 		t.Fatal("renewed after half of the lifetime")
 	}
-	f.clock.add(certHours * time.Hour / 5)
-	f.touch()
+	f.age(host, certHours*time.Hour/5)
 	f.await(r.GetId(), "renewed", func(st *pylonv1.RouteStatus) bool {
-		return active(st) && !st.GetCertificate().GetNotAfter().AsTime().Equal(first.NotAfter)
+		return active(st) && !st.GetCertificate().GetNotAfter().AsTime().Before(first.NotAfter)
 	})
 	renewed := f.served(f.port, host)
 	if renewed.Equal(first) || renewed.PublicKey.(*ecdsa.PublicKey).Equal(first.PublicKey) {
@@ -354,6 +361,23 @@ func TestIssueServeAndRenew(t *testing.T) {
 		t.Errorf("after a restart: %v", got.GetRoute().GetStatus())
 	}
 	f.checkSecrets(host)
+}
+
+// age makes the stored certificate of a host older. The clock can't do that:
+// the CA has its own.
+func (f *fixture) age(host string, d time.Duration) {
+	f.t.Helper()
+	ctx := context.Background()
+	now := f.clock.now()
+	rec, ok, err := f.store.LockRouteCertificate(ctx, host, "test", now, now.Add(time.Minute))
+	if err != nil || !ok {
+		f.t.Fatal(ok, err)
+	}
+	rec.NotBefore, rec.NotAfter = rec.NotBefore.Add(-d), rec.NotAfter.Add(-d)
+	if err := f.store.FinishRouteCertificate(ctx, rec, "test"); err != nil {
+		f.t.Fatal(err)
+	}
+	f.touch()
 }
 
 // touch makes the manager look again, as its timer would.
@@ -524,7 +548,7 @@ func TestOneOrderAcrossInstances(t *testing.T) {
 	done := make(chan struct{})
 	second.Want(names)
 	f.issuer.Want(names)
-	go func() { defer close(done); second.Run(ctx, func() {}) }()
+	go func() { defer close(done); second.Run(ctx, func() error { return nil }) }()
 	defer func() { cancel(); <-done }()
 
 	deadline := time.Now().Add(12 * time.Second)
@@ -573,7 +597,7 @@ func TestLockedHostIsLeftAlone(t *testing.T) {
 	m.Want([]domain.CertificateName{{Host: host, Source: "internal"}})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	m.Run(ctx, func() {})
+	m.Run(ctx, func() error { return nil })
 	// Once from the start and once from Want.
 	if n := store.locks.Load(); n < 1 || n > 2 {
 		t.Errorf("tried the lock %d times", n)
@@ -604,4 +628,133 @@ func TestSecrets(t *testing.T) {
 	if s := fmt.Sprintf("%v %+v %#v", other, other, other); strings.Contains(s, "7") {
 		t.Errorf("secrets print as %s", s)
 	}
+}
+
+// A new certificate that is no use now counts as a failure, or Pylon would
+// order the next one at once, forever.
+func TestUselessNewCertificateBacksOff(t *testing.T) {
+	for name, tc := range map[string]struct {
+		clock time.Duration
+		want  string
+	}{
+		"due":           {certHours * time.Hour * 5 / 6, "already due for renewal"},
+		"expired":       {certHours * time.Hour * 2, "already expired"},
+		"not valid yet": {-time.Hour, "isn't valid yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.clock.add(tc.clock)
+			r := f.create(f.httpsRoute("app.internal.test", "internal"))
+			st := f.await(r.GetId(), "failed to get a certificate", func(st *pylonv1.RouteStatus) bool {
+				return st.GetCertificate().GetLastError() != ""
+			})
+			if st.GetState() != pylonv1.RouteState_ROUTE_STATE_PENDING || !strings.Contains(st.GetCertificate().GetLastError(), tc.want) || st.GetCertificate().GetNotAfter() != nil {
+				t.Errorf("status %v", st)
+			}
+			f.touch()
+			time.Sleep(300 * time.Millisecond)
+			if n := strings.Count(f.logs.String(), "route certificate order failed"); n != 1 {
+				t.Errorf("%d orders, want 1\n%s", n, f.logs)
+			}
+			recs, err := f.store.ListRouteCertificates(context.Background())
+			if err != nil || len(recs) != 1 || recs[0].Failures != 1 || !recs[0].NextAttempt.After(f.clock.now()) || recs[0].Chain != "" {
+				t.Errorf("stored %+v, %v", recs, err)
+			}
+		})
+	}
+}
+
+// Without a challenge listener, the listener of a waiting route answers the CA
+// and nobody else.
+func TestFirstCertificateOnTheRoutesOwnListener(t *testing.T) {
+	f := newFixture(t)
+	f.stop()
+	f.noChallenges = true
+	f.start()
+	https := func(host string) *pylonv1.Route {
+		return f.httpsRoute(host, "internal", func(r *pylonv1.Route) { r.Listener.Port = uint32(f.ca.tlsPort) })
+	}
+	terminate := func(host string) *pylonv1.Route {
+		r := https(host)
+		r.Listener.Protocol, r.Listener.TlsMode = pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS, pylonv1.TlsMode_TLS_MODE_TERMINATE
+		r.Upstream.GetServiceEndpoint().EndpointId, r.Upstream.GetServiceEndpoint().Protocol = "ep_tcp", pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP
+		r.Access = &pylonv1.Access{Mode: pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_NETWORK_POLICY, PolicyRef: "local"}
+		return r
+	}
+	for name, mk := range map[string]func(string) *pylonv1.Route{"https": https, "tls": terminate} {
+		// The CA never certifies this one, so its route keeps waiting.
+		denied := f.create(mk(blocked))
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.ca.tlsPort))
+		raw, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("%s: the waiting route has no listener: %v", name, err)
+		}
+		raw.Close()
+		if c, err := tls.Dial("tcp", addr, &tls.Config{ServerName: blocked, InsecureSkipVerify: true}); err == nil { //nolint:gosec // must fail
+			c.Close()
+			t.Errorf("%s: a waiting route finished a handshake", name)
+		}
+
+		r := f.create(mk(name + ".internal.test"))
+		f.await(r.GetId(), "active", active)
+		f.served(f.ca.tlsPort, name+".internal.test")
+		for _, id := range []string{denied.GetId(), r.GetId()} {
+			if err := f.reg.Delete(context.Background(), id, routes.Caller{Operator: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// What couldn't be applied is applied at the next look.
+func TestFailedChangeIsRepeated(t *testing.T) {
+	f := newFixture(t)
+	f.stop()
+	defer f.start()
+	m := f.manager()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	calls := make(chan int)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n := 0
+		m.Run(ctx, func() error {
+			n++
+			select {
+			case calls <- n:
+			case <-ctx.Done():
+			}
+			if n == 1 {
+				return errors.New("store is busy")
+			}
+			return nil
+		})
+	}()
+	// Wakes the manager until it calls. It has no names, so no order makes news.
+	await := func(want int, before func(i int)) {
+		t.Helper()
+		for i := 0; ; i++ {
+			before(i)
+			m.Want([][]domain.CertificateName{nil, {}}[i%2])
+			select {
+			case n := <-calls:
+				if n != want {
+					t.Fatalf("call %d, want %d", n, want)
+				}
+				return
+			case <-ctx.Done():
+				t.Fatalf("no call %d", want)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+	await(1, func(i int) {
+		if err := f.store.AddInternalSuffix(ctx, fmt.Sprintf("s%d.test", i)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	await(2, func(int) {})
+	cancel()
+	<-done
 }
