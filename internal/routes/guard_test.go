@@ -326,10 +326,14 @@ func TestReloadSurvivesCancel(t *testing.T) {
 		t.Fatalf("state %v, want active", s)
 	}
 	addr := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	// Each request opens a connection. Delete closes the listener before it
+	// returns, but idle connections only in the background: one of those could
+	// still answer 404.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	status := func() int {
 		req, _ := http.NewRequest("GET", addr+"/", nil)
 		req.Host = "a.test"
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return 0
 		}
