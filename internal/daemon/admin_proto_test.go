@@ -183,3 +183,20 @@ func TestAdminWireContract_Endpoints(t *testing.T) {
 		t.Errorf("no endpoints = %s, want {}", got)
 	}
 }
+
+func TestAdminWireContract_Forbidden(t *testing.T) {
+	f := newAdminFixture(t, root)
+	for token, path := range map[string]string{"user": "/api/admin/services", "op": "/api/admin/policy/grants"} {
+		rr := f.raw(t, token, "GET", path, "", http.StatusForbidden)
+		var got pylonv1.AdminError
+		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: not an AdminError: %v\n%s", path, err, rr.Body)
+		}
+		if !proto.Equal(&got, &pylonv1.AdminError{Error: "forbidden"}) {
+			t.Errorf("%s: body = %s", path, rr.Body)
+		}
+		if h := rr.Header(); h.Get("Content-Type") != "application/json" || h.Get("Cache-Control") != "no-store" || h.Get("WWW-Authenticate") != "" {
+			t.Errorf("%s: headers = %v", path, h)
+		}
+	}
+}
