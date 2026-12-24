@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Prints the pylon-build image tag: a hash of the files the image is built
+# from, so the tag changes exactly when one of them does.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+sha256sum mise.toml images/pylon-build/Containerfile images/pylon-build/mise-settings.toml |
+  sha256sum | cut -c1-16
