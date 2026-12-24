@@ -77,6 +77,7 @@ func newSettings(with opener) *cobra.Command {
 	f.StringVar(&in.PublicDNSProvider, "public-dns-provider", "", "What writes the DNS records that answer the public CA: route53, or empty for none")
 	f.StringVar(&in.PublicDNSZoneID, "public-dns-zone-id", "", "ID of the hosted zone to write them in")
 	f.IntVar(&in.PublicNamesPerWeek, "public-names-per-week", 0, "New public names each project may take in seven days")
+	f.BoolVar(&in.CheckHTTPNames, "check-http-names", false, "Also limit new and changed plain http routes to host names granted to their project; grant the existing ones first")
 	cmd.RunE = with(func(cmd *cobra.Command, _ []string, s domain.CertificateStore) error {
 		ctx := cmd.Context()
 		cur, err := s.GetCertificateSettings(ctx)
@@ -92,6 +93,7 @@ func newSettings(with opener) *cobra.Command {
 			"public-dns-provider":   func() { cur.PublicDNSProvider = in.PublicDNSProvider },
 			"public-dns-zone-id":    func() { cur.PublicDNSZoneID = in.PublicDNSZoneID },
 			"public-names-per-week": func() { cur.PublicNamesPerWeek = in.PublicNamesPerWeek },
+			"check-http-names":      func() { cur.CheckHTTPNames = in.CheckHTTPNames },
 		} {
 			if f.Changed(name) {
 				set()
@@ -120,9 +122,9 @@ func newSettings(with opener) *cobra.Command {
 				return err
 			}
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "internal-directory:    %s\ninternal-eab-key-id:   %s\npublic-enabled:        %t\npublic-directory:      %s\npublic-dns-provider:   %s\npublic-dns-zone-id:    %s\npublic-names-per-week: %d\n",
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "internal-directory:    %s\ninternal-eab-key-id:   %s\npublic-enabled:        %t\npublic-directory:      %s\npublic-dns-provider:   %s\npublic-dns-zone-id:    %s\npublic-names-per-week: %d\ncheck-http-names:      %t\n",
 			cur.InternalDirectory, cur.InternalKeyID, cur.PublicEnabled, cur.PublicDirectory,
-			cur.PublicDNSProvider, cur.PublicDNSZoneID, cur.PublicNamesPerWeek)
+			cur.PublicDNSProvider, cur.PublicDNSZoneID, cur.PublicNamesPerWeek, cur.CheckHTTPNames)
 		return err
 	})
 	return cmd

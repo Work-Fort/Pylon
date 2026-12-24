@@ -40,6 +40,10 @@ func TestCommands(t *testing.T) {
 		{"settings --public-names-per-week 3", "https://ca.test/dir"}, // the others stay
 		{"settings", "public-names-per-week: 3"},
 		{"settings", "public-enabled:        false"},
+		{"settings", "check-http-names:      false"},
+		{"settings --check-http-names", "check-http-names:      true"},
+		{"settings --public-names-per-week 4", "check-http-names:      true"},
+		{"settings --check-http-names=false", "check-http-names:      false"},
 		{"settings --public-directory http://ca.test/dir", "!"},
 		{"settings --public-names-per-week=-1", "!"},
 		{"settings --public-dns-provider route53", "!"}, // no zone
