@@ -12,6 +12,9 @@ const (
 	CertificateInternal = "internal"
 )
 
+// DNSProviderRoute53 is the public DNS provider that writes to Amazon Route 53.
+const DNSProviderRoute53 = "route53"
+
 // CertificateSettings are the runtime settings of route certificates.
 type CertificateSettings struct {
 	// InternalDirectory is the ACME directory URL of the installation's own
@@ -24,6 +27,11 @@ type CertificateSettings struct {
 	PublicEnabled bool
 	// PublicDirectory is the ACME directory URL of the public CA.
 	PublicDirectory string
+	// PublicDNSProvider writes the DNS records that answer the public CA:
+	// DNSProviderRoute53, or empty for none.
+	PublicDNSProvider string
+	// PublicDNSZoneID is the provider's ID of the zone to write them in.
+	PublicDNSZoneID string
 	// PublicNamesPerWeek is how many new public names each project may take in
 	// seven days.
 	PublicNamesPerWeek int

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -58,6 +59,9 @@ func NewCmd() *cobra.Command {
 
 type opener func(func(*cobra.Command, []string, domain.CertificateStore) error) func(*cobra.Command, []string) error
 
+// zoneID matches the ID of a Route 53 hosted zone.
+var zoneID = regexp.MustCompile(`^[A-Z0-9]{1,32}$`)
+
 func newSettings(with opener) *cobra.Command {
 	var in domain.CertificateSettings
 	cmd := &cobra.Command{
@@ -70,6 +74,8 @@ func newSettings(with opener) *cobra.Command {
 	f.StringVar(&in.InternalKeyID, "internal-eab-key-id", "", "Key ID of the External Account Binding at the internal CA; its HMAC key goes into the daemon's --route-secret-file")
 	f.BoolVar(&in.PublicEnabled, "public-enabled", false, "Allow public certificates")
 	f.StringVar(&in.PublicDirectory, "public-directory", "", "ACME directory URL of the public CA")
+	f.StringVar(&in.PublicDNSProvider, "public-dns-provider", "", "What writes the DNS records that answer the public CA: route53, or empty for none")
+	f.StringVar(&in.PublicDNSZoneID, "public-dns-zone-id", "", "ID of the hosted zone to write them in")
 	f.IntVar(&in.PublicNamesPerWeek, "public-names-per-week", 0, "New public names each project may take in seven days")
 	cmd.RunE = with(func(cmd *cobra.Command, _ []string, s domain.CertificateStore) error {
 		ctx := cmd.Context()
@@ -83,6 +89,8 @@ func newSettings(with opener) *cobra.Command {
 			"internal-eab-key-id":   func() { cur.InternalKeyID = in.InternalKeyID },
 			"public-enabled":        func() { cur.PublicEnabled = in.PublicEnabled },
 			"public-directory":      func() { cur.PublicDirectory = in.PublicDirectory },
+			"public-dns-provider":   func() { cur.PublicDNSProvider = in.PublicDNSProvider },
+			"public-dns-zone-id":    func() { cur.PublicDNSZoneID = in.PublicDNSZoneID },
 			"public-names-per-week": func() { cur.PublicNamesPerWeek = in.PublicNamesPerWeek },
 		} {
 			if f.Changed(name) {
@@ -95,6 +103,15 @@ func newSettings(with opener) *cobra.Command {
 				return fmt.Errorf("--%s must be an https:// URL", name)
 			}
 		}
+		if p := cur.PublicDNSProvider; p != "" && p != domain.DNSProviderRoute53 {
+			return fmt.Errorf("--public-dns-provider: %q is not %s", p, domain.DNSProviderRoute53)
+		}
+		if cur.PublicDNSZoneID != "" && !zoneID.MatchString(cur.PublicDNSZoneID) {
+			return errors.New("--public-dns-zone-id must be the bare ID: capital letters and digits")
+		}
+		if cur.PublicDNSProvider != "" && cur.PublicDNSZoneID == "" {
+			return errors.New("--public-dns-provider needs --public-dns-zone-id")
+		}
 		if cur.PublicNamesPerWeek < 0 {
 			return errors.New("--public-names-per-week can't be negative")
 		}
@@ -103,8 +120,9 @@ func newSettings(with opener) *cobra.Command {
 				return err
 			}
 		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "internal-directory:    %s\ninternal-eab-key-id:   %s\npublic-enabled:        %t\npublic-directory:      %s\npublic-names-per-week: %d\n",
-			cur.InternalDirectory, cur.InternalKeyID, cur.PublicEnabled, cur.PublicDirectory, cur.PublicNamesPerWeek)
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "internal-directory:    %s\ninternal-eab-key-id:   %s\npublic-enabled:        %t\npublic-directory:      %s\npublic-dns-provider:   %s\npublic-dns-zone-id:    %s\npublic-names-per-week: %d\n",
+			cur.InternalDirectory, cur.InternalKeyID, cur.PublicEnabled, cur.PublicDirectory,
+			cur.PublicDNSProvider, cur.PublicDNSZoneID, cur.PublicNamesPerWeek)
 		return err
 	})
 	return cmd

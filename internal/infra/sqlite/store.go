@@ -132,7 +132,9 @@ CREATE TABLE IF NOT EXISTS route_certificate_settings (
 	internal_key_id       TEXT NOT NULL,
 	public_enabled        INTEGER NOT NULL,
 	public_directory      TEXT NOT NULL,
-	public_names_per_week INTEGER NOT NULL
+	public_names_per_week INTEGER NOT NULL,
+	public_dns_provider   TEXT NOT NULL DEFAULT '', -- see upgrade
+	public_dns_zone_id    TEXT NOT NULL DEFAULT ''  -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS route_internal_suffixes (
 	suffix TEXT PRIMARY KEY
@@ -271,6 +273,8 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		{"services", "commands_path", `ALTER TABLE services ADD COLUMN commands_path TEXT NOT NULL DEFAULT ''`},
 		{"settings", "route_private_addresses", `ALTER TABLE settings ADD COLUMN route_private_addresses TEXT NOT NULL DEFAULT '[]'`},
 		{"settings", "app_domain", `ALTER TABLE settings ADD COLUMN app_domain TEXT NOT NULL DEFAULT ''`},
+		{"route_certificate_settings", "public_dns_provider", `ALTER TABLE route_certificate_settings ADD COLUMN public_dns_provider TEXT NOT NULL DEFAULT ''`},
+		{"route_certificate_settings", "public_dns_zone_id", `ALTER TABLE route_certificate_settings ADD COLUMN public_dns_zone_id TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_digest", `ALTER TABLE route_tickets ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_slot_id", `ALTER TABLE route_tickets ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "state_digest", `ALTER TABLE route_sessions ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},

@@ -65,7 +65,11 @@ func (m *Manager) order(ctx context.Context, host, source, holder string) (*issu
 	if err != nil {
 		return nil, failed("Pylon couldn't read its certificate settings.", err)
 	}
-	client, err := m.client(ctx, source, settings)
+	var dns DNSProvider
+	if source == domain.CertificatePublic && m.cfg.DNS != nil {
+		dns = m.cfg.DNS(settings)
+	}
+	client, err := m.client(ctx, source, settings, dns)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +78,7 @@ func (m *Manager) order(ctx context.Context, host, source, holder string) (*issu
 		return nil, explain(host, err)
 	}
 	for _, u := range order.AuthzURLs {
-		if err := m.authorize(ctx, client, u, host, source, holder); err != nil {
+		if err := m.authorize(ctx, client, dns, u, host, source, holder); err != nil {
 			return nil, err
 		}
 	}
@@ -106,8 +110,9 @@ func (m *Manager) order(ctx context.Context, host, source, holder string) (*issu
 	return &issued{chain: chain, leaf: leaf, key: key}, nil
 }
 
-// client returns an ACME client signed in to the CA of source.
-func (m *Manager) client(ctx context.Context, source string, s domain.CertificateSettings) (*acme.Client, error) {
+// client returns an ACME client signed in to the CA of source. dns is for
+// public certificates.
+func (m *Manager) client(ctx context.Context, source string, s domain.CertificateSettings, dns DNSProvider) (*acme.Client, error) {
 	account := &acme.Account{}
 	directory, keyID := s.PublicDirectory, ""
 	switch source {
@@ -123,8 +128,8 @@ func (m *Manager) client(ctx context.Context, source string, s domain.Certificat
 		if !s.PublicEnabled {
 			return nil, failed("Public certificates are turned off on this Pylon.", nil)
 		}
-		if m.cfg.DNS == nil {
-			return nil, failed("This Pylon can't answer the DNS challenge of public certificates.", nil)
+		if dns == nil {
+			return nil, failed("This Pylon has no DNS provider for public certificates.", nil)
 		}
 	}
 	if directory == "" {
@@ -191,7 +196,7 @@ func parseKey(der []byte) (crypto.Signer, error) {
 }
 
 // authorize proves to the CA that Pylon serves the host.
-func (m *Manager) authorize(ctx context.Context, c *acme.Client, url, host, source, holder string) error {
+func (m *Manager) authorize(ctx context.Context, c *acme.Client, dns DNSProvider, url, host, source, holder string) error {
 	z, err := c.GetAuthorization(ctx, url)
 	if err != nil {
 		return explain(host, err)
@@ -218,11 +223,11 @@ func (m *Manager) authorize(ctx context.Context, c *acme.Client, url, host, sour
 		defer func() {
 			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 			defer cancel()
-			if err := m.cfg.DNS.DeleteTXT(dctx, name, value); err != nil {
+			if err := dns.DeleteTXT(dctx, name, value); err != nil {
 				m.log.Warn("DNS challenge record not removed", "host", host, "err", err)
 			}
 		}()
-		if err := m.cfg.DNS.SetTXT(ctx, name, value); err != nil {
+		if err := dns.SetTXT(ctx, name, value); err != nil {
 			return failed("Pylon couldn't write the DNS record of the challenge.", err)
 		}
 	} else {

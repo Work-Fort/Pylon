@@ -328,3 +328,37 @@ INSERT INTO meta VALUES ('seeded_at', '2026-12-14T00:00:00.2Z');
 		})
 	}
 }
+
+func TestUpgradeAddsPublicDNS(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE route_certificate_settings (
+		id                    INTEGER PRIMARY KEY CHECK (id = 1),
+		internal_directory    TEXT NOT NULL,
+		internal_key_id       TEXT NOT NULL,
+		public_enabled        INTEGER NOT NULL,
+		public_directory      TEXT NOT NULL,
+		public_names_per_week INTEGER NOT NULL
+	);
+	INSERT INTO route_certificate_settings VALUES (1, 'https://ca.test/dir', 'kid', 0, '', 3);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.CertificateSettings{InternalDirectory: "https://ca.test/dir", InternalKeyID: "kid", PublicNamesPerWeek: 3}
+	store := open(t, path)
+	if got, err := store.GetCertificateSettings(ctx); err != nil || got != want {
+		t.Fatalf("after the upgrade: %+v, %v", got, err)
+	}
+	want.PublicDNSProvider, want.PublicDNSZoneID = domain.DNSProviderRoute53, "Z1"
+	if err := store.PutCertificateSettings(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(t, path).GetCertificateSettings(ctx); err != nil || got != want {
+		t.Errorf("after reopening: %+v, %v", got, err)
+	}
+}

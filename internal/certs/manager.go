@@ -45,8 +45,9 @@ type Config struct {
 	Secrets *Secrets
 	// HTTPClient talks to the CAs. Nil: http.DefaultClient.
 	HTTPClient *http.Client
-	// DNS answers the challenges of public certificates. Nil: there are none.
-	DNS DNSProvider
+	// DNS returns what answers the challenges of public certificates with these
+	// settings, or nil when they name none. A nil DNS does so always.
+	DNS func(domain.CertificateSettings) DNSProvider
 	// Now is the clock. Nil: time.Now.
 	Now func() time.Time
 }

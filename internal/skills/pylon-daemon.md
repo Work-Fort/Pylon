@@ -208,7 +208,7 @@ A missing or invalid field gets 422 `invalid_policy`, with `field` naming it.
 Pylon gets, serves and renews the certificate of every HTTPS and TLS `terminate` route over ACME, one per host name. The route says which CA with `listener.certificate.source`:
 
 - `internal`: the installation's own CA, for names under an internal suffix. Pylon answers its `tls-alpn-01` check on the listeners of HTTPS and TLS routes and on `--route-challenge-addrs`, so the CA must reach the name there on port 443. A route on port 443 needs no challenge address: while it is `pending` its listener is open for that check only and refuses every other connection. Routes on other ports need one.
-- `public`: a public CA, with `dns-01`. Off by default, and this version has no DNS provider yet: turned on, such routes stay `pending`.
+- `public`: a public CA, with `dns-01`. Off by default (`--public-enabled`). It also needs a DNS provider (see *Public certificates with Route 53*); without one such routes stay `pending`.
 
 Without a certificate a route is `pending`, or `failed` when the CA refuses the name. `status.certificate` has `not_after`, `source` and `last_error`. Pylon renews at two thirds of the lifetime. It tries again after a failure in 1 minute (`public`: 15), then doubling up to an hour, and meanwhile serves the certificate it has.
 
@@ -232,6 +232,41 @@ The secret file has one `name=value` per line. Make it readable only by the daem
 ( umask 077; echo "encryption_key=$(head -c 32 /dev/urandom | base64)" > /etc/pylon/route-secrets )
 # If the CA uses External Account Binding, add its HMAC key: internal_eab_hmac=<base64url>
 ```
+
+#### Public certificates with Route 53
+
+Pylon answers `dns-01` with a TXT record `_acme-challenge.<host>` in a public Route 53 hosted zone. It waits until the zone's name servers have the record, and removes it after the check. It writes no other record. The DNS settings don't turn public certificates on: only `--public-enabled` does.
+
+```sh
+pylon route-certs settings --public-dns-provider route53 --public-dns-zone-id ZONE_ID
+```
+
+`ZONE_ID` is the bare ID, without `/hostedzone/`, of the zone that holds the granted public suffixes. Pylon signs in only with the instance role of its EC2 host, through the instance metadata service (IMDSv2). It reads no access keys from the environment, files or settings. In a container with its own network, the instance's metadata hop limit must be at least 2. Allow the role only this:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "route53:ChangeResourceRecordSets",
+      "Resource": "arn:aws:route53:::hostedzone/ZONE_ID",
+      "Condition": {
+        "ForAllValues:StringLike": {"route53:ChangeResourceRecordSetsNormalizedRecordNames": ["_acme-challenge.*"]},
+        "ForAllValues:StringEquals": {
+          "route53:ChangeResourceRecordSetsRecordTypes": ["TXT"],
+          "route53:ChangeResourceRecordSetsActions": ["UPSERT", "DELETE"]
+        }
+      }
+    },
+    {"Effect": "Allow", "Action": "route53:GetChange", "Resource": "arn:aws:route53:::change/*"}
+  ]
+}
+```
+
+If Pylon can't write the record, `last_error` says so and the daemon's log has the reason. After you fix the role or the settings, the route follows at its next attempt, within an hour.
+
+### Certificate storage and app routes
 
 `encryption_key` encrypts the private keys and ACME account keys in the database. Keep a copy: Pylon doesn't start with another key. Instances sharing a database share certificates, and only one of them orders for a host at a time.
 

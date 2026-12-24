@@ -159,7 +159,13 @@ func second[T any](_ T, err error) error { return err }
 
 func (f *fixture) manager() *certs.Manager {
 	f.t.Helper()
-	m, err := certs.New(context.Background(), certs.Config{Store: f.store, Secrets: f.secrets, HTTPClient: f.ca.client, DNS: f.ca.dns, Now: f.clock.now})
+	dns := func(s domain.CertificateSettings) certs.DNSProvider {
+		if s.PublicDNSProvider == "" {
+			return nil
+		}
+		return f.ca.dns
+	}
+	m, err := certs.New(context.Background(), certs.Config{Store: f.store, Secrets: f.secrets, HTTPClient: f.ca.client, DNS: dns, Now: f.clock.now})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -508,12 +514,23 @@ func TestPublicCertificates(t *testing.T) {
 	ctx := context.Background()
 	f.stop()
 	f.ca.client, f.ca.dns = public.client, public.dns
-	if err := f.store.PutCertificateSettings(ctx, domain.CertificateSettings{
-		PublicEnabled: true, PublicDirectory: public.directory, PublicNamesPerWeek: 2}); err != nil {
+	settings := domain.CertificateSettings{PublicEnabled: true, PublicDirectory: public.directory, PublicNamesPerWeek: 2}
+	if err := f.store.PutCertificateSettings(ctx, settings); err != nil {
 		t.Fatal(err)
 	}
 	f.start()
 	r := f.create(f.httpsRoute("one.public.test", "public"))
+	f.await(r.GetId(), "pending without a DNS provider", func(st *pylonv1.RouteStatus) bool {
+		return st.GetState() == pylonv1.RouteState_ROUTE_STATE_PENDING && strings.Contains(st.GetCertificate().GetLastError(), "no DNS provider")
+	})
+
+	// A running Pylon follows the setting at the next attempt.
+	settings.PublicDNSProvider = "test"
+	if err := f.store.PutCertificateSettings(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.add(16 * time.Minute)
+	f.touch()
 	if st := f.await(r.GetId(), "active", active); st.GetCertificate().GetSource() != "public" {
 		t.Errorf("status %v", st)
 	}

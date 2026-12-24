@@ -32,9 +32,10 @@ func fromMillis(ms int64) time.Time {
 // settings are stored.
 func (s *Store) GetCertificateSettings(ctx context.Context) (domain.CertificateSettings, error) {
 	var c domain.CertificateSettings
-	err := s.db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week
-		FROM route_certificate_settings WHERE id = 1`).
-		Scan(&c.InternalDirectory, &c.InternalKeyID, &c.PublicEnabled, &c.PublicDirectory, &c.PublicNamesPerWeek)
+	err := s.db.QueryRowContext(ctx, `SELECT internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
+		public_dns_provider, public_dns_zone_id FROM route_certificate_settings WHERE id = 1`).
+		Scan(&c.InternalDirectory, &c.InternalKeyID, &c.PublicEnabled, &c.PublicDirectory, &c.PublicNamesPerWeek,
+			&c.PublicDNSProvider, &c.PublicDNSZoneID)
 	if isNoRows(err) {
 		return domain.CertificateSettings{PublicNamesPerWeek: defaultPublicNamesPerWeek}, nil
 	}
@@ -47,8 +48,10 @@ func (s *Store) GetCertificateSettings(ctx context.Context) (domain.CertificateS
 // PutCertificateSettings replaces the settings.
 func (s *Store) PutCertificateSettings(ctx context.Context, c domain.CertificateSettings) error {
 	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO route_certificate_settings
-		(id, internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week) VALUES (1, ?, ?, ?, ?, ?)`,
-		c.InternalDirectory, c.InternalKeyID, c.PublicEnabled, c.PublicDirectory, c.PublicNamesPerWeek); err != nil {
+		(id, internal_directory, internal_key_id, public_enabled, public_directory, public_names_per_week,
+		public_dns_provider, public_dns_zone_id) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+		c.InternalDirectory, c.InternalKeyID, c.PublicEnabled, c.PublicDirectory, c.PublicNamesPerWeek,
+		c.PublicDNSProvider, c.PublicDNSZoneID); err != nil {
 		return fmt.Errorf("store certificate settings: %w", err)
 	}
 	return nil
