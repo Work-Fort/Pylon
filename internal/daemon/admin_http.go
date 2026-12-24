@@ -3,7 +3,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -69,15 +68,8 @@ func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(body) //nolint:errcheck // client went away
-}
-
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeProto(w, status, &pylonv1.AdminError{Error: validText(message)})
 }
 
 func writeStoreError(w http.ResponseWriter, err error) {

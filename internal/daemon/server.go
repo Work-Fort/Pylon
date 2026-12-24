@@ -2,7 +2,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/Work-Fort/Proto/wire"
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -211,27 +212,27 @@ func requireBearerAuth(v domain.TokenValidator, public map[string]bool) func(htt
 
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {
-				writeAuthError(w, map[string]string{
-					"error":         "authentication required",
-					"discovery_url": "/api/discovery",
+				writeAuthError(w, &pylonv1.AdminError{
+					Error:        "authentication required",
+					DiscoveryUrl: "/api/discovery",
 				})
 				return
 			}
 
 			const prefix = "Bearer "
 			if !strings.HasPrefix(authHeader, prefix) {
-				writeAuthError(w, map[string]string{"error": "invalid token"})
+				writeAuthError(w, &pylonv1.AdminError{Error: "invalid token"})
 				return
 			}
 			rawToken := strings.TrimSpace(authHeader[len(prefix):])
 			if rawToken == "" {
-				writeAuthError(w, map[string]string{"error": "invalid token"})
+				writeAuthError(w, &pylonv1.AdminError{Error: "invalid token"})
 				return
 			}
 
 			claims, err := v.Validate(r.Context(), rawToken)
 			if err != nil {
-				writeAuthError(w, map[string]string{"error": "invalid token"})
+				writeAuthError(w, &pylonv1.AdminError{Error: "invalid token"})
 				return
 			}
 
@@ -242,11 +243,18 @@ func requireBearerAuth(v domain.TokenValidator, public map[string]bool) func(htt
 	}
 }
 
-func writeAuthError(w http.ResponseWriter, body map[string]string) {
+func writeAuthError(w http.ResponseWriter, e *pylonv1.AdminError) {
+	e.Error = validText(e.Error)
+	body, err := wire.Marshal(e)
+	if err != nil {
+		log.Error("encode response", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	w.WriteHeader(http.StatusUnauthorized)
-	json.NewEncoder(w).Encode(body)
+	w.Write(body) //nolint:errcheck // client went away
 }
 
 // ListenAndServe starts the server on the configured address.
