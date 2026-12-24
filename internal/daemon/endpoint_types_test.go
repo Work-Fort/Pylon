@@ -40,6 +40,13 @@ var typedEndpoints = map[string]bodies{
 	"PATCH /v1/network-policies/{name}":  {&pylonv1.UpdateNetworkPolicyRequest{}, &pylonv1.UpdateNetworkPolicyResponse{}},
 	"DELETE /v1/network-policies/{name}": {nil, &pylonv1.DeleteNetworkPolicyResponse{}},
 
+	"POST /v1/endpoints":              {&pylonv1.CreateEndpointRequest{}, &pylonv1.CreateEndpointResponse{}},
+	"GET /v1/endpoints":               {nil, &pylonv1.ListEndpointsResponse{}},
+	"GET /v1/endpoints/{id}":          {nil, &pylonv1.GetEndpointResponse{}},
+	"PATCH /v1/endpoints/{id}":        {&pylonv1.UpdateEndpointRequest{}, &pylonv1.UpdateEndpointResponse{}},
+	"PUT /v1/endpoints/{id}/disabled": {&pylonv1.SetEndpointDisabledRequest{}, &pylonv1.SetEndpointDisabledResponse{}},
+	"DELETE /v1/endpoints/{id}":       {nil, &pylonv1.DeleteEndpointResponse{}},
+
 	"POST /api/apps/launch":   {&pylonv1.CreateAppLaunchRequest{}, &pylonv1.CreateAppLaunchResponse{}},
 	"POST /api/arcade/launch": {&pylonv1.CreateGameLaunchRequest{}, &pylonv1.CreateGameLaunchResponse{}},
 
@@ -96,6 +103,8 @@ var untypedEndpoints = map[string]string{
 	"GET /api/admin/endpoints":         "body differs from pylon.v1 EndpointEntry",
 	"POST /api/admin/endpoints":        "body differs from pylon.v1 CreateEndpointRequest",
 	"DELETE /api/admin/endpoints/{id}": "no body",
+
+	"POST /v1/webhooks/nexus": "a Standard Webhooks envelope around nexus.v1 VmEvent, answered without a body",
 
 	"/.well-known/openid-configuration": oauthBody,
 	"/.well-known/jwks.json":            oauthBody,

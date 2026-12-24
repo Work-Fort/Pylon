@@ -329,7 +329,7 @@ func TestFailedAddressLeavesOtherRoutesUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := newPlane(nil, nil, nil, nil)
+	p := newPlane(nil, nil, nil, nil, nil)
 	defer p.close()
 	tgt := func(id string, addrs ...string) target {
 		r := endpointRoute(port, id+".test")

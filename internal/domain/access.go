@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package domain
 
+import "context"
+
 // Kinds of Hive team members.
 const (
 	MemberUser  = "user"
@@ -26,6 +28,13 @@ func (c Claims) TeamMember() (kind, id string, ok bool) {
 		kind, id = MemberUser, c.Subject
 	}
 	return kind, id, id != ""
+}
+
+// RoleAccess decides whether a verified caller holds a Hive role.
+type RoleAccess interface {
+	// HoldsRole reports whether the caller holds the role with this Hive ID. It
+	// says no when that can't be checked.
+	HoldsRole(ctx context.Context, c Claims, roleID string) bool
 }
 
 // SingleUserAccess lets the one local user of a single-host install, which has

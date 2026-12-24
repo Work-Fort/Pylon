@@ -130,13 +130,18 @@ type RouteStore interface {
 	// DeleteRoute returns ErrNotFound for an unknown ID.
 	DeleteRoute(ctx context.Context, id string) error
 
+	// ListEndpoints returns every endpoint, newest first.
 	ListEndpoints(ctx context.Context) ([]Endpoint, error)
 	// GetEndpoint returns ErrNotFound for an unknown ID.
 	GetEndpoint(ctx context.Context, id string) (Endpoint, error)
-	// CreateEndpoint returns ErrConflict when the ID is taken.
+	// CreateEndpoint returns ErrConflict when the ID, or the source, source_ref
+	// and name, are taken.
 	CreateEndpoint(ctx context.Context, e Endpoint) error
-	// DeleteEndpoint returns ErrNotFound for an unknown ID and ErrConflict
-	// while a route names it.
+	// UpdateEndpoint stores the URL, roles, state, disabled, revision and update
+	// time of e. It returns ErrNotFound for an unknown ID.
+	UpdateEndpoint(ctx context.Context, e Endpoint) error
+	// DeleteEndpoint returns ErrNotFound for an unknown ID. Routes that name
+	// the endpoint stay.
 	DeleteEndpoint(ctx context.Context, id string) error
 
 	// ListNetworkPolicies returns every network policy, newest first.

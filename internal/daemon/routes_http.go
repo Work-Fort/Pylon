@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -23,13 +25,15 @@ const maxRouteBody = 64 << 10
 
 var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// registerRoutes adds the pylon.v1 route and network policy APIs and the
-// endpoint registry. Callers manage the routes of the projects their Hive
-// teams own, and list those projects' endpoints. Operators manage all routes,
-// and only they change endpoints and see or change network policies. Setting
-// open access needs super_admin, the explicit grant the contract asks for.
-func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, projects domain.ProjectAccess) {
-	h := &routeAPI{admin: a, reg: reg, projects: projects}
+// registerRoutes adds the pylon.v1 route, network policy and endpoint APIs.
+// Callers manage the routes of the projects their Hive teams own, and list
+// those projects' endpoints. Operators manage all routes, and only they see or
+// change network policies. An endpoint is changed only by its source, which is
+// the operators for those registered by hand; operators also turn any endpoint
+// off. Setting open access needs super_admin, the explicit grant the contract
+// asks for.
+func (a *Admin) registerRoutes(mux *http.ServeMux, cfg ServerConfig) {
+	h := &routeAPI{admin: a, reg: cfg.Routes, projects: cfg.Projects, sources: cfg.Sources}
 
 	mux.HandleFunc("POST /v1/routes", h.as(h.create))
 	mux.HandleFunc("GET /v1/routes", h.as(h.list))
@@ -43,6 +47,14 @@ func (a *Admin) registerRoutes(mux *http.ServeMux, reg *routes.Registry, project
 	mux.HandleFunc("PATCH /v1/network-policies/{name}", h.as(h.updatePolicy))
 	mux.HandleFunc("DELETE /v1/network-policies/{name}", h.as(h.deletePolicy))
 
+	mux.HandleFunc("POST /v1/endpoints", h.as(h.createEntry))
+	mux.HandleFunc("GET /v1/endpoints", h.as(h.listEntries))
+	mux.HandleFunc("GET /v1/endpoints/{id}", h.as(h.getEntry))
+	mux.HandleFunc("PATCH /v1/endpoints/{id}", h.as(h.updateEntry))
+	mux.HandleFunc("PUT /v1/endpoints/{id}/disabled", h.as(h.disableEntry))
+	mux.HandleFunc("DELETE /v1/endpoints/{id}", h.as(h.deleteEntry))
+
+	// The older API of the endpoints operators register by hand.
 	mux.HandleFunc("GET /api/admin/endpoints", h.as(h.listEndpoints))
 	mux.HandleFunc("POST /api/admin/endpoints", h.as(h.createEndpoint))
 	mux.HandleFunc("DELETE /api/admin/endpoints/{id}", h.as(h.deleteEndpoint))
@@ -52,6 +64,7 @@ type routeAPI struct {
 	admin    *Admin
 	reg      *routes.Registry
 	projects domain.ProjectAccess // nil: only operators manage routes
+	sources  map[string]string    // by certificate name
 }
 
 // as passes the handler what the signed-in caller may do.
@@ -64,6 +77,7 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 			return
 		}
 		next(w, r, routes.Caller{
+			Source:   sourceOf(claims, h.sources),
 			Operator: role >= domain.RoleOperator,
 			Open:     role >= domain.RoleSuperAdmin,
 			Project: func(id string) bool {
@@ -141,13 +155,28 @@ func (h *routeAPI) listEndpoints(w http.ResponseWriter, r *http.Request, c route
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"endpoints": list})
+	out := []adminEndpoint{}
+	for _, e := range list {
+		if e.Source == domain.SourceOperator && e.Address() != "" {
+			out = append(out, adminEndpoint{ID: e.ID, ProjectID: e.ProjectID, URL: e.URL, CreatedAt: e.CreatedAt})
+		}
+	}
+	slices.SortFunc(out, func(a, b adminEndpoint) int { return strings.Compare(a.ID, b.ID) })
+	writeJSON(w, http.StatusOK, map[string]any{"endpoints": out})
+}
+
+// adminEndpoint is an endpoint in the bodies of /api/admin/endpoints.
+type adminEndpoint struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"project_id"`
+	URL       string    `json:"url"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // createEndpoint registers a running service for one project. Only the
 // operator ever supplies an address; routes name endpoints by ID.
 func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {
-	var e domain.Endpoint
+	var e adminEndpoint
 	if !decodeBody(w, r, &e) {
 		return
 	}
@@ -166,7 +195,7 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c rout
 		return
 	}
 	e.CreatedAt = time.Now().UTC()
-	if err := h.reg.CreateEndpoint(r.Context(), e, c); err != nil {
+	if err := h.reg.CreateEndpoint(r.Context(), domain.Endpoint{ID: e.ID, ProjectID: e.ProjectID, URL: e.URL}, c); err != nil {
 		writeEndpointErr(w, err)
 		return
 	}
@@ -174,7 +203,7 @@ func (h *routeAPI) createEndpoint(w http.ResponseWriter, r *http.Request, c rout
 }
 
 func (h *routeAPI) deleteEndpoint(w http.ResponseWriter, r *http.Request, c routes.Caller) {
-	if err := h.reg.DeleteEndpoint(r.Context(), r.PathValue("id"), c); err != nil {
+	if err := h.reg.DeleteUnusedEndpoint(r.Context(), r.PathValue("id"), c); err != nil {
 		if errors.Is(err, domain.ErrConflict) {
 			writeError(w, http.StatusConflict, "a route still uses this endpoint")
 			return
@@ -238,6 +267,8 @@ var routeStatus = map[string]int{
 	routes.CodeUpstreamUnreachable: http.StatusBadGateway,
 	routes.CodeInvalidPolicy:       http.StatusUnprocessableEntity,
 	routes.CodePolicyExists:        http.StatusConflict,
+	routes.CodeInvalidEndpoint:     http.StatusUnprocessableEntity,
+	routes.CodeEndpointExists:      http.StatusConflict,
 }
 
 func writeRouteErr(w http.ResponseWriter, err error) {

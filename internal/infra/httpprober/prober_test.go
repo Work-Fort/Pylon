@@ -527,3 +527,18 @@ func probeBody(t *testing.T, body string) domain.ProbeResult {
 	defer srv.Close()
 	return httpprober.New(5*time.Second).Probe(t.Context(), srv.URL)
 }
+
+func TestWithoutRedirects(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.Write([]byte(`{"name":"other"}`)) //nolint:errcheck // test
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	defer srv.Close()
+	res := httpprober.New(time.Second).WithoutRedirects().Probe(t.Context(), srv.URL)
+	if reached || res.HasManifest || res.StatusCode != http.StatusFound {
+		t.Errorf("reached the other host: %v; result %+v", reached, res)
+	}
+}

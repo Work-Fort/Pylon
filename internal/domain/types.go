@@ -58,6 +58,9 @@ type ServiceEntry struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// CapabilityBasePaths maps a capability to its base path on the service.
 	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
+	// ProjectID is the Hive project of a hosted service; empty means that the
+	// service is fort-wide.
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.
@@ -74,6 +77,8 @@ type ServiceTarget struct {
 	// health response does not carry one (for example headless services on a
 	// custom HealthPath that return no full ServiceManifest).
 	CommandsPath string
+	// ProjectID is set for a hosted service; see ServiceEntry.
+	ProjectID string
 }
 
 // Claims represents a verified caller identity from a bearer JWT or a client

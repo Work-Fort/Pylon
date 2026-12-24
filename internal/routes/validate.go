@@ -27,6 +27,8 @@ const (
 	CodeUpstreamUnreachable = "upstream_unreachable"
 	CodeInvalidPolicy       = "invalid_policy"
 	CodePolicyExists        = "policy_exists"
+	CodeInvalidEndpoint     = "invalid_endpoint"
+	CodeEndpointExists      = "endpoint_exists"
 )
 
 // Error is a refused route request.
@@ -186,6 +188,14 @@ func Validate(r *pylonv1.Route) *Error {
 	}
 
 	a := r.GetAccess()
+	if a != nil && a.RequiredRoleId != nil {
+		if a.GetMode() != pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED {
+			return invalid("route.access.required_role_id", "Only authenticated access can require a role.")
+		}
+		if id := a.GetRequiredRoleId(); id == "" || len(id) > maxIDBytes {
+			return invalid("route.access.required_role_id", "required_role_id must be a Hive role ID, or unset for no condition.")
+		}
+	}
 	switch a.GetMode() {
 	case pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED, pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET:
 		if !isHTTP(p) {

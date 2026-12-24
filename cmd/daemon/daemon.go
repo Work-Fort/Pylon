@@ -28,6 +28,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/combine"
 	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
+	"github.com/Work-Fort/Pylon/internal/infra/nexus"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/localauth"
@@ -70,6 +71,12 @@ type runOptions struct {
 	hiveCert        string
 	hiveKey         string
 	hiveCACert      string
+	nexusURLs       string
+	nexusCert       string
+	nexusKey        string
+	nexusCACert     string
+	nexusIdentities string
+	nexusSecretFile string
 	combineURL      string
 	combineCert     string
 	combineKey      string
@@ -178,6 +185,12 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.hiveCert, "hive-cert")
 			fromViper(&opts.hiveKey, "hive-key")
 			fromViper(&opts.hiveCACert, "hive-ca-cert")
+			fromViper(&opts.nexusURLs, "nexus-urls")
+			fromViper(&opts.nexusCert, "nexus-cert")
+			fromViper(&opts.nexusKey, "nexus-key")
+			fromViper(&opts.nexusCACert, "nexus-ca-cert")
+			fromViper(&opts.nexusIdentities, "nexus-identities")
+			fromViper(&opts.nexusSecretFile, "nexus-webhook-secret-file")
 			fromViper(&opts.combineURL, "combine-url")
 			fromViper(&opts.combineCert, "combine-cert")
 			fromViper(&opts.combineKey, "combine-key")
@@ -234,6 +247,12 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.hiveCert, "hive-cert", "", "PEM client certificate presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveKey, "hive-key", "", "PEM client key presented to Hive (required with --hive-url)")
 	cmd.Flags().StringVar(&opts.hiveCACert, "hive-ca-cert", "", "Optional PEM CA certificate bundle for Hive")
+	cmd.Flags().StringVar(&opts.nexusURLs, "nexus-urls", "", "Comma-separated Nexus https:// URLs, one per node, whose VM endpoints Pylon registers (empty disables)")
+	cmd.Flags().StringVar(&opts.nexusCert, "nexus-cert", "", "PEM client certificate presented to Nexus (required with --nexus-urls)")
+	cmd.Flags().StringVar(&opts.nexusKey, "nexus-key", "", "PEM client key presented to Nexus (required with --nexus-urls)")
+	cmd.Flags().StringVar(&opts.nexusCACert, "nexus-ca-cert", "", "Optional PEM CA certificate bundle for Nexus")
+	cmd.Flags().StringVar(&opts.nexusIdentities, "nexus-identities", "", "Comma-separated names in the client certificates of Nexus, the only callers that may write endpoints with source nexus and send VM events, on the mTLS listener")
+	cmd.Flags().StringVar(&opts.nexusSecretFile, "nexus-webhook-secret-file", "", "File with the signing secret (whsec_...) of Nexus's webhook subscription to POST /v1/webhooks/nexus (empty: no events, only the periodic listing)")
 	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app, serves the files of apps on ticket routes and keeps their app state (required with --app-origin-domain)")
 	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
@@ -402,6 +421,40 @@ func projectAccess(ctx context.Context, opts runOptions, admins []domain.Princip
 		}
 	}
 	return nil, nil
+}
+
+// nexusSources says which client certificates stand for Nexus.
+func nexusSources(opts runOptions) map[string]string {
+	sources := map[string]string{}
+	for _, name := range config.ParseCSV(opts.nexusIdentities) {
+		sources[name] = domain.SourceNexus
+	}
+	return sources
+}
+
+// newFollower returns what keeps reg in step with the VMs of Nexus, or nil
+// without --nexus-urls.
+func newFollower(opts runOptions, reg *routes.Registry) (*nexus.Follower, error) {
+	urls := config.ParseCSV(opts.nexusURLs)
+	if len(urls) == 0 {
+		if opts.nexusCert+opts.nexusKey+opts.nexusCACert+opts.nexusSecretFile != "" {
+			log.Warn("Nexus options are set but --nexus-urls is not; VM endpoints are not followed")
+		}
+		return nil, nil
+	}
+	if opts.nexusSecretFile != "" && len(nexusSources(opts)) == 0 {
+		return nil, errors.New("--nexus-webhook-secret-file needs --nexus-identities: events are accepted only from Nexus's certificate")
+	}
+	f, err := nexus.New(nexus.Config{
+		URLs: urls, CertFile: opts.nexusCert, KeyFile: opts.nexusKey, CACertFile: opts.nexusCACert,
+		WebhookSecretFile: opts.nexusSecretFile,
+	}, func(ctx context.Context, rep domain.EndpointReport) error {
+		return reg.SyncEndpoints(ctx, domain.SourceNexus, rep)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--nexus-urls: %w", err)
+	}
+	return f, nil
 }
 
 // newBuilds returns the client that asks Combine about app builds, or nil
@@ -665,6 +718,7 @@ func run(opts runOptions) error {
 	}
 
 	registry := pylonDaemon.NewRegistry(prober, nil)
+	registry.SetHostedProber(prober.WithoutRedirects())
 	metrics := pylonDaemon.NewMetrics(opts.version, store, registry)
 	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
@@ -702,11 +756,19 @@ func run(opts runOptions) error {
 		Tickets:   tickets,
 
 		Certificates: routes.CertDir(opts.routeCertDir),
+
+		// No Roles: Hive can't say yet which roles a person holds, so nobody
+		// passes a route that requires one.
+		EndpointsChanged: admin.EndpointsChanged,
 	})
 	if err := routeRegistry.Load(daemonCtx); err != nil {
 		return fmt.Errorf("load routes: %w", err)
 	}
 	defer routeRegistry.Close()
+	follower, err := newFollower(opts, routeRegistry)
+	if err != nil {
+		return err
+	}
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,
@@ -720,6 +782,13 @@ func run(opts runOptions) error {
 		DB:        store,
 		Routes:    routeRegistry,
 		Projects:  projects,
+		Sources:   nexusSources(opts),
+	}
+	if follower != nil {
+		if opts.nexusSecretFile != "" {
+			serverConfig.VMEvents = follower
+		}
+		go follower.Run(daemonCtx)
 	}
 	if teams, ok := projects.(*hive.Directory); ok {
 		serverConfig.Teams = teams

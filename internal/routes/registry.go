@@ -37,6 +37,7 @@ type Registry struct {
 	now   func() time.Time
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
+	changed  func(context.Context)
 
 	mu     sync.Mutex
 	status map[string]*pylonv1.RouteStatus // from the last apply
@@ -51,6 +52,12 @@ type Config struct {
 	// Projects says who may use authenticated routes, and open test builds on
 	// ticket routes. Nil lets nobody.
 	Projects domain.ProjectAccess
+	// Roles says who holds the Hive role an authenticated route asks for. Nil
+	// means that nobody does.
+	Roles domain.RoleAccess
+	// EndpointsChanged is called after endpoints changed. It must not call the
+	// Registry. Optional.
+	EndpointsChanged func(context.Context)
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
 	// Reserved lists Pylon's own listen ports; routes can't take them.
@@ -73,6 +80,9 @@ type Caller struct {
 	Project func(projectID string) bool
 	// Open is the grant that open access needs.
 	Open bool
+	// Source is the endpoint source the caller's identity stands for, if any.
+	// Operators stand for domain.SourceOperator without it.
+	Source string
 }
 
 func (c Caller) may(projectID string) bool {
@@ -95,7 +105,8 @@ func New(cfg Config) *Registry {
 		store:    cfg.Store,
 		binds:    cfg.Binds,
 		certs:    cfg.Certificates,
-		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Bundles, cfg.Tickets),
+		plane:    newPlane(cfg.Validator, cfg.Projects, cfg.Roles, cfg.Bundles, cfg.Tickets),
+		changed:  cfg.EndpointsChanged,
 		now:      func() time.Time { return time.Now().UTC() },
 		status:   map[string]*pylonv1.RouteStatus{},
 	}
@@ -270,58 +281,6 @@ func (g *Registry) Delete(ctx context.Context, id string, c Caller) error {
 	return g.reload(context.WithoutCancel(ctx))
 }
 
-// errEndpointOperator refuses a change of the endpoint registry. An endpoint
-// can point at any address Pylon reaches, so only operators add them.
-func errEndpointOperator() *Error {
-	return &Error{Code: CodeForbidden, Message: "Only operators can register or remove endpoints."}
-}
-
-// ListEndpoints returns the endpoints of the projects the caller belongs to.
-func (g *Registry) ListEndpoints(ctx context.Context, c Caller) ([]domain.Endpoint, error) {
-	all, err := g.store.ListEndpoints(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := []domain.Endpoint{}
-	for _, e := range all {
-		if c.may(e.ProjectID) {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
-// CreateEndpoint stores an endpoint. Only operators may.
-func (g *Registry) CreateEndpoint(ctx context.Context, e domain.Endpoint, c Caller) error {
-	if !c.Operator {
-		return errEndpointOperator()
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.store.CreateEndpoint(ctx, e)
-}
-
-// DeleteEndpoint removes an endpoint. Only operators may. It refuses with domain.ErrConflict
-// while a route names it, and holds the registry lock so no route can start
-// naming it meanwhile.
-func (g *Registry) DeleteEndpoint(ctx context.Context, id string, c Caller) error {
-	if !c.Operator {
-		return errEndpointOperator()
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	all, err := g.all(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range all {
-		if r.GetUpstream().GetServiceEndpoint().GetEndpointId() == id {
-			return domain.ErrConflict
-		}
-	}
-	return g.store.DeleteEndpoint(ctx, id)
-}
-
 // protocolAllowed refuses tcp, udp and tls routes to anyone but operators.
 func protocolAllowed(r *pylonv1.Route, c Caller) error {
 	if p := r.GetListener().GetProtocol(); !c.Operator && !isHTTP(p) {
@@ -388,7 +347,9 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
 	}
-	if _, err := g.upstream(ctx, r); err != nil {
+	if _, err := g.upstream(ctx, r); errors.Is(err, domain.ErrNotFound) {
+		return errEndpointNotAllowed()
+	} else if err != nil {
 		return err
 	}
 	all, err := g.all(ctx)
@@ -404,8 +365,14 @@ func (g *Registry) check(ctx context.Context, r *pylonv1.Route, c Caller) error 
 	return nil
 }
 
+func errEndpointNotAllowed() *Error {
+	return &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint isn't registered for this project.", Field: "route.upstream.service_endpoint.endpoint_id"}
+}
+
 // upstream resolves the endpoint URL a route names (nil for a static
-// bundle), refusing upstreams not registered for the route's project.
+// bundle, and for an endpoint that takes no traffic now), refusing upstreams
+// not registered for the route's project. It returns domain.ErrNotFound when
+// the endpoint doesn't exist.
 func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, error) {
 	if sb := r.GetUpstream().GetStaticBundle(); sb != nil {
 		// Files of a ticket route come from TicketConfig.Files, which answers only
@@ -417,11 +384,14 @@ func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, er
 	}
 	id := r.GetUpstream().GetServiceEndpoint().GetEndpointId()
 	e, err := g.store.GetEndpoint(ctx, id)
-	if errors.Is(err, domain.ErrNotFound) || (err == nil && e.ProjectID != r.GetProjectId()) {
-		return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint isn't registered for this project.", Field: "route.upstream.service_endpoint.endpoint_id"}
-	}
 	if err != nil {
 		return nil, err
+	}
+	if e.ProjectID != r.GetProjectId() {
+		return nil, errEndpointNotAllowed()
+	}
+	if e.Source == domain.SourceNexus && r.GetListener().GetTlsMode() == pylonv1.TlsMode_TLS_MODE_PASSTHROUGH {
+		return nil, invalid("route.listener.tls_mode", "A route to a Nexus endpoint can't pass tls through.")
 	}
 	u, err := url.Parse(e.URL)
 	if err != nil {
@@ -429,6 +399,9 @@ func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, er
 	}
 	if !slices.Contains(EndpointSchemes(r.GetListener().GetProtocol()), u.Scheme) {
 		return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint's protocol doesn't fit a " + protoName(r.GetListener().GetProtocol()) + " listener.", Field: "route.upstream.service_endpoint.endpoint_id"}
+	}
+	if !e.Serving() {
+		return nil, nil
 	}
 	return u, nil
 }
@@ -488,6 +461,9 @@ func (g *Registry) reload(ctx context.Context) error {
 		}
 		addrs, berr := g.addresses(r)
 		u, uerr := g.upstream(ctx, r)
+		if errors.Is(uerr, domain.ErrNotFound) {
+			uerr = nil // a deleted endpoint is one that takes no traffic
+		}
 		switch {
 		case berr != nil:
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: berr.Message}
@@ -502,6 +478,7 @@ func (g *Registry) reload(ctx context.Context) error {
 			continue
 		}
 		t.addresses, t.endpoint = addrs, u
+		t.unavailable = u == nil && r.GetUpstream().GetServiceEndpoint() != nil
 		targets = append(targets, t)
 		status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_ACTIVE}
 	}
