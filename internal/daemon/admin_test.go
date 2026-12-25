@@ -654,26 +654,27 @@ func TestAdmin_ServiceCommandsPath(t *testing.T) {
 func TestAdmin_ServiceAddressesNeedSuperAdmin(t *testing.T) {
 	f := newAdminFixture(t, root)
 	const path = "/api/admin/services"
-	const stored = `"url":"https://a.example.com","probe_url":"http://a:8080"`
+	const stored = `"url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/healthz"`
 
 	f.call(t, "op", "POST", path, `{"name":"a",`+stored+`}`, http.StatusForbidden)
 	id := f.call(t, "super", "POST", path, `{"name":"a",`+stored+`}`, http.StatusCreated)["id"].(string)
 
 	for _, addresses := range []string{
-		`"url":"https://evil.example.com","probe_url":"http://a:8080"`,
-		`"url":"https://a.example.com:8443","probe_url":"http://a:8080"`,
-		`"url":"https://a.example.com","probe_url":"http://evil:8080"`,
+		`"url":"https://evil.example.com","probe_url":"http://a:8080","health_path":"/healthz"`,
+		`"url":"https://a.example.com:8443","probe_url":"http://a:8080","health_path":"/healthz"`,
+		`"url":"https://a.example.com","probe_url":"http://evil:8080","health_path":"/healthz"`,
 		`"url":"https://a.example.com"`,
+		`"url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/evil"`,
 	} {
 		f.call(t, "op", "PUT", path+"/"+id, `{"name":"changed",`+addresses+`}`, http.StatusForbidden)
 		got := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
-		if got["name"] != "a" || got["url"] != "https://a.example.com" || got["probe_url"] != "http://a:8080" {
+		if got["name"] != "a" || got["url"] != "https://a.example.com" || got["probe_url"] != "http://a:8080" || got["health_path"] != "/healthz" {
 			t.Fatalf("after a refused update with %s: %v", addresses, got)
 		}
 	}
 
 	got := f.call(t, "op", "PUT", path+"/"+id,
-		`{"name":"b","label":"B","route":"/b","display":"hidden","health_path":"/healthz","commands_path":"/commands",`+stored+`}`, http.StatusOK)
+		`{"name":"b","label":"B","route":"/b","display":"hidden","commands_path":"/commands",`+stored+`}`, http.StatusOK)
 	if got["name"] != "b" || got["label"] != "B" || got["health_path"] != "/healthz" {
 		t.Fatalf("operator's update = %v", got)
 	}

@@ -21,6 +21,7 @@ func serviceFixture(t *testing.T, port uint32) (*Registry, domain.Store) {
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 	addEndpoint(t, store, "ep_2", "prj", "http://127.0.0.1:2")
 	addEndpoint(t, store, "ep_tcp", "prj", "tcp://127.0.0.1:1")
+	addEndpoint(t, store, "ep_udp", "prj", "udp://127.0.0.1:1")
 	if _, err := store.CreateService(context.Background(), domain.ServiceRecord{
 		Name: "hive", URL: fmt.Sprintf("http://Hive.test:%d", port), ProbeURL: "http://hive-probe.test",
 	}); err != nil {
@@ -60,7 +61,10 @@ func TestOnlySuperAdminsAddRoutesOnServices(t *testing.T) {
 	tls.Listener.Protocol = pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS
 	tls.Listener.TlsMode = pylonv1.TlsMode_TLS_MODE_PASSTHROUGH
 	tls.Listener.Match = &pylonv1.ListenerMatch{Host: "hive.test"}
+	udp := toEndpoint(tcpRoute(port), "ep_udp")
+	udp.Listener.Protocol = pylonv1.RouteProtocol_ROUTE_PROTOCOL_UDP
 	for name, r := range map[string]*pylonv1.Route{
+		"udp on its port":    udp,
 		"more specific path": path(port, "hive.test"),
 		"other port":         endpointRoute(other, "hive.test"),
 		"probe host":         endpointRoute(port, "hive-probe.test"),
@@ -85,23 +89,6 @@ func TestOnlySuperAdminsAddRoutesOnServices(t *testing.T) {
 	}
 }
 
-func TestTCPRouteOnServiceAtIPAddress(t *testing.T) {
-	ctx := context.Background()
-	port := freePort(t)
-	for ip, refused := range map[string]bool{"127.0.0.1": true, "192.0.2.7": false} {
-		store := openStore(t)
-		addEndpoint(t, store, "ep_tcp", "prj", "tcp://127.0.0.1:1")
-		if _, err := store.CreateService(ctx, domain.ServiceRecord{URL: fmt.Sprintf("http://%s:%d", ip, port)}); err != nil {
-			t.Fatal(err)
-		}
-		g := New(Config{Store: store})
-		if _, err := g.Create(ctx, tcpRoute(port), operator); hasCode(err, CodeForbidden) != refused || !refused && err != nil {
-			t.Errorf("service at %s: %v, want refused = %v", ip, err, refused)
-		}
-		g.Close()
-	}
-}
-
 func TestOnlySuperAdminsRedirectRoutesOfServices(t *testing.T) {
 	ctx := context.Background()
 	port := freePort(t)
@@ -121,6 +108,17 @@ func TestOnlySuperAdminsRedirectRoutesOfServices(t *testing.T) {
 
 	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), false, operator); !hasCode(err, CodeForbidden) {
 		t.Errorf("new upstream by an operator: %v", err)
+	}
+	opened := endpointRoute(port, "hive.test")
+	opened.Access.Mode = pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET
+	if err := update(opened, false, operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("new access by an operator: %v", err)
+	}
+	if err := update(endpointRoute(port, "away.test"), false, operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("move away from the host of a service: %v", err)
+	}
+	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), true, project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("new upstream by a member: %v", err)
 	}
 	named := endpointRoute(port, "hive.test")
 	named.DisplayName = "Hive"
@@ -180,8 +178,18 @@ func TestOnlySuperAdminsMoveEndpointsOfServices(t *testing.T) {
 	if e, err := store.GetEndpoint(ctx, "ep_1"); err != nil || e.URL != "http://127.0.0.1:1" {
 		t.Errorf("endpoint after a refused move: %+v, %v", e, err)
 	}
-	if err := move("ep_1", stopped, 1, operator); err != nil {
-		t.Errorf("stop by an operator: %v", err)
+	if err := move("ep_1", stopped, 1, operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("new state by an operator: %v", err)
+	}
+	on, off := false, true
+	if _, err := g.SetEndpointDisabled(ctx, "ep_1", &off, operator); err != nil {
+		t.Errorf("turned off by an operator: %v", err)
+	}
+	if _, err := g.SetEndpointDisabled(ctx, "ep_1", &on, operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("turned on by an operator: %v", err)
+	}
+	if _, err := g.SetEndpointDisabled(ctx, "ep_1", &on, superAdmin); err != nil {
+		t.Errorf("turned on by a super admin: %v", err)
 	}
 	if err := move("ep_2", available, 3, operator); err != nil {
 		t.Errorf("move of an endpoint no service uses: %v", err)
@@ -190,8 +198,16 @@ func TestOnlySuperAdminsMoveEndpointsOfServices(t *testing.T) {
 		t.Errorf("move by a super admin: %v", err)
 	}
 
+	for name, del := range map[string]func(context.Context, string, Caller) error{"new": g.DeleteEndpoint, "older": g.DeleteUnusedEndpoint} {
+		if err := del(ctx, "ep_1", operator); !hasCode(err, CodeForbidden) {
+			t.Errorf("deleted by an operator with the %s API: %v", name, err)
+		}
+	}
+	if err := g.DeleteEndpoint(ctx, "ep_2", operator); err != nil {
+		t.Errorf("delete of an endpoint no service uses: %v", err)
+	}
 	// The route keeps the ID, which must not come back with another address.
-	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
+	if err := g.DeleteEndpoint(ctx, "ep_1", superAdmin); err != nil {
 		t.Fatal(err)
 	}
 	again := domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:4"}
@@ -226,5 +242,49 @@ func TestNexusEndpointOfServiceFollowsItsVM(t *testing.T) {
 	}
 	if e, err := store.GetEndpoint(ctx, "ep_vm"); err != nil || e.URL != "http://127.0.0.1:6" {
 		t.Errorf("endpoint = %+v, %v", e, err)
+	}
+}
+
+// Discovery lists an endpoint with the role ui, so one adds a service.
+func TestOnlySuperAdminsAddOperatorEndpointsWithUI(t *testing.T) {
+	ctx := context.Background()
+	g := New(Config{Store: openStore(t)})
+	defer g.Close()
+	entry := func(name string, port uint32, roles ...string) *pylonv1.EndpointEntry {
+		return &pylonv1.EndpointEntry{Source: domain.SourceOperator, SourceRef: "host", Name: name, ProjectId: "prj",
+			Protocol: pHTTP, Address: &pylonv1.EndpointAddress{Host: "127.0.0.1", Port: port}, Roles: roles,
+			State: pylonv1.EndpointState_ENDPOINT_STATE_AVAILABLE}
+	}
+	if _, err := g.CreateEndpointEntry(ctx, entry("ui", 1, domain.RoleUI), operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("created by an operator: %v", err)
+	}
+	ui, err := g.CreateEndpointEntry(ctx, entry("ui", 1, domain.RoleUI), superAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := g.CreateEndpointEntry(ctx, entry("plain", 1), operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(e, in *pylonv1.EndpointEntry, c Caller) error {
+		_, err := g.UpdateEndpoint(ctx, e.GetEndpointId(), in, 1, c)
+		return err
+	}
+	if err := update(plain, entry("plain", 1, domain.RoleUI), operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("role added by an operator: %v", err)
+	}
+	if err := update(plain, entry("plain", 2), operator); err != nil {
+		t.Errorf("address without the role changed by an operator: %v", err)
+	}
+	if err := update(ui, entry("ui", 2, domain.RoleUI), operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("address changed by an operator: %v", err)
+	}
+	if err := update(ui, entry("ui", 1, domain.RoleUI, "extra"), operator); err != nil {
+		t.Errorf("other role added by an operator: %v", err)
+	}
+	if _, err := g.CreateEndpointEntry(ctx, &pylonv1.EndpointEntry{Source: domain.SourceNexus, SourceRef: "vm_1", Name: "ui",
+		ProjectId: "prj", Protocol: pHTTP, Address: &pylonv1.EndpointAddress{Host: "127.0.0.1", Port: 1},
+		Roles: []string{domain.RoleUI}, State: pylonv1.EndpointState_ENDPOINT_STATE_AVAILABLE}, Caller{Source: domain.SourceNexus}); err != nil {
+		t.Errorf("created by Nexus: %v", err)
 	}
 }

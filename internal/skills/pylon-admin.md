@@ -13,7 +13,7 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | Role | Can |
 |---|---|
 | none | Read `GET /api/services` and `GET /api/theme`. |
-| `operator` | Manage services, settings and the theme, but not add services or change their `url` or `probe_url`. |
+| `operator` | Manage services, settings and the theme, but not add services or change their `url`, `probe_url` or `health_path`. |
 | `super_admin` | Everything, plus policy (grants and groups) and the addresses of services. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
@@ -42,8 +42,8 @@ Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `fal
 | `POST /api/admin/services/probe` | `{url, probe_url, health_path}` | `200` probe result |
 
 Clients send users' tokens to these addresses, so an `operator` gets `403` for adding a service, and for a `PUT` whose
-`url` or `probe_url` differs from the stored one. Repeat both exactly to change other fields. The same goes for routes on
-the address of a service (`pylon skills show pylon-daemon`, Routes).
+`url`, `probe_url` or `health_path` differs from the stored one. Repeat them exactly to change other fields. Routes on the
+address of a service, and the endpoints behind them, are protected too (`pylon skills show pylon-daemon`, Routes).
 
 Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
 `health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).

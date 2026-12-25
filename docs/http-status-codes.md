@@ -535,7 +535,7 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding a service or changing its `url` or `probe_url`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `operator` | plus `/api/admin/services*` except for adding a service or changing its `url`, `probe_url` or `health_path`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
 | `super_admin` | plus `/api/admin/policy/*`, adding services and changing their addresses, routes on those addresses, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -546,8 +546,9 @@ to `agent-operations` before it can manage services.
 
 Clients send users' tokens to the addresses of services, so only a `super_admin`
 decides where they lead. Anyone else gets `403` for adding a service, for a `PUT`
-that changes its `url` or `probe_url` (the stored values must be repeated exactly),
-and for adding, enabling or redirecting a route on the address of a service
+that changes its `url`, `probe_url` or `health_path` (repeat the stored values
+exactly), for adding, enabling or changing a route on the address of a service or
+the endpoint behind it, and for adding an operator's endpoint with the role `ui`
 (*Routes on the addresses of services* in the `pylon-daemon` skill).
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
@@ -584,7 +585,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `POST /api/admin/services` | 201 record (optional `?wait=true`); `super_admin` only |
 | `POST /api/admin/services/probe` | 200 probe result (see below) |
 | `GET /api/admin/services/{id}` | 200 record |
-| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `url` or `probe_url` needs `super_admin` |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `url`, `probe_url` or `health_path` needs `super_admin` |
 | `DELETE /api/admin/services/{id}` | 204 |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |

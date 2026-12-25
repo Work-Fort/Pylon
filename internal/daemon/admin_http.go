@@ -219,8 +219,8 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 }
 
 // errServiceAddress refuses a new address to operators: clients send users'
-// tokens there.
-var errServiceAddress = errors.New("only a super admin can change the url or probe_url of a service")
+// tokens there, and what the probe finds names the service.
+var errServiceAddress = errors.New("only a super admin can change the url, probe_url or health_path of a service")
 
 // updateService replaces a service. Only super admins may change its addresses.
 func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +245,7 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if role < domain.RoleSuperAdmin && (svc.URL != stored.URL || svc.ProbeURL != stored.ProbeURL) {
+		if role < domain.RoleSuperAdmin && (svc.URL != stored.URL || svc.ProbeURL != stored.ProbeURL || svc.HealthPath != stored.HealthPath) {
 			return errServiceAddress
 		}
 		svc, err = a.store.UpdateService(r.Context(), svc)
