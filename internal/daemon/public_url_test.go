@@ -11,6 +11,8 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 func (a *settingsAPI) refuse(token, body string, status int, want string) {
@@ -71,7 +73,7 @@ func TestAppDomainNeedsPublicURL(t *testing.T) {
 
 func TestPublicURLOnHostOfRoutesIsRefused(t *testing.T) {
 	a := newSettingsAPI(t)
-	port := freeTCPPort(t, "127.0.0.1")
+	port := testport.Free(t)
 	id := a.create("fort.example", "", "AUTHENTICATED", port)
 	a.refuse("root", `{"fort_name":"new","public_url":"https://fort.example"}`, http.StatusConflict, id)
 	var got pylonv1.Settings
@@ -91,7 +93,7 @@ func TestUpgradeWithoutPublicURL(t *testing.T) {
 	old := newSettingsAPIAt(t, path)
 	old.patch(`{"app_domain":"apps.example"}`)
 	old.members["prj"] = "3"
-	port := freeTCPPort(t, "127.0.0.1")
+	port := testport.Free(t)
 	wiki, app := old.create("wiki.example", "", "AUTHENTICATED", port), old.create("one.apps.example", "", "TICKET", port)
 	old.close()
 	db, err := sql.Open("sqlite", path)
