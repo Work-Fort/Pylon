@@ -14,7 +14,7 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 |---|---|
 | none | Read `GET /api/services` and `GET /api/theme`. |
 | `operator` | Manage services, settings and the theme, but not add or delete services or change their `name`, `url`, `probe_url` or `health_path`. |
-| `super_admin` | Everything, plus policy (grants and groups), and where services live and what they are called. |
+| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, and the settings `public_url` and `app_domain`. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
 groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
@@ -63,7 +63,7 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicatio
   -d '{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:8080"}'
 ```
 
-## 3. Settings (`operator`)
+## 3. Settings (`operator`; `public_url` and `app_domain`: `super_admin`)
 
 Bodies are `pylon.v1` `Settings` and `PatchSettingsRequest` (settings.proto). They live in the database; the flags of
 the same settings are deprecated one-time imports (`pylon skills show pylon-daemon`, section 3).
@@ -73,14 +73,29 @@ the same settings are deprecated one-time imports (`pylon skills show pylon-daem
 | `fort_name` | Display name in `/api/discovery`. May be empty. |
 | `poll_interval`, `probe_timeout` | Positive Go durations, such as `10s`. |
 | `route_private_addresses` | Private IP addresses of this host that route listeners may bind besides loopback. Empty: loopback only. |
-| `app_domain` | Domain of the hosts of `ticket` routes, such as `apps.example`. Empty turns launching apps off. Needs `--combine-url`, must be on another site than the issuer and every service, and can't be set with `--local-app-port`. |
+| `app_domain` | Domain of the hosts of `ticket` routes, such as `apps.example`. Empty turns launching apps off. Needs `public_url` and `--combine-url`, must be on another site than `public_url`, the issuer and every service, and can't be set with `--local-app-port`. |
+| `public_url` | Where people and clients reach Pylon: an `https` URL without path (not even `/`), query, fragment or credentials, such as `https://fort.example.com`; a port is allowed. Pylon protects its host like that of a service. |
 
-`GET /api/admin/settings` -> `{"fort_name":"...","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.20.0.5"],"app_domain":"apps.example"}`,
+`GET /api/admin/settings` -> `{"fort_name":"...","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.20.0.5"],"app_domain":"apps.example","public_url":"https://fort.example.com"}`,
 without the empty ones.
 
 `PATCH /api/admin/settings` with any subset; the answer is all settings after the change. An absent field is unchanged.
 The address list is replaced as a whole and wrapped in a message: `{"route_private_addresses":{"addresses":["10.20.0.5"]}}`,
 and `{"route_private_addresses":{}}` empties it. If any value isn't valid, the answer is `400` and nothing changes.
+
+Only a `super_admin` can set, change or empty `public_url` and `app_domain`; anyone else gets `403`, and nothing in the
+request is applied. Repeating the stored value is fine for operators.
+
+**Set `public_url` right after the installation or the upgrade.** While it is empty, Pylon doesn't know its own address
+and logs a warning at every start. Then:
+
+- `app_domain` can't be set (`400`). A stored one keeps working.
+- Only a `super_admin` can add or enable a route, or change its listener or upstream (`403`). Operators and project
+  members can still rename, disable and delete routes, and stored routes keep working.
+
+`409` when setting `public_url` means that enabled routes are on its address; the message lists their IDs. Disable or
+delete them, and set it again. Enabling one after that needs `super_admin`. Emptying `public_url` while `app_domain` is
+set gets `400`. With `--local-auth`, none of the limits for an empty `public_url` apply.
 
 Changes apply at once, without a restart. A change of `route_private_addresses` or `app_domain` checks the stored routes
 again: a route on an address that is no longer approved, or on a host outside the domain, stops serving and gets status
@@ -93,7 +108,8 @@ export PYLON_URL=http://127.0.0.1:18000   # the default
 export PYLON_TOKEN=...                    # or --token-file; or --cert, --key and --ca-cert at the mTLS listener
 pylon settings get                        # or: pylon settings get app_domain
 pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
-pylon settings set app_domain ""
+pylon settings set public_url https://fort.example.com   # super_admin
+pylon settings set app_domain ""                     # super_admin
 ```
 
 ## 4. Fort theme

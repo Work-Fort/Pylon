@@ -28,6 +28,6 @@ s, err := c.PatchSettings(ctx, &pylonv1.PatchSettingsRequest{
 ```
 
 `Settings` and `UpdateSettings` are deprecated: they don't have
-`route_private_addresses` and `app_domain`.
+`route_private_addresses`, `app_domain` and `public_url`.
 
 See [HTTP Status Code Contract](../../docs/http-status-codes.md) and [requirements](../../docs/2026-04-05-go-client-requirements.md) for API details.

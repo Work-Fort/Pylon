@@ -18,8 +18,8 @@ func getSettings(ctx context.Context, q queryRower) (domain.Settings, error) {
 	var out domain.Settings
 	var addresses string
 	err := q.QueryRowContext(ctx,
-		`SELECT fort_name, poll_interval, probe_timeout, route_private_addresses, app_domain FROM settings WHERE id = 1`).
-		Scan(&out.FortName, &out.PollInterval, &out.ProbeTimeout, &addresses, &out.AppDomain)
+		`SELECT fort_name, poll_interval, probe_timeout, route_private_addresses, app_domain, public_url FROM settings WHERE id = 1`).
+		Scan(&out.FortName, &out.PollInterval, &out.ProbeTimeout, &addresses, &out.AppDomain, &out.PublicURL)
 	if isNoRows(err) {
 		return domain.Settings{}, domain.ErrNotFound
 	}
@@ -38,12 +38,12 @@ func putSettings(ctx context.Context, x execer, s domain.Settings) error {
 		return fmt.Errorf("encode route_private_addresses: %w", err)
 	}
 	_, err = x.ExecContext(ctx,
-		`INSERT INTO settings (id, fort_name, poll_interval, probe_timeout, route_private_addresses, app_domain, updated_at)
-		 VALUES (1, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO settings (id, fort_name, poll_interval, probe_timeout, route_private_addresses, app_domain, public_url, updated_at)
+		 VALUES (1, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET fort_name = excluded.fort_name, poll_interval = excluded.poll_interval,
 		 probe_timeout = excluded.probe_timeout, route_private_addresses = excluded.route_private_addresses,
-		 app_domain = excluded.app_domain, updated_at = excluded.updated_at`,
-		s.FortName, s.PollInterval, s.ProbeTimeout, string(addresses), s.AppDomain, formatTime(now()))
+		 app_domain = excluded.app_domain, public_url = excluded.public_url, updated_at = excluded.updated_at`,
+		s.FortName, s.PollInterval, s.ProbeTimeout, string(addresses), s.AppDomain, s.PublicURL, formatTime(now()))
 	return err
 }
 

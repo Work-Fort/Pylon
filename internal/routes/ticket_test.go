@@ -117,7 +117,7 @@ func newTicketFixture(t *testing.T) *ticketFixture {
 		t.Fatal(err)
 	}
 	f.team = newTeam("ann", "bob", "cat")
-	f.g = New(Config{Store: store, Tickets: f.tickets, Projects: f.team})
+	f.g = New(Config{PublicURL: ownURL, Store: store, Tickets: f.tickets, Projects: f.team})
 	t.Cleanup(f.g.Close)
 	f.route = f.create(ticketRoute(f.port, appHost))
 	return f
@@ -664,7 +664,7 @@ func TestTicketRouteRules(t *testing.T) {
 	}
 
 	// Without the app domain, stored ticket routes aren't served.
-	g := New(Config{Store: f.g.store})
+	g := New(Config{PublicURL: ownURL, Store: f.g.store})
 	defer g.Close()
 	if err := g.Load(ctx); err != nil {
 		t.Fatal(err)

@@ -90,7 +90,7 @@ func newHostedFixture(t *testing.T) hostedFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := routes.New(routes.Config{Store: store, EndpointsChanged: admin.EndpointsChanged, Tickets: tickets, Projects: projects})
+	reg := routes.New(routes.Config{PublicURL: "https://pylon.test", Store: store, EndpointsChanged: admin.EndpointsChanged, Tickets: tickets, Projects: projects})
 	t.Cleanup(reg.Close)
 	f.registry.SetHostedRoutes(reg.EndpointRoute)
 	cfg := daemon.ServerConfig{

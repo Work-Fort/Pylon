@@ -14,7 +14,7 @@ import (
 func TestNameChangesReachStoredRoutes(t *testing.T) {
 	ctx, superAdmin := context.Background(), Caller{Operator: true, SuperAdmin: true}
 	store := openStore(t)
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 	grant := func(sources ...string) func() error {

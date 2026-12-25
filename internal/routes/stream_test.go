@@ -134,7 +134,7 @@ func newRawRegistry(t *testing.T) (*Registry, domain.Store) {
 	t.Helper()
 	store := openStore(t)
 	addPolicies(t, store)
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	t.Cleanup(g.Close)
 	return g, store
 }
@@ -464,7 +464,7 @@ func TestTLSTerminate(t *testing.T) {
 	store := openStore(t)
 	addPolicies(t, store)
 	cert := selfSigned(t, "t.test")
-	g := New(Config{Store: store, Certificates: func(host string) (*tls.Certificate, error) {
+	g := New(Config{PublicURL: ownURL, Store: store, Certificates: func(host string) (*tls.Certificate, error) {
 		if host != "t.test" {
 			return nil, fmt.Errorf("no certificate")
 		}
@@ -560,7 +560,7 @@ func TestTLSModeUnsetTerminates(t *testing.T) {
 				t.Fatal(err)
 			}
 			cert := selfSigned(t, "t.test")
-			g := New(Config{Store: store, Issued: oneCertificate{cert}})
+			g := New(Config{PublicURL: ownURL, Store: store, Issued: oneCertificate{cert}})
 			t.Cleanup(g.Close)
 			backend, got := firstBytes(t)
 			addEndpoint(t, store, "ep_t", "prj", tt.scheme+"://"+backend)

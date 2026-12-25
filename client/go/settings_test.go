@@ -29,10 +29,11 @@ func TestSettingsRequests(t *testing.T) {
 	c := client.New(srv.URL, "tok")
 
 	// A setting that this client doesn't know yet is ignored.
-	reply = `{"fort_name":"fort","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.20.0.5","fd00:20::5"],"app_domain":"apps.example","later":1}`
+	reply = `{"fort_name":"fort","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.20.0.5","fd00:20::5"],"app_domain":"apps.example","public_url":"https://fort.example","later":1}`
 	want := &pylonv1.Settings{
 		FortName: "fort", PollInterval: "10s", ProbeTimeout: "5s",
 		RoutePrivateAddresses: []string{"10.20.0.5", "fd00:20::5"}, AppDomain: "apps.example",
+		PublicUrl: "https://fort.example",
 	}
 	got, err := c.GetSettings(ctx)
 	if err != nil || !proto.Equal(got, want) {
@@ -57,6 +58,7 @@ func TestSettingsRequests(t *testing.T) {
 		}, `{"route_private_addresses":{}}`},
 		{"app domain", &pylonv1.PatchSettingsRequest{AppDomain: proto.String("apps.example")}, `{"app_domain":"apps.example"}`},
 		{"no app domain", &pylonv1.PatchSettingsRequest{AppDomain: proto.String("")}, `{"app_domain":""}`},
+		{"public URL", &pylonv1.PatchSettingsRequest{PublicUrl: proto.String("https://fort.example")}, `{"public_url":"https://fort.example"}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := c.PatchSettings(ctx, tt.patch)

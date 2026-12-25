@@ -45,7 +45,7 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := openStore(t)
-			g := New(Config{Store: store})
+			g := New(Config{PublicURL: ownURL, Store: store})
 			defer g.Close()
 			addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 			for _, err := range []error{
@@ -103,7 +103,7 @@ func TestUpdateAfterLosingTheName(t *testing.T) {
 // same use of the name.
 func TestProtocolChangeNeedsGrant(t *testing.T) {
 	store := openStore(t)
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	if _, err := ImportNetworkPolicies(context.Background(), store, "local=127.0.0.0/8"); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestUpdateOldTerminateRoute(t *testing.T) {
 	ctx := context.Background()
 	store := openStore(t)
 	pair := selfSigned(t, "old.test")
-	g := New(Config{Store: store, Certificates: func(string) (*tls.Certificate, error) { return pair, nil }})
+	g := New(Config{PublicURL: ownURL, Store: store, Certificates: func(string) (*tls.Certificate, error) { return pair, nil }})
 	defer g.Close()
 	if _, err := ImportNetworkPolicies(ctx, store, "local=127.0.0.0/8"); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestDisableAndRenameAlwaysWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g := New(Config{Store: store, Binds: binds})
+			g := New(Config{PublicURL: ownURL, Store: store, Binds: binds})
 			defer g.Close()
 			addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 			r := tc.setup(t, store, g)
@@ -269,7 +269,7 @@ func TestDisableAndRenameAlwaysWork(t *testing.T) {
 func TestCheckHTTPNames(t *testing.T) {
 	ctx := context.Background()
 	store := openStore(t)
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 	addEndpoint(t, store, "ep_o", "other", "http://127.0.0.1:1")

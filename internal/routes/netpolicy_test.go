@@ -43,7 +43,7 @@ func wantCode(t *testing.T, err error, code string) {
 
 func TestManageNetworkPolicies(t *testing.T) {
 	ctx := context.Background()
-	g := New(Config{Store: openStore(t)})
+	g := New(Config{PublicURL: ownURL, Store: openStore(t)})
 	t.Cleanup(g.Close)
 
 	p, err := g.CreateNetworkPolicy(ctx, "lab", []string{"10.1.2.3/16", "127.0.0.1"}, operator)

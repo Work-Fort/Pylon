@@ -51,6 +51,13 @@ func startDaemon(t *testing.T, opts ...harness.DaemonOption) *harness.Daemon {
 	return d
 }
 
+// setPublicURL tells Pylon its own address, as the super admin root.
+func setPublicURL(t *testing.T, d *harness.Daemon, url string) {
+	t.Helper()
+	call(t, http.DefaultClient, d.SignJWT("1", "root", "Root"), "PATCH", "http://"+d.Addr()+"/api/admin/settings",
+		`{"public_url":"`+url+`"}`, http.StatusOK)
+}
+
 func call(t *testing.T, hc *http.Client, token, method, url, body string, want int) []byte {
 	t.Helper()
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
@@ -308,6 +315,10 @@ func TestAdmin_MTLSListener(t *testing.T) {
 	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/groups/agent-operations/members",
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusCreated)
 
+	setPublicURL(t, d, "https://pylon.example")
+	for _, setting := range []string{`{"public_url":""}`, `{"app_domain":"apps.test"}`} {
+		call(t, agent, "", "PATCH", secure+"/api/admin/settings", setting, http.StatusForbidden)
+	}
 	// Operators can't decide where users' tokens go. The issuer is on 127.0.0.1.
 	out := call(t, agent, "", "POST", secure+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":18080,`+
 		`"match":{"host":"127.0.0.1"}},"upstream":{"service_endpoint":{"endpoint_id":"ep"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, http.StatusForbidden)

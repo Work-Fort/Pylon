@@ -18,10 +18,10 @@ import (
 // Clients send users' tokens to the addresses in the service catalog. Whoever
 // decides where a route on such an address leads could collect them, so only a
 // super admin may, as for the addresses themselves. The same goes for the
-// address of the sign-in provider.
+// addresses of the sign-in provider and of Pylon itself.
 
-// serviceAddress is where a service of the catalog, or the sign-in provider, is
-// reached or probed.
+// serviceAddress is where a service of the catalog, the sign-in provider or
+// Pylon is reached or probed.
 type serviceAddress struct {
 	host string // lowercase, without a trailing dot
 	port uint32
@@ -32,10 +32,15 @@ func (g *Registry) serviceAddresses(ctx context.Context) ([]serviceAddress, erro
 	if err != nil {
 		return nil, err
 	}
-	urls := []string{g.issuerURL}
+	urls := []string{g.issuerURL, g.publicURL}
 	for _, s := range services {
 		urls = append(urls, s.URL, s.ProbeURL)
 	}
+	return addressesOf(urls...), nil
+}
+
+// addressesOf leaves out URLs without a host.
+func addressesOf(urls ...string) []serviceAddress {
 	var out []serviceAddress
 	for _, raw := range urls {
 		u, err := url.Parse(raw)
@@ -50,7 +55,31 @@ func (g *Registry) serviceAddresses(ctx context.Context) ([]serviceAddress, erro
 		}
 		out = append(out, a)
 	}
-	return out, nil
+	return out
+}
+
+// checkPublicURL refuses to make raw Pylon's own address while enabled routes
+// are on it, so that none stays there unnoticed. The caller holds mu.
+func (g *Registry) checkPublicURL(ctx context.Context, raw string) error {
+	own := addressesOf(raw)
+	if raw == g.publicURL || len(own) == 0 {
+		return nil
+	}
+	all, err := g.all(ctx)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, r := range all {
+		if !disabledRoute(r) && g.onService(r, own) {
+			ids = append(ids, r.GetId())
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return &Error{Code: CodeListenerConflict, Field: "public_url",
+		Message: "Enabled routes are on the address of public_url. Disable or delete them first: " + strings.Join(ids, ", ") + "."}
 }
 
 // onService reports whether r can answer for one of the services: it has the
@@ -76,11 +105,17 @@ func (g *Registry) onService(r *pylonv1.Route, services []serviceAddress) bool {
 }
 
 // checkService refuses to let anyone but a super admin add or enable a route
-// on the address of a service, or change its listener or upstream. cur is the
-// stored version that r replaces, or nil.
+// on the address of a service, or change its listener or upstream. While
+// Pylon doesn't know its own address, any route may be on it. cur is the stored
+// version that r replaces, or nil.
 func (g *Registry) checkService(ctx context.Context, cur, r *pylonv1.Route, c Caller) error {
 	if c.SuperAdmin || leadsAlike(cur, r) {
 		return nil
+	}
+	if g.publicURL == "" && !g.localAuth {
+		return &Error{Code: CodeForbidden, Field: "route.listener",
+			Message: "Pylon doesn't know its own address, because the setting public_url is empty. " +
+				"Until a super admin sets it, only super admins can add or enable a route, or change where it leads."}
 	}
 	services, err := g.serviceAddresses(ctx)
 	if err != nil {
@@ -89,7 +124,7 @@ func (g *Registry) checkService(ctx context.Context, cur, r *pylonv1.Route, c Ca
 	if !g.onService(r, services) {
 		return nil
 	}
-	e := errSuperAdmin("add or enable a route on the address of a service or the sign-in provider, or change where it leads")
+	e := errSuperAdmin("add or enable a route on the address of a service, the sign-in provider or Pylon itself, or change where it leads")
 	e.Field = "route.listener"
 	return e
 }
@@ -123,7 +158,7 @@ func (g *Registry) checkServiceEndpoint(ctx context.Context, e domain.Endpoint, 
 	if slices.ContainsFunc(all, func(r *pylonv1.Route) bool {
 		return r.GetUpstream().GetServiceEndpoint().GetEndpointId() == e.ID && g.onService(r, services)
 	}) {
-		return errSuperAdmin("set the address of an endpoint that a route on the address of a service or the sign-in provider leads to")
+		return errSuperAdmin("set the address of an endpoint that a route on the address of a service, the sign-in provider or Pylon itself leads to")
 	}
 	return nil
 }
