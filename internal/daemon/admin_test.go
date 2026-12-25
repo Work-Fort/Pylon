@@ -156,16 +156,16 @@ func TestAdmin_ServicesAndSettings(t *testing.T) {
 		f.call(t, "super", "POST", "/api/admin/services", body, http.StatusBadRequest)
 	}
 	f.call(t, "op", "GET", "/api/admin/services/"+id, "", http.StatusOK)
-	f.call(t, "op", "PUT", "/api/admin/services/"+id, `{"name":"a2","url":"https://a.example.com"}`, http.StatusOK)
+	f.call(t, "super", "PUT", "/api/admin/services/"+id, `{"name":"a2","url":"https://a.example.com"}`, http.StatusOK)
 	f.registry.Poll(context.Background())
 	if got := f.registry.Services(); len(got) != 1 || got[0].Name != "a2" {
 		t.Fatalf("registry = %+v, want a2", got)
 	}
-	f.call(t, "op", "DELETE", "/api/admin/services/"+id, "", http.StatusNoContent)
+	f.call(t, "super", "DELETE", "/api/admin/services/"+id, "", http.StatusNoContent)
 	if got := f.registry.Services(); len(got) != 0 {
 		t.Fatalf("registry = %+v after delete, want empty", got)
 	}
-	f.call(t, "op", "DELETE", "/api/admin/services/"+id, "", http.StatusNotFound)
+	f.call(t, "super", "DELETE", "/api/admin/services/"+id, "", http.StatusNotFound)
 
 	for _, body := range []string{`{"poll_interval":"0s"}`, `{"poll_interval":"-1s"}`, `{"probe_timeout":"soon"}`, `{"nope":1}`} {
 		f.call(t, "op", "PATCH", "/api/admin/settings", body, http.StatusBadRequest)
@@ -574,7 +574,7 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 	if len(got) != 2 || got[1]["name"] != "down" || got[1]["label"] != "Down" || got[1]["connected"] != false {
 		t.Fatalf("services after unreachable create = %v", got)
 	}
-	f.call(t, "op", "PUT", "/api/admin/services/"+down["id"].(string)+"?wait=true",
+	f.call(t, "super", "PUT", "/api/admin/services/"+down["id"].(string)+"?wait=true",
 		`{"name":"down2","url":"https://down.example.com"}`, http.StatusOK)
 	if got = f.services(t); len(got) != 2 || got[1]["name"] != "down2" || got[1]["connected"] != false {
 		t.Fatalf("services after unreachable update = %v", got)
@@ -649,39 +649,40 @@ func TestAdmin_ServiceCommandsPath(t *testing.T) {
 	}
 }
 
-// Clients send users' tokens to the addresses of services, so only super admins
-// decide them.
-func TestAdmin_ServiceAddressesNeedSuperAdmin(t *testing.T) {
+// Clients send users' tokens to services, so only super admins decide where one
+// lives and what it is called.
+func TestAdmin_ServicesNeedSuperAdmin(t *testing.T) {
 	f := newAdminFixture(t, root)
 	const path = "/api/admin/services"
-	const stored = `"url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/healthz"`
+	const stored = `"name":"a","url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/healthz"`
 
-	f.call(t, "op", "POST", path, `{"name":"a",`+stored+`}`, http.StatusForbidden)
-	id := f.call(t, "super", "POST", path, `{"name":"a",`+stored+`}`, http.StatusCreated)["id"].(string)
+	f.call(t, "op", "POST", path, `{`+stored+`}`, http.StatusForbidden)
+	id := f.call(t, "super", "POST", path, `{`+stored+`}`, http.StatusCreated)["id"].(string)
 
-	for _, addresses := range []string{
-		`"url":"https://evil.example.com","probe_url":"http://a:8080","health_path":"/healthz"`,
-		`"url":"https://a.example.com:8443","probe_url":"http://a:8080","health_path":"/healthz"`,
-		`"url":"https://a.example.com","probe_url":"http://evil:8080","health_path":"/healthz"`,
-		`"url":"https://a.example.com"`,
-		`"url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/evil"`,
+	for _, change := range [][2]string{
+		{`"name":"a"`, `"name":"auth"`},
+		{`https://a.example.com`, `https://evil.example.com`},
+		{`https://a.example.com`, `https://a.example.com:8443`},
+		{`http://a:8080`, `http://evil:8080`},
+		{`http://a:8080`, ``},
+		{`/healthz`, `/evil`},
 	} {
-		f.call(t, "op", "PUT", path+"/"+id, `{"name":"changed",`+addresses+`}`, http.StatusForbidden)
-		got := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
-		if got["name"] != "a" || got["url"] != "https://a.example.com" || got["probe_url"] != "http://a:8080" || got["health_path"] != "/healthz" {
-			t.Fatalf("after a refused update with %s: %v", addresses, got)
+		body := `{"label":"changed",` + strings.Replace(stored, change[0], change[1], 1) + `}`
+		f.call(t, "op", "PUT", path+"/"+id, body, http.StatusForbidden)
+		if got := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK); got["label"] != nil {
+			t.Fatalf("a refused update wrote %v", got)
 		}
+		f.call(t, "super", "PUT", path+"/"+id, body, http.StatusOK)
+		f.call(t, "super", "PUT", path+"/"+id, `{`+stored+`}`, http.StatusOK)
 	}
 
-	got := f.call(t, "op", "PUT", path+"/"+id,
-		`{"name":"b","label":"B","route":"/b","display":"hidden","commands_path":"/commands",`+stored+`}`, http.StatusOK)
-	if got["name"] != "b" || got["label"] != "B" || got["health_path"] != "/healthz" {
+	got := f.call(t, "op", "PUT", path+"/"+id, `{"label":"B","route":"/b","display":"hidden","commands_path":"/commands",`+stored+`}`, http.StatusOK)
+	if got["label"] != "B" || got["route"] != "/b" || got["display"] != "hidden" || got["commands_path"] != "/commands" {
 		t.Fatalf("operator's update = %v", got)
 	}
 	f.call(t, "op", "PUT", path+"/unknown", `{`+stored+`}`, http.StatusNotFound)
 
-	got = f.call(t, "super", "PUT", path+"/"+id, `{"name":"b","url":"https://b.example.com","probe_url":"http://b:8080"}`, http.StatusOK)
-	if got["url"] != "https://b.example.com" || got["probe_url"] != "http://b:8080" {
-		t.Fatalf("super admin's update = %v", got)
-	}
+	f.call(t, "op", "DELETE", path+"/"+id, "", http.StatusForbidden)
+	f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
+	f.call(t, "super", "DELETE", path+"/"+id, "", http.StatusNoContent)
 }

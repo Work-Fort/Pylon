@@ -214,8 +214,6 @@ func TestEndpointAPI(t *testing.T) {
 
 	// Operators own the entries they register themselves.
 	byHand := strings.Replace(strings.Replace(nexusEntry, `"nexus"`, `"operator"`, 1), `"prj"`, `"other"`, 1)
-	f.refused("op", "POST", endpointsPath, byHand, 403, "forbidden") // the role ui adds a service
-	byHand = strings.Replace(byHand, `["ui"]`, `["api"]`, 1)
 	f.call("op", "POST", endpointsPath, byHand, 201, &created)
 	for as, want := range map[string]int{"op": 2, "alice": 1, "bob": 1, "cert:node-1": 1, "cert:ci": 0} {
 		var list pylonv1.ListEndpointsResponse
@@ -271,15 +269,13 @@ func TestServiceRoutesNeedSuperAdmin(t *testing.T) {
 	// Both endpoint APIs, each with its own errors.
 	entry := `{"endpoint":{"protocol":"ROUTE_PROTOCOL_HTTP","address":{"host":"192.0.2.66","port":1},"state":"ENDPOINT_STATE_AVAILABLE"},"base_revision":1}`
 	f.refused("op", "PATCH", endpointsPath+"/ep_flow", entry, 403, "forbidden")
-	f.refused("op", "DELETE", endpointsPath+"/ep_flow", "", 403, "forbidden")
+	f.call("super", "PATCH", endpointsPath+"/ep_flow", entry, 200, nil)
+	f.call("op", "DELETE", endpointsPath+"/ep_flow", "", 200, nil)
 	var e pylonv1.AdminError
-	f.call("op", "DELETE", older+"/ep_flow", "", 403, &e)
+	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://192.0.2.66:1"}`, 403, &e)
 	if !strings.Contains(e.GetError(), "super admin") {
 		t.Errorf("older API: %v", &e)
 	}
-	f.call("super", "PATCH", endpointsPath+"/ep_flow", entry, 200, nil)
-	f.call("super", "DELETE", endpointsPath+"/ep_flow", "", 200, nil)
-	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://192.0.2.66:1"}`, 403, nil)
 	f.call("super", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
 }
 
@@ -443,7 +439,7 @@ func TestDiscoveryOfHostedServices(t *testing.T) {
 
 	// Operators can't edit the entry as a service, only turn the endpoint off.
 	f.call("op", "PUT", "/api/admin/services/"+wiki, `{"url":"http://192.0.2.99"}`, 404, nil)
-	f.call("op", "DELETE", "/api/admin/services/"+wiki, "", 404, nil)
+	f.call("super", "DELETE", "/api/admin/services/"+wiki, "", 404, nil)
 	f.call("op", "PUT", endpointsPath+"/"+wiki+"/disabled", `{"disabled":true}`, 200, nil)
 	if s := list("alice")[wikiID]; s != nil {
 		t.Errorf("after disabling the endpoint: %v", s)

@@ -169,13 +169,14 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ### Routes on the addresses of services
 
-Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. That is a route with the host of a service's `url` or `probe_url`, whatever its port and path, or a TCP or UDP route on the port of one. Everyone else, operators and project members, gets 403 `forbidden` for:
+Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) counts as a service here. Everyone else, operators and project members, gets 403 `forbidden` for:
 
-- adding or enabling such a route
-- changing its listener, upstream or access, and moving a route onto or away from such an address
-- adding, changing, turning on or deleting an endpoint of source `operator` that such a route names
+- adding or enabling a route on the host of a service's `url` or `probe_url`, whatever its port and path, or moving a route there
+- adding or enabling a TCP route on the port of such a URL, unless its host is an IP address that the route doesn't listen on
+- changing the listener or upstream of such a route
+- giving an endpoint of source `operator` that such a route names a new address, also by adding a deleted ID again
 
-They can still rename, disable and delete these routes, and operators can turn the endpoints off. Endpoints that Nexus reports follow their VMs.
+They can still rename, disable and delete these routes, change their access, and stop or disable the endpoints. Endpoints that Nexus reports follow their VMs.
 
 ## Endpoints
 
@@ -186,7 +187,7 @@ They can still rename, disable and delete these routes, and operators can turn t
 | `POST /v1/endpoints` | source | `{"endpoint":{"source","source_ref","name","project_id","protocol","address":{"host","port"},"roles","state"}}`. 409 `endpoint_exists` if source, source_ref and name are taken. |
 | `GET /v1/endpoints?project_id=&source=&source_ref=&limit=&page_token=` | members, operators, source | Newest first. |
 | `GET /v1/endpoints/{id}` | members, operators, source | |
-| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. For source `operator`, some changes need `super_admin`, see below. |
+| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. Behind a route on the address of a service, a new address needs `super_admin`. |
 | `PUT /v1/endpoints/{id}/disabled` | operators | `{"disabled":true}`, for entries of any source. The source can't undo it. |
 | `DELETE /v1/endpoints/{id}` | source | Routes that name it stay. |
 
@@ -196,7 +197,7 @@ With `--nexus-urls`, every endpoint that a VM with a `project_id` declares gets 
 
 To have changes picked up at once, subscribe Nexus to `POST /v1/webhooks/nexus` on the mTLS listener for the `vm.*` events. Pylon checks the certificate and the Standard Webhooks signature, and then lists the VMs again; it stores nothing from the event itself. It answers 204, 403 for another certificate or a token, and 401 for a bad signature.
 
-An available HTTP or HTTPS endpoint with the role `ui` is also probed on `/ui/health` (without following redirects) and listed in `GET /api/services` with its `project_id`. Operators can't edit that entry, only disable the endpoint. Because this adds a service, only a `super_admin` can add an endpoint of source `operator` with the role `ui`, give one that role, or change the address of one that has it. Those behind a route on the address of a service are protected too (see *Routes on the addresses of services*).
+An available HTTP or HTTPS endpoint with the role `ui` is also probed on `/ui/health` (without following redirects) and listed in `GET /api/services` with its `project_id`. Operators can't edit that entry, only disable the endpoint.
 
 `/api/admin/endpoints` is the older API for endpoints of source `operator`, with `{"id","project_id","url"}` and an ID of the caller's choice. Its `DELETE` refuses with 409 while a route names the endpoint.
 

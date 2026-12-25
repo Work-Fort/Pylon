@@ -308,7 +308,12 @@ func TestAdmin_MTLSListener(t *testing.T) {
 	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/groups/agent-operations/members",
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusCreated)
 
-	// Operators can't decide where users' tokens go.
+	// Operators can't decide where users' tokens go. The issuer is on 127.0.0.1.
+	out := call(t, agent, "", "POST", secure+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":18080,`+
+		`"match":{"host":"127.0.0.1"}},"upstream":{"service_endpoint":{"endpoint_id":"ep"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, http.StatusForbidden)
+	if !strings.Contains(string(out), "super admin") {
+		t.Errorf("route on the host of the issuer: %s", out)
+	}
 	call(t, agent, "", "POST", secure+"/api/admin/services", svc, http.StatusForbidden)
 	call(t, http.DefaultClient, super, "POST", public+"/api/admin/services", svc, http.StatusCreated)
 	call(t, agent, "", "PATCH", secure+"/api/admin/settings", `{"fort_name":"via-mtls"}`, http.StatusOK)

@@ -41,6 +41,8 @@ type Registry struct {
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 	changed  func(context.Context)
+	// issuerURL is Config.IssuerURL.
+	issuerURL string
 
 	mu     sync.Mutex
 	status map[string]*pylonv1.RouteStatus // from the last apply
@@ -67,6 +69,9 @@ type Config struct {
 	EndpointsChanged func(context.Context)
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
+	// IssuerURL is the sign-in provider, whose address is protected like that
+	// of a service. Empty when Pylon itself signs users in.
+	IssuerURL string
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
 	// Certificates returns the certificate for the host of a route stored
@@ -122,15 +127,16 @@ func New(cfg Config) *Registry {
 		p.challenge, p.challengeAddrs = cfg.Issued.Challenge, cfg.ChallengeAddrs
 	}
 	return &Registry{
-		reserved: reserved,
-		issued:   cfg.Issued,
-		store:    cfg.Store,
-		binds:    cfg.Binds,
-		certs:    cfg.Certificates,
-		plane:    p,
-		changed:  cfg.EndpointsChanged,
-		now:      func() time.Time { return time.Now().UTC() },
-		status:   map[string]*pylonv1.RouteStatus{},
+		reserved:  reserved,
+		issued:    cfg.Issued,
+		store:     cfg.Store,
+		binds:     cfg.Binds,
+		certs:     cfg.Certificates,
+		plane:     p,
+		changed:   cfg.EndpointsChanged,
+		issuerURL: cfg.IssuerURL,
+		now:       func() time.Time { return time.Now().UTC() },
+		status:    map[string]*pylonv1.RouteStatus{},
 	}
 }
 

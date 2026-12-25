@@ -535,8 +535,8 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding a service or changing its `url`, `probe_url` or `health_path`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, adding services and changing their addresses, routes on those addresses, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, routes on their addresses and on the sign-in provider's, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -545,10 +545,10 @@ certificate callers have only the latter, so a `super_admin` must add an agent
 to `agent-operations` before it can manage services.
 
 Clients send users' tokens to the addresses of services, so only a `super_admin`
-decides where they lead. Anyone else gets `403` for adding a service, for a `PUT`
-that changes its `url`, `probe_url` or `health_path` (repeat the stored values
-exactly), for adding, enabling or changing a route on the address of a service or
-the endpoint behind it, and for adding an operator's endpoint with the role `ui`
+decides where they lead. Anyone else gets `403` for adding or deleting a service, for
+a `PUT` that changes its `name`, `url`, `probe_url` or `health_path` (repeat the
+stored values exactly), and for adding, enabling or redirecting a route on the
+address of a service or the sign-in provider
 (*Routes on the addresses of services* in the `pylon-daemon` skill).
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
@@ -585,8 +585,8 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `POST /api/admin/services` | 201 record (optional `?wait=true`); `super_admin` only |
 | `POST /api/admin/services/probe` | 200 probe result (see below) |
 | `GET /api/admin/services/{id}` | 200 record |
-| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `url`, `probe_url` or `health_path` needs `super_admin` |
-| `DELETE /api/admin/services/{id}` | 204 |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `name`, `url`, `probe_url` or `health_path` needs `super_admin` |
+| `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
