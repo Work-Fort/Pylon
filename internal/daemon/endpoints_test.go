@@ -73,7 +73,7 @@ func newHostedFixture(t *testing.T) hostedFixture {
 	if _, err := store.Seed(ctx, domain.Seed{
 		Services: []domain.ServiceRecord{{URL: "http://flow:1", Name: "flow"}},
 		Settings: domain.Settings{PollInterval: "1h", ProbeTimeout: "1s"},
-		Grants:   []domain.Grant{{PrincipalType: "group", Principal: "agent-operations", Role: "operator"}},
+		Grants:   []domain.Grant{{PrincipalType: "group", Principal: "agent-operations", Role: "operator"}, {PrincipalType: "user", Principal: "root", Role: "super_admin"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +94,7 @@ func newHostedFixture(t *testing.T) hostedFixture {
 			"alice":  {Subject: "1", Username: "alice"},
 			"bob":    {Subject: "2", Username: "bob"},
 			"op":     {Subject: "3", Username: "oscar", Groups: []string{"agent-operations"}},
+			"super":  {Subject: "5", Username: "root"},
 			"node-1": {Subject: "4", Username: "node-1"}, // a person with the name of a node
 		},
 	}
@@ -230,6 +231,52 @@ func TestEndpointAPI(t *testing.T) {
 	f.call("op", "DELETE", endpointsPath+"/"+created.GetEndpoint().GetEndpointId(), "", 200, &pylonv1.DeleteEndpointResponse{})
 	f.call("cert:node-1", "DELETE", path, "", 200, &pylonv1.DeleteEndpointResponse{})
 	f.refused("cert:node-1", "GET", path, "", 404, "not_found")
+}
+
+// The catalog has a service at http://flow:1.
+func TestServiceRoutesNeedSuperAdmin(t *testing.T) {
+	f := newHostedFixture(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	const older = "/api/admin/endpoints"
+	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
+	route := func(path, endpoint string) string {
+		return fmt.Sprintf(`{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":%d,"match":{"host":"flow","path_prefix":%q}},`+
+			`"upstream":{"service_endpoint":{"endpoint_id":%q}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}},"base_revision":1}`, port, path, endpoint)
+	}
+	create := func(path string) string { return strings.Replace(route(path, "ep_flow"), `,"base_revision":1`, "", 1) }
+
+	refused := func(as, method, path, body string) {
+		t.Helper()
+		var e pylonv1.RouteError
+		f.call(as, method, path, body, 403, &e)
+		if e.GetCode() != "forbidden" || !strings.Contains(e.GetMessage(), "super admin") {
+			t.Errorf("%s %s as %s: %v", method, path, as, &e)
+		}
+	}
+	refused("op", "POST", "/v1/routes", create("/"))
+	var created pylonv1.CreateRouteResponse
+	f.call("super", "POST", "/v1/routes", create("/"), 201, &created)
+	for _, as := range []string{"op", "alice"} { // alice is a member of the project
+		refused(as, "POST", "/v1/routes", create("/api"))
+		refused(as, "PATCH", "/v1/routes/"+created.GetRoute().GetId(), route("/api", "ep_flow"))
+	}
+
+	// Both endpoint APIs, each with its own errors.
+	entry := `{"endpoint":{"protocol":"ROUTE_PROTOCOL_HTTP","address":{"host":"192.0.2.66","port":1},"state":"ENDPOINT_STATE_AVAILABLE"},"base_revision":1}`
+	f.refused("op", "PATCH", endpointsPath+"/ep_flow", entry, 403, "forbidden")
+	f.call("super", "PATCH", endpointsPath+"/ep_flow", entry, 200, nil)
+	f.call("op", "DELETE", endpointsPath+"/ep_flow", "", 200, nil)
+	var e pylonv1.AdminError
+	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://192.0.2.66:1"}`, 403, &e)
+	if !strings.Contains(e.GetError(), "super admin") {
+		t.Errorf("older API: %v", &e)
+	}
+	f.call("super", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
 }
 
 func TestVMEventWebhook(t *testing.T) {
@@ -392,7 +439,7 @@ func TestDiscoveryOfHostedServices(t *testing.T) {
 
 	// Operators can't edit the entry as a service, only turn the endpoint off.
 	f.call("op", "PUT", "/api/admin/services/"+wiki, `{"url":"http://192.0.2.99"}`, 404, nil)
-	f.call("op", "DELETE", "/api/admin/services/"+wiki, "", 404, nil)
+	f.call("super", "DELETE", "/api/admin/services/"+wiki, "", 404, nil)
 	f.call("op", "PUT", endpointsPath+"/"+wiki+"/disabled", `{"disabled":true}`, 200, nil)
 	if s := list("alice")[wikiID]; s != nil {
 		t.Errorf("after disabling the endpoint: %v", s)

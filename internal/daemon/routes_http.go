@@ -32,8 +32,9 @@ var endpointID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // change network policies, host name grants and certificate settings. An
 // endpoint is changed only by its source, which is the operators for those
 // registered by hand; operators also turn any endpoint off. Setting open access
-// needs super_admin, the explicit grant the contract asks for, and so does
-// loosening the rules for host names and certificates.
+// needs super_admin, the explicit grant the contract asks for, and so do
+// loosening the rules for host names and certificates, and deciding where a
+// route on the address of a service leads.
 func (a *Admin) registerRoutes(mux *http.ServeMux, cfg ServerConfig) {
 	h := &routeAPI{admin: a, reg: cfg.Routes, projects: cfg.Projects, sources: cfg.Sources}
 

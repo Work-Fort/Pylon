@@ -31,7 +31,7 @@ func TestAdminWireContract_Services(t *testing.T) {
 	}
 
 	var created, stored pylonv1.ServiceRecord
-	f.read(t, "op", "POST", path, `{"name":"a","url":"https://a.example.com","probe_url":"http://a:1","health_path":"/h","label":"A","route":"/a","display":"nav","commands_path":"/c"}`, http.StatusCreated, &created)
+	f.read(t, "super", "POST", path, `{"name":"a","url":"https://a.example.com","probe_url":"http://a:1","health_path":"/h","label":"A","route":"/a","display":"nav","commands_path":"/c"}`, http.StatusCreated, &created)
 	want := &pylonv1.ServiceRecord{
 		Id: created.GetId(), Name: "a", Url: "https://a.example.com", ProbeUrl: "http://a:1", HealthPath: "/h",
 		Label: "A", Route: "/a", Display: "nav", CommandsPath: "/c",
@@ -47,7 +47,7 @@ func TestAdminWireContract_Services(t *testing.T) {
 
 	// PUT replaces every field, so the ones left out become empty.
 	var updated pylonv1.ServiceRecord
-	f.read(t, "op", "PUT", path+"/"+created.GetId(), `{"url":"https://a.example.com"}`, http.StatusOK, &updated)
+	f.read(t, "super", "PUT", path+"/"+created.GetId(), `{"url":"https://a.example.com"}`, http.StatusOK, &updated)
 	if updated.GetName() != "" || updated.GetProbeUrl() != "" || updated.GetUrl() != "https://a.example.com" {
 		t.Errorf("updated = %v", &updated)
 	}

@@ -130,6 +130,10 @@ type Store interface {
 type RouteStore interface {
 	HostNameStore
 
+	// ListServices returns the service catalog, whose addresses only super
+	// admins may route.
+	ListServices(ctx context.Context) ([]ServiceRecord, error)
+
 	// ListRoutes returns every route, newest first.
 	ListRoutes(ctx context.Context) ([]RouteRecord, error)
 	// GetRoute returns ErrNotFound for an unknown ID.

@@ -23,11 +23,11 @@ func (a *Admin) register(mux *http.ServeMux) {
 	super := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleSuperAdmin, h) }
 
 	mux.HandleFunc("GET /api/admin/services", operator(a.listServices))
-	mux.HandleFunc("POST /api/admin/services", operator(a.createService))
+	mux.HandleFunc("POST /api/admin/services", super(a.createService))
 	mux.HandleFunc("POST /api/admin/services/probe", operator(a.probeService))
 	mux.HandleFunc("GET /api/admin/services/{id}", operator(a.getService))
 	mux.HandleFunc("PUT /api/admin/services/{id}", operator(a.updateService))
-	mux.HandleFunc("DELETE /api/admin/services/{id}", operator(a.deleteService))
+	mux.HandleFunc("DELETE /api/admin/services/{id}", super(a.deleteService))
 
 	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
 	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
@@ -218,6 +218,18 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusCreated, protoService(svc))
 }
 
+// errServiceIdentity refuses operators a change of where a service lives or what
+// it is called: clients send users' tokens there.
+var errServiceIdentity = errors.New("only a super admin can change the name, url, probe_url or health_path of a service")
+
+// sameService reports whether a and b have the same addresses and name. The
+// answer at the health path names the service too.
+func sameService(a, b domain.ServiceRecord) bool {
+	return a.Name == b.Name && a.URL == b.URL && a.ProbeURL == b.ProbeURL && a.HealthPath == b.HealthPath
+}
+
+// updateService replaces a service. Only super admins may change what
+// sameService compares.
 func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	wait, ok := parseWait(w, r)
 	if !ok {
@@ -227,11 +239,29 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	claims, _ := ClaimsFromContext(r.Context())
+	role, err := a.role(r.Context(), claims)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
 	svc.ID = r.PathValue("id")
-	err := a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() (err error) {
+	err = a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() error {
+		// Under the write lock, so that the stored addresses are current.
+		stored, err := a.store.GetService(r.Context(), svc.ID)
+		if err != nil {
+			return err
+		}
+		if role < domain.RoleSuperAdmin && !sameService(svc, stored) {
+			return errServiceIdentity
+		}
 		svc, err = a.store.UpdateService(r.Context(), svc)
 		return err
 	})
+	if errors.Is(err, errServiceIdentity) {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err)
 		return

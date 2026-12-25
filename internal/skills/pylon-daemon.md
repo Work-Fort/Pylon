@@ -167,6 +167,17 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 `access.required_role_id` on an `authenticated` route asks for a Hive role on top of the project: callers without it get 403. **Hive can't tell Pylon yet which roles a person holds, so for now everybody gets 403 on such a route.** It is refused with any other access mode. `admin_only` in a service's manifest protects nothing; it only hides the menu entry.
 
+### Routes on the addresses of services
+
+Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) counts as a service here. Everyone else, operators and project members, gets 403 `forbidden` for:
+
+- adding or enabling a route on the host of a service's `url` or `probe_url`, whatever its port and path, or moving a route there
+- adding or enabling a TCP route on the port of such a URL, unless its host is an IP address that the route doesn't listen on
+- changing the listener or upstream of such a route
+- giving an endpoint of source `operator` that such a route names a new address, also by adding a deleted ID again
+
+They can still rename, disable and delete these routes, change their access, and stop or disable the endpoints. Endpoints that Nexus reports follow their VMs.
+
 ## Endpoints
 
 `/v1/endpoints` implements `pylon.v1` endpoint.proto: the running services that routes may name, each for one project. An entry belongs to its `source`, and only that source creates, updates and deletes it: operators for `operator`, and the certificates of `--nexus-identities` for `nexus`. Members of a project see its entries; to others they are 404 `not_found`.
@@ -176,7 +187,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 | `POST /v1/endpoints` | source | `{"endpoint":{"source","source_ref","name","project_id","protocol","address":{"host","port"},"roles","state"}}`. 409 `endpoint_exists` if source, source_ref and name are taken. |
 | `GET /v1/endpoints?project_id=&source=&source_ref=&limit=&page_token=` | members, operators, source | Newest first. |
 | `GET /v1/endpoints/{id}` | members, operators, source | |
-| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. |
+| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. Behind a route on the address of a service, a new address needs `super_admin`. |
 | `PUT /v1/endpoints/{id}/disabled` | operators | `{"disabled":true}`, for entries of any source. The source can't undo it. |
 | `DELETE /v1/endpoints/{id}` | source | Routes that name it stay. |
 

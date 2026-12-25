@@ -946,6 +946,7 @@ func run(opts runOptions) error {
 		Validator: auth.validator,
 		Projects:  projects,
 		Tickets:   tickets,
+		IssuerURL: opts.oidcIssuer, // empty with --local-auth
 
 		Certificates:   routes.CertDir(opts.routeCertDir),
 		ChallengeAddrs: challenges,

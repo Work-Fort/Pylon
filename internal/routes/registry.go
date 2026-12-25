@@ -41,6 +41,8 @@ type Registry struct {
 	// reserved holds Pylon's own listen ports (API, mTLS, metrics).
 	reserved map[uint32]bool
 	changed  func(context.Context)
+	// issuerURL is Config.IssuerURL.
+	issuerURL string
 
 	mu     sync.Mutex
 	status map[string]*pylonv1.RouteStatus // from the last apply
@@ -67,6 +69,9 @@ type Config struct {
 	EndpointsChanged func(context.Context)
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
+	// IssuerURL is the sign-in provider, whose address is protected like that
+	// of a service. Empty when Pylon itself signs users in.
+	IssuerURL string
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
 	// Certificates returns the certificate for the host of a route stored
@@ -94,7 +99,8 @@ type Caller struct {
 	// Open is the grant that open access needs.
 	Open bool
 	// SuperAdmin may loosen what keeps host names from public certificates and
-	// projects from each other's names.
+	// projects from each other's names, and decide where routes on the
+	// addresses of services lead.
 	SuperAdmin bool
 	// Source is the endpoint source the caller's identity stands for, if any.
 	// Operators stand for domain.SourceOperator without it.
@@ -121,15 +127,16 @@ func New(cfg Config) *Registry {
 		p.challenge, p.challengeAddrs = cfg.Issued.Challenge, cfg.ChallengeAddrs
 	}
 	return &Registry{
-		reserved: reserved,
-		issued:   cfg.Issued,
-		store:    cfg.Store,
-		binds:    cfg.Binds,
-		certs:    cfg.Certificates,
-		plane:    p,
-		changed:  cfg.EndpointsChanged,
-		now:      func() time.Time { return time.Now().UTC() },
-		status:   map[string]*pylonv1.RouteStatus{},
+		reserved:  reserved,
+		issued:    cfg.Issued,
+		store:     cfg.Store,
+		binds:     cfg.Binds,
+		certs:     cfg.Certificates,
+		plane:     p,
+		changed:   cfg.EndpointsChanged,
+		issuerURL: cfg.IssuerURL,
+		now:       func() time.Time { return time.Now().UTC() },
+		status:    map[string]*pylonv1.RouteStatus{},
 	}
 }
 
@@ -414,6 +421,9 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	}
 	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
+	}
+	if err := g.checkService(ctx, cur, r, c); err != nil {
+		return err
 	}
 	if servesAlike(cur, r) {
 		if disabledRoute(cur) && !disabledRoute(r) {
