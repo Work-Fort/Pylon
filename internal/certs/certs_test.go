@@ -178,7 +178,7 @@ func (f *fixture) start() {
 	f.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	f.issuer = f.manager()
-	cfg := routes.Config{Store: f.store, Issued: f.issuer}
+	cfg := routes.Config{PublicURL: "https://pylon.test", Store: f.store, Issued: f.issuer}
 	if !f.noChallenges {
 		cfg.ChallengeAddrs = []string{f.ca.challengeAddr()}
 	}

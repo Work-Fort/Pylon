@@ -162,7 +162,7 @@ func newBundleFixture(t *testing.T) (*ticketFixture, *mockCombine) {
 	if f.tickets, err = NewTickets(TicketConfig{Domain: appDomain, Store: store, Access: BuildAccess{Apps: c}, Files: c, Now: f.clock.now}); err != nil {
 		t.Fatal(err)
 	}
-	f.g = New(Config{Store: store, Tickets: f.tickets, Projects: f.team})
+	f.g = New(Config{PublicURL: ownURL, Store: store, Tickets: f.tickets, Projects: f.team})
 	t.Cleanup(f.g.Close)
 	r := ticketRoute(f.port, bundleHost)
 	r.Upstream = &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: buildA}}}

@@ -4,6 +4,7 @@ package e2e
 import (
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,13 @@ func TestAppOriginDomainRefusedAtStartup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
-				harness.WithServices([]string{"https://app.fort.example"}),
-				harness.WithArgs(tc.flag, tc.domain, "--log-stderr", "--log-level", "warn"))
+			// Without public_url, Pylon doesn't take the domain at all.
+			db := filepath.Join(t.TempDir(), "pylon.db")
+			first := startDaemon(t, harness.WithServices([]string{"https://app.fort.example"}),
+				harness.WithArgs("--db-path", db, "--bootstrap-admin", "root", tc.flag, tc.domain))
+			setPublicURL(t, first, "https://pylon.example")
+			first.StopFatal(t)
+			d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", harness.WithArgs("--db-path", db, tc.flag, tc.domain, "--log-stderr", "--log-level", "warn"))
 			if err == nil {
 				d.StopFatal(t)
 				t.Fatal("daemon started")
@@ -59,13 +64,15 @@ func TestLaunchOffByDefault(t *testing.T) {
 
 func TestLaunchWithCombineDown(t *testing.T) {
 	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0", harness.WithArgs("--bootstrap-admin", "root",
-		"--app-origin-domain", "apps.example", "--combine-url", "https://127.0.0.1:1", "--combine-cert", "none.crt", "--combine-key", "none.key"))
+		"--combine-url", "https://127.0.0.1:1", "--combine-cert", "none.crt", "--combine-key", "none.key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.StopFatal(t)
 	hc := &http.Client{Timeout: 10 * time.Second}
 	base := "http://" + d.Addr()
+	call(t, hc, d.SignJWT("1", "root", "Root"), "PATCH", base+"/api/admin/settings",
+		`{"public_url":"https://pylon.fort.example","app_domain":"apps.example"}`, http.StatusOK)
 	root, alice := d.SignJWT("1", "root", "Root"), d.SignJWT("2", "alice", "Alice")
 	_, port, _ := net.SplitHostPort(freeAddr(t))
 	digest := strings.Repeat("a", 64)

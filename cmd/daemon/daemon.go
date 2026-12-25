@@ -359,6 +359,9 @@ type startSettings struct {
 	given  []flagSetting // by flags
 	// imports are the settings of flags that the database takes.
 	imports map[domain.SettingName]string
+	// heldDomain is the flag of an app domain that can't be imported yet,
+	// because Pylon doesn't know its own address.
+	heldDomain string
 }
 
 // readSettings works out the settings to start with. It changes nothing.
@@ -390,7 +393,11 @@ func readSettings(ctx context.Context, store domain.SettingsStore, opts runOptio
 	addresses := config.ParseCSV(opts.routeAddrs)
 	give(domain.SettingRoutePrivateAddresses, "route-private-addrs", len(addresses) > 0,
 		func() { s.RoutePrivateAddresses = addresses })
-	give(domain.SettingAppDomain, opts.appOriginFlag, opts.appOriginDomain != "",
+	hasDomain := opts.appOriginDomain != ""
+	if hasDomain && !set[domain.SettingAppDomain] && s.PublicURL == "" && !opts.localAuth {
+		s.heldDomain, hasDomain = opts.appOriginFlag, false
+	}
+	give(domain.SettingAppDomain, opts.appOriginFlag, hasDomain,
 		func() { s.AppDomain = opts.appOriginDomain })
 	return s, nil
 }
@@ -413,7 +420,18 @@ func importSettings(ctx context.Context, store domain.SettingsStore, s startSett
 		}
 		log.Warn("--"+g.flag+" "+what+"; change "+string(g.name)+" with PATCH /api/admin/settings or pylon settings set", "setting", g.name)
 	}
+	if s.heldDomain != "" {
+		log.Warn("--"+s.heldDomain+" is deprecated and not imported, because public_url is empty; set public_url and then app_domain with PATCH /api/admin/settings or pylon settings set", "setting", domain.SettingAppDomain)
+	}
 	return nil
+}
+
+// warnNoPublicURL says at every start what is off while Pylon doesn't know its
+// own address.
+func warnNoPublicURL(s domain.Settings, opts runOptions) {
+	if s.PublicURL == "" && !opts.localAuth {
+		log.Warn("public_url is empty, so Pylon can't protect its own address: until a super admin sets it with PATCH /api/admin/settings or pylon settings set, only super admins can add or enable routes, and app_domain can't be set")
+	}
 }
 
 // noAppDomain says why this Pylon can't have an app domain, or "".
@@ -437,7 +455,7 @@ func startAppDomain(ctx context.Context, store domain.ServiceStore, services []c
 	if s.seeded {
 		services = nil // ignored
 	}
-	err := checkAppOrigins(ctx, store, services, s.AppDomain, false, issuerURL)
+	err := checkAppOrigins(ctx, store, services, s.AppDomain, false, issuerURL, s.PublicURL)
 	if reason := noAppDomain(opts); err == nil && reason != "" {
 		err = fmt.Errorf("app_domain %q can't be used: %s", s.AppDomain, reason)
 	}
@@ -670,13 +688,12 @@ func ownPorts(opts runOptions) []uint32 {
 }
 
 // checkAppOrigins checks the origins of apps, if there are any, against every
-// URL the fort is configured with: the issuer, the stored services and the given
-// startup services.
-func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain string, local bool, issuerURL string) error {
+// URL the fort is configured with: the given ones, such as the issuer, and those
+// of the stored services and the given startup services.
+func checkAppOrigins(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, originDomain string, local bool, urls ...string) error {
 	if originDomain == "" && !local {
 		return nil
 	}
-	urls := []string{issuerURL}
 	for _, svc := range services {
 		urls = append(urls, svc.URL, svc.ProbeURL)
 	}
@@ -903,6 +920,7 @@ func run(opts runOptions) error {
 	if err := importSettings(daemonCtx, store, settings); err != nil {
 		return err
 	}
+	warnNoPublicURL(settings.Settings, opts)
 
 	if err := importBootstrapAdmins(daemonCtx, store, bootstrap, len(auth.admins) > 0); err != nil {
 		return err
@@ -914,6 +932,7 @@ func run(opts runOptions) error {
 	registry.SetProbeObserver(metrics)
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
 	admin.IssuerURL, admin.NoAppDomain = auth.discovery.IssuerURL, noAppDomain(opts)
+	admin.LocalAuth = opts.localAuth
 	if opts.localAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.
 		admin.CheckServiceURLs = checkLocalURLs
@@ -947,6 +966,8 @@ func run(opts runOptions) error {
 		Projects:  projects,
 		Tickets:   tickets,
 		IssuerURL: opts.oidcIssuer, // empty with --local-auth
+		PublicURL: settings.PublicURL,
+		LocalAuth: opts.localAuth,
 
 		Certificates:   routes.CertDir(opts.routeCertDir),
 		ChallengeAddrs: challenges,

@@ -41,22 +41,37 @@ type settingsAPI struct {
 	admin   *daemon.Admin
 	reg     *routes.Registry
 	members projectMembers // of the projects of routes
+	close   func()         // for good
 }
 
 // newSettingsAPI serves routes to one endpoint, ep, of project prj.
 func newSettingsAPI(t *testing.T) *settingsAPI {
 	t.Helper()
+	return newSettingsAPIAt(t, filepath.Join(t.TempDir(), "p.db"))
+}
+
+// newSettingsAPIAt also starts on a database that an earlier one left at path.
+func newSettingsAPIAt(t *testing.T, path string) *settingsAPI {
+	t.Helper()
 	ctx := context.Background()
-	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
+	store, err := sqlite.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if _, err := store.Seed(ctx, domain.Seed{
+	seeded, err := store.Seed(ctx, domain.Seed{
 		Services: []domain.ServiceRecord{{URL: "https://wiki.fort.example"}},
-		Settings: domain.Settings{PollInterval: "1h", ProbeTimeout: "1s"},
-		Grants:   []domain.Grant{{PrincipalType: "group", Principal: "agent-operations", Role: "operator"}},
-	}); err != nil {
+		Settings: domain.Settings{PollInterval: "1h", ProbeTimeout: "1s", PublicURL: "https://pylon.example"},
+		Grants: []domain.Grant{
+			{PrincipalType: "group", Principal: "agent-operations", Role: "operator"},
+			{PrincipalType: "user", Principal: "root", Role: "super_admin"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := store.GetSettings(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	registry := daemon.NewRegistry(&fakeProber{}, nil)
@@ -65,17 +80,26 @@ func newSettingsAPI(t *testing.T) *settingsAPI {
 	if err := admin.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	tickets, err := routes.NewTickets(routes.TicketConfig{Store: store, Access: anyApp{}, Files: anyApp{}})
+	tickets, err := routes.NewTickets(routes.TicketConfig{Domain: settings.AppDomain, Store: store, Access: anyApp{}, Files: anyApp{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	members := projectMembers{}
-	reg := routes.New(routes.Config{Store: store, Tickets: tickets, Projects: members})
+	reg := routes.New(routes.Config{
+		Store: store, Tickets: tickets, Projects: members, PublicURL: settings.PublicURL, EndpointsChanged: admin.EndpointsChanged,
+	})
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(reg.Close)
 	admin.Reconfigure = reg.Reconfigure
 	srv, err := daemon.NewServer(daemon.ServerConfig{
 		Registry: registry, Admin: admin, Routes: reg,
-		Validator: tokens{"op": {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}, AuthMethod: domain.AuthOIDC}},
+		Validator: tokens{
+			"root":   {Subject: "1", Username: "root", AuthMethod: domain.AuthOIDC},
+			"op":     {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}, AuthMethod: domain.AuthOIDC},
+			"member": {Subject: "3", Username: "mia", AuthMethod: domain.AuthOIDC},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -83,18 +107,28 @@ func newSettingsAPI(t *testing.T) *settingsAPI {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "app") }))
 	t.Cleanup(up.Close)
 	a := &settingsAPI{t: t, handler: srv.Handler, admin: admin, reg: reg, members: members}
+	a.close = func() { reg.Close(); store.Close() }
+	if !seeded {
+		return a
+	}
 	a.call("POST", "/api/admin/endpoints", `{"id":"ep","project_id":"prj","url":"`+up.URL+`"}`, http.StatusCreated, nil)
 	return a
 }
 
+// call calls as an operator.
 func (a *settingsAPI) call(method, path, body string, want int, out proto.Message) string {
 	a.t.Helper()
+	return a.callAs("op", method, path, body, want, out)
+}
+
+func (a *settingsAPI) callAs(token, method, path, body string, want int, out proto.Message) string {
+	a.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer op")
+	req.Header.Set("Authorization", "Bearer "+token)
 	rr := httptest.NewRecorder()
 	a.handler.ServeHTTP(rr, req)
 	if rr.Code != want {
-		a.t.Fatalf("%s %s %s = %d, want %d; body: %s", method, path, body, rr.Code, want, rr.Body)
+		a.t.Fatalf("%s %s %s by %s = %d, want %d; body: %s", method, path, body, token, rr.Code, want, rr.Body)
 	}
 	if out != nil {
 		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), out); err != nil {
@@ -104,10 +138,11 @@ func (a *settingsAPI) call(method, path, body string, want int, out proto.Messag
 	return rr.Body.String()
 }
 
+// patch changes settings as a super admin.
 func (a *settingsAPI) patch(body string) *pylonv1.Settings {
 	a.t.Helper()
 	var s, stored pylonv1.Settings
-	a.call("PATCH", settingsPath, body, http.StatusOK, &s)
+	a.callAs("root", "PATCH", settingsPath, body, http.StatusOK, &s)
 	a.call("GET", settingsPath, "", http.StatusOK, &stored)
 	if !proto.Equal(&s, &stored) {
 		a.t.Fatalf("PATCH answered %v, GET %v", &s, &stored)
@@ -254,7 +289,7 @@ func TestSettingsPatchRefusedChangesNothing(t *testing.T) {
 		`{"fort_name":"new","nope":1}`:                                                              "invalid request body",
 		`{"fort_name":"new"}{}`:                                                                     "invalid request body",
 	} {
-		if got := a.call("PATCH", settingsPath, body, http.StatusBadRequest, nil); !strings.Contains(got, want) {
+		if got := a.callAs("root", "PATCH", settingsPath, body, http.StatusBadRequest, nil); !strings.Contains(got, want) {
 			t.Errorf("%s: %s, want %q", body, got, want)
 		}
 	}
@@ -265,7 +300,7 @@ func TestSettingsPatchRefusedChangesNothing(t *testing.T) {
 	}
 
 	a.admin.NoAppDomain = "there is no Combine"
-	if got := a.call("PATCH", settingsPath, `{"app_domain":"apps.test"}`, http.StatusBadRequest, nil); !strings.Contains(got, "there is no Combine") {
+	if got := a.callAs("root", "PATCH", settingsPath, `{"app_domain":"apps.test"}`, http.StatusBadRequest, nil); !strings.Contains(got, "there is no Combine") {
 		t.Errorf("refusal = %s", got)
 	}
 	a.patch(`{"app_domain":""}`)

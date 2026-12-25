@@ -40,6 +40,7 @@ func settingsStart(t *testing.T, path string, services []config.ServiceConfig, o
 	if err := importSettings(t.Context(), store, s); err != nil {
 		t.Fatal(err)
 	}
+	warnNoPublicURL(s.Settings, opts)
 	got, err := store.GetSettings(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +57,22 @@ func TestSettingFlagsAreImportedOnce(t *testing.T) {
 	settings := func(name, domainName string, addresses ...string) domain.Settings {
 		return domain.Settings{
 			FortName: name, AppDomain: domainName, RoutePrivateAddresses: append([]string{}, addresses...),
-			PollInterval: "10s", ProbeTimeout: "5s",
+			PollInterval: "10s", ProbeTimeout: "5s", PublicURL: "https://pylon.fort.example",
 		}
 	}
+	put := func(s domain.Settings, set ...domain.SettingName) {
+		t.Helper()
+		store, err := sqlite.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		if err := store.PutSettings(t.Context(), s, set...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settingsStart(t, path, nil, runOptions{})
+	put(settings("", ""))
 	check := func(step string, opts runOptions, want domain.Settings, warnings ...string) {
 		t.Helper()
 		got, logged := settingsStart(t, path, nil, opts)
@@ -87,17 +101,39 @@ func TestSettingFlagsAreImportedOnce(t *testing.T) {
 		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain : imported")
 
 	// A setting that was cleared through the API stays empty.
+	put(settings("", ""), domain.SettingFortName, domain.SettingRoutePrivateAddresses, domain.SettingAppDomain)
+	check("cleared", all, settings("", ""),
+		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain  and ignored")
+	check("flags gone", runOptions{}, settings("", ""))
+}
+
+// Without public_url, the app domain of a flag waits, and each start warns.
+func TestAppDomainFlagNeedsPublicURL(t *testing.T) {
+	const unknown, held = "can't protect its own address", "--app-origin-domain is deprecated and not imported"
+	path := filepath.Join(t.TempDir(), "pylon.db")
+	flag := runOptions{appOriginDomain: "apps.example", appOriginFlag: originFlag}
+	for range 2 {
+		if got, logged := settingsStart(t, path, nil, flag); got.AppDomain != "" || !strings.Contains(logged, held) || !strings.Contains(logged, unknown) {
+			t.Fatalf("without public_url: %+v, log %s", got, logged)
+		}
+	}
 	store, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutSettings(t.Context(), settings("", ""), domain.SettingFortName, domain.SettingRoutePrivateAddresses, domain.SettingAppDomain); err != nil {
+	if err := store.PutSettings(t.Context(), domain.Settings{PollInterval: "10s", ProbeTimeout: "5s", PublicURL: "https://fort.example"}); err != nil {
 		t.Fatal(err)
 	}
 	store.Close()
-	check("cleared", all, settings("", ""),
-		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain  and ignored")
-	check("flags gone", runOptions{}, settings("", ""))
+	if got, logged := settingsStart(t, path, nil, flag); got.AppDomain != "apps.example" || strings.Contains(logged, held) || strings.Contains(logged, unknown) {
+		t.Errorf("with public_url: %+v, log %s", got, logged)
+	}
+
+	// The user of a local install is the only one there is.
+	flag.localAuth = true
+	if got, logged := settingsStart(t, filepath.Join(t.TempDir(), "pylon.db"), nil, flag); got.AppDomain != "apps.example" || strings.Contains(logged, held) || strings.Contains(logged, unknown) {
+		t.Errorf("local install: %+v, log %s", got, logged)
+	}
 }
 
 func TestStartupServicesIgnoredWithWarning(t *testing.T) {
@@ -124,6 +160,7 @@ func TestStartAppDomain(t *testing.T) {
 	flag := map[domain.SettingName]string{domain.SettingAppDomain: originFlag}
 	for name, tc := range map[string]struct {
 		domain  string
+		public  string
 		seeded  bool
 		imports map[domain.SettingName]string
 		opts    runOptions
@@ -137,10 +174,11 @@ func TestStartAppDomain(t *testing.T) {
 		"flag without Combine":           {domain: "apps.example", imports: flag, err: "needs an access check"},
 		"stored":                         {domain: "apps.example", seeded: true, opts: combine, want: "apps.example"},
 		"stored, near the issuer":        {domain: "apps.login.example", seeded: true, opts: combine},
+		"flag near Pylon":                {domain: "apps.pylon.example", public: "https://fort.pylon.example", imports: flag, opts: combine, err: "same site"},
 		"stored, without Combine":        {domain: "apps.example", seeded: true},
 		"stored, with apps on localhost": {domain: "apps.example", seeded: true, opts: runOptions{localAppPort: 17000}},
 	} {
-		s := startSettings{Settings: domain.Settings{AppDomain: tc.domain}, seeded: tc.seeded, imports: tc.imports}
+		s := startSettings{Settings: domain.Settings{AppDomain: tc.domain, PublicURL: tc.public}, seeded: tc.seeded, imports: tc.imports}
 		got, err := startAppDomain(t.Context(), store, services, s, tc.opts, "https://id.login.example")
 		if got != tc.want || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: %q, %v; want %q, %q", name, got, err, tc.want, tc.err)

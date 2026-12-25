@@ -55,7 +55,7 @@ func TestBrowserCheckAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := routes.New(routes.Config{Store: store, Tickets: tickets})
+	reg := routes.New(routes.Config{PublicURL: "https://pylon.test", Store: store, Tickets: tickets})
 	t.Cleanup(reg.Close)
 	h := launchHandler(t, daemon.ServerConfig{
 		Registry: daemon.NewRegistry(&fakeProber{}, nil),

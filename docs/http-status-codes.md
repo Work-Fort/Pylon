@@ -549,6 +549,7 @@ without a restart.
 | `poll_interval`, `probe_timeout` | none: the flags only seed an empty database |
 | `route_private_addresses` | `--route-private-addrs` |
 | `app_domain` | `--app-origin-domain`, `--games-domain` |
+| `public_url` | none |
 
 At a start, the value of a deprecated flag is copied into the database only if
 that setting was never set there. After that the flag is ignored. Pylon logs one
@@ -557,6 +558,26 @@ warning for each such setting that is still given at startup.
 When `route_private_addresses` or `app_domain` changes, the stored routes are
 checked again. A route that no longer fits, such as one on an address that isn't
 approved any more, stops serving and becomes `failed` with the reason.
+
+`public_url` is where people and clients reach Pylon: an absolute `https` URL
+without path (not even `/`), query, fragment or credentials, such as
+`https://fort.example`; a port is allowed. Clients send users' tokens there, so
+Pylon protects its host on every port like that of a service (see
+[Roles](#roles)), and `app_domain` can't be on the same site.
+
+Only a `super_admin` can change `public_url` and `app_domain`. Operators can still
+send a `PATCH` that repeats the stored values. While `public_url` is empty, Pylon
+doesn't know its own address, so it logs a warning at every start and:
+
+- `app_domain` can't be set (`400`), and its deprecated flag isn't imported.
+- Only a `super_admin` can add or enable a route, or change its listener or
+  upstream (`403`). Others can still rename, disable and delete routes.
+- Stored routes and a stored `app_domain` keep working.
+
+`public_url` can't be removed while `app_domain` is set (`400`). It can't be set or
+changed while enabled routes are on its address (`409`, with their IDs): disable or
+delete them first. A `--local-auth` install doesn't need `public_url`, and none of the
+limits for an empty one apply there.
 
 ## Listeners and authentication
 
@@ -579,8 +600,8 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, routes on their addresses and on the sign-in provider's, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -592,7 +613,7 @@ Clients send users' tokens to the addresses of services, so only a `super_admin`
 decides where they lead. Anyone else gets `403` for adding or deleting a service, for
 a `PUT` that changes its `name`, `url`, `probe_url` or `health_path` (repeat the
 stored values exactly), and for adding, enabling or redirecting a route on the
-address of a service or the sign-in provider
+address of a service, the sign-in provider or Pylon itself (`public_url`)
 (*Routes on the addresses of services* in the `pylon-daemon` skill).
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
@@ -632,7 +653,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `name`, `url`, `probe_url` or `health_path` needs `super_admin` |
 | `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
 | `GET /api/admin/settings` | 200 `Settings` |
-| `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |
+| `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |
@@ -696,9 +717,9 @@ this API; no startup flag or seed sets it.
 
 | Status | Meaning |
 |--------|---------|
-| 400 | Invalid body, unknown field, URL, duration, principal or role; a theme that is not a single JSON object |
+| 400 | Invalid body, unknown field, URL, duration, principal or role; `app_domain` without `public_url`; a theme that is not a single JSON object |
 | 401 | Unauthenticated |
 | 403 | Authenticated without the required role |
 | 404 | No such record |
-| 409 | Duplicate service `url` or `name`, duplicate grant or membership, or last effective super admin |
+| 409 | Duplicate service `url` or `name`, duplicate grant or membership, last effective super admin, or a `public_url` with enabled routes on its address |
 | 413 | Theme larger than 16 KiB |

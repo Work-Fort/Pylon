@@ -47,7 +47,7 @@ func (f *localFixture) start() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.g = New(Config{Store: f.store, Tickets: tickets})
+	f.g = New(Config{PublicURL: ownURL, Store: f.store, Tickets: tickets})
 	if err := f.g.Load(context.Background()); err != nil {
 		f.t.Fatal(err)
 	}
