@@ -304,6 +304,7 @@ func TestRoutes_ProjectMembersManageTheirRoutes(t *testing.T) {
 	defer d.StopFatal(t)
 	root, alice := d.SignJWT("1", "root", "Root"), d.SignJWT("2", "alice", "Alice")
 	public := "http://" + d.Addr()
+	setPublicURL(t, d, "https://pylon.example")
 	for _, e := range []string{`{"id":"ep_svc","project_id":"prj_svc","url":"http://127.0.0.1:1"}`, `{"id":"ep_other","project_id":"prj_other","url":"http://127.0.0.1:1"}`} {
 		call(t, http.DefaultClient, root, "POST", public+"/api/admin/endpoints", e, http.StatusCreated)
 	}

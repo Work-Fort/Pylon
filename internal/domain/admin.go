@@ -44,6 +44,9 @@ type Settings struct {
 	// AppDomain is the parent of the hosts of ticket routes. Empty turns
 	// launching apps off.
 	AppDomain string
+	// PublicURL is where people and clients reach Pylon, as an https origin.
+	// Empty means that Pylon doesn't know its own address.
+	PublicURL string
 }
 
 // SettingName names a setting that a startup flag can import once.

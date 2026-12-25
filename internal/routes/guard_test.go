@@ -219,6 +219,9 @@ func TestRoutesDropClientIdentityHeaders(t *testing.T) {
 
 var operator = Caller{Operator: true}
 
+// ownURL is Pylon's own address in tests that aren't about it.
+const ownURL = "https://pylon.test"
+
 func openStore(t *testing.T) domain.Store {
 	t.Helper()
 	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "pylon.db"))
@@ -257,14 +260,14 @@ func TestReservedPorts(t *testing.T) {
 	}
 	own := freePort(t)
 	// A route stored before the port became Pylon's own.
-	old := New(Config{Store: store})
+	old := New(Config{PublicURL: ownURL, Store: store})
 	r, err := old.Create(ctx, endpointRoute(own, "a.test"), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	old.Close()
 
-	g := New(Config{Store: store, Reserved: []uint32{own}})
+	g := New(Config{PublicURL: ownURL, Store: store, Reserved: []uint32{own}})
 	if _, err := g.Create(ctx, endpointRoute(own, "b.test"), operator); err == nil || !strings.Contains(err.Error(), CodeListenerConflict) {
 		t.Fatalf("route on a reserved port: got %v, want listener_conflict", err)
 	}
@@ -315,7 +318,7 @@ func TestReloadSurvivesCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(bg)
-	g := New(Config{Store: cancelOnWrite{Store: store, cancel: cancel}})
+	g := New(Config{PublicURL: ownURL, Store: cancelOnWrite{Store: store, cancel: cancel}})
 	defer g.Close()
 	port := freePort(t)
 	r, err := g.Create(ctx, endpointRoute(port, "a.test"), operator)
@@ -359,7 +362,7 @@ func TestDeleteEndpointInUse(t *testing.T) {
 	if err := store.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:1", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	r, err := g.Create(ctx, endpointRoute(freePort(t), "a.test"), operator)
 	if err != nil {

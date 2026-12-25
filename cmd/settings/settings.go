@@ -39,7 +39,7 @@ const (
 )
 
 // keys lists the settings in the order that get prints them.
-var keys = []string{"fort_name", "poll_interval", "probe_timeout", "route_private_addresses", "app_domain"}
+var keys = []string{"fort_name", "poll_interval", "probe_timeout", "route_private_addresses", "app_domain", "public_url"}
 
 type connection struct {
 	url, tokenFile, cert, key, caCert string
@@ -56,7 +56,7 @@ func NewCmd() *cobra.Command {
 The settings are in the daemon's database, and a change applies at once, without
 a restart. Settings: ` + strings.Join(keys, ", ") + `.
 
-Sign in as an operator, with a bearer token in PYLON_TOKEN or --token-file, or
+Sign in as an operator, or as a super admin to change app_domain or public_url, with a bearer token in PYLON_TOKEN or --token-file, or
 with a client certificate at the mTLS listener.`,
 	}
 	f := cmd.PersistentFlags()
@@ -91,9 +91,13 @@ with a client certificate at the mTLS listener.`,
 		Long: `Change one setting, and print all of them after the change.
 
 route_private_addresses takes the whole new list, separated by commas. An empty
-value ("") clears fort_name, route_private_addresses or app_domain.`,
+value ("") clears fort_name, route_private_addresses, app_domain or public_url.
+
+public_url is where people and clients reach Pylon, such as https://fort.example.
+Set it before app_domain.`,
 		Example: `  pylon settings set fort_name "Example fort"
   pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
+  pylon settings set public_url https://fort.example
   pylon settings set app_domain ""`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -138,6 +142,8 @@ func patchFor(key, value string) (*pylonv1.PatchSettingsRequest, error) {
 		}, nil
 	case "app_domain":
 		return &pylonv1.PatchSettingsRequest{AppDomain: &value}, nil
+	case "public_url":
+		return &pylonv1.PatchSettingsRequest{PublicUrl: &value}, nil
 	}
 	return nil, unknown(key)
 }
@@ -154,6 +160,8 @@ func value(s *pylonv1.Settings, key string) string {
 		return strings.Join(s.GetRoutePrivateAddresses(), ",")
 	case "app_domain":
 		return s.GetAppDomain()
+	case "public_url":
+		return s.GetPublicUrl()
 	}
 	return ""
 }

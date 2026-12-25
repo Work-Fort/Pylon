@@ -93,7 +93,7 @@ func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 		},
 	}}
 	if access == nil {
-		f.cfg.Routes = routes.New(routes.Config{Store: store})
+		f.cfg.Routes = routes.New(routes.Config{PublicURL: "https://pylon.test", Store: store})
 		t.Cleanup(f.cfg.Routes.Close)
 		return f
 	}
@@ -103,7 +103,7 @@ func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 		t.Fatal(err)
 	}
 	f.cfg.Routes = routes.New(routes.Config{
-		Store: store, Tickets: tickets, Projects: projectMembers{"prj": "sub-1"},
+		PublicURL: "https://pylon.test", Store: store, Tickets: tickets, Projects: projectMembers{"prj": "sub-1"},
 	})
 	t.Cleanup(f.cfg.Routes.Close)
 

@@ -76,7 +76,7 @@ func TestAuthenticatedNeedsProjectMember(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reached.Store(0)
-			g := New(Config{Store: store, Validator: tokenIsSubject{}, Projects: tc.projects})
+			g := New(Config{PublicURL: ownURL, Store: store, Validator: tokenIsSubject{}, Projects: tc.projects})
 			defer g.Close()
 			port := freePort(t)
 			r, err := g.Create(context.Background(), endpointRoute(port, "a.test"), operator)
@@ -107,7 +107,7 @@ func TestAuthenticatedNeedsProjectMember(t *testing.T) {
 func TestCallersManageOnlyTheirProjects(t *testing.T) {
 	ctx := context.Background()
 	store := openStore(t)
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	mine, other := project("prj"), project("other")
 
@@ -211,7 +211,7 @@ func TestOnlyOperatorsOpenListeners(t *testing.T) {
 	store := openStore(t)
 	addEndpoint(t, store, "ep_1", "prj", "http://127.0.0.1:1")
 	addEndpoint(t, store, "ep_raw", "prj", "tcp://127.0.0.1:1")
-	g := New(Config{Store: store})
+	g := New(Config{PublicURL: ownURL, Store: store})
 	defer g.Close()
 	mine := project("prj")
 	port, closed := freePort(t), freePort(t)
@@ -393,7 +393,7 @@ func TestRemovedRouteClosesConnections(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, shared listener %v", name, shared), func(t *testing.T) {
 				store := openStore(t)
 				addEndpoint(t, store, "ep_1", "prj", slowBackend(t).URL)
-				g := New(Config{Store: store, Validator: tokenIsSubject{}, Projects: membersOf{"prj": "ann"}})
+				g := New(Config{PublicURL: ownURL, Store: store, Validator: tokenIsSubject{}, Projects: membersOf{"prj": "ann"}})
 				g.plane.grace = 700 * time.Millisecond
 				defer g.Close()
 				port := freePort(t)

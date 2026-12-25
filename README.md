@@ -11,7 +11,8 @@ checks their health, and serves routes and launched apps.
 
 ## Runtime settings
 
-The runtime settings are kept in Pylon's database. An operator changes them
+The runtime settings are kept in Pylon's database. An operator changes them (a
+super admin for `app_domain` and `public_url`)
 through the API, `GET` and `PATCH /api/admin/settings`, or with the CLI. A change
 applies at once, without a restart.
 
@@ -21,7 +22,8 @@ applies at once, without a restart.
 | `poll_interval` | Time between two polls of the services, such as `10s` |
 | `probe_timeout` | How long one health probe may take, such as `5s` |
 | `route_private_addresses` | Private IP addresses that route listeners may bind besides loopback |
-| `app_domain` | Domain that launched apps get their addresses under; empty turns launching off |
+| `app_domain` | Domain that launched apps get their addresses under; empty turns launching off. Needs `public_url` |
+| `public_url` | Where people and clients reach Pylon, such as `https://fort.example`. Set it first: until then, only super admins can add or enable routes |
 
 ```sh
 export PYLON_TOKEN=...   # an operator's bearer token

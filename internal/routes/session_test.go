@@ -108,7 +108,7 @@ func (f *liveFixture) start(ttl time.Duration) {
 		f.t.Fatal(err)
 	}
 	f.tickets.recheck = testRecheck
-	f.g = New(Config{Store: f.store, Tickets: f.tickets, Projects: f.team})
+	f.g = New(Config{PublicURL: ownURL, Store: f.store, Tickets: f.tickets, Projects: f.team})
 	f.t.Cleanup(f.g.Close)
 	if err := f.g.Load(context.Background()); err != nil {
 		f.t.Fatal(err)
@@ -208,7 +208,7 @@ func TestServiceIsForTheTeam(t *testing.T) {
 	f.get("request after leaving", token, 404, "no_access")
 
 	// Without the teams nobody gets in.
-	g := New(Config{Store: f.store, Tickets: f.tickets})
+	g := New(Config{PublicURL: ownURL, Store: f.store, Tickets: f.tickets})
 	defer g.Close()
 	if isMember(g.plane.projects, "bob", f.route) || f.tickets.projects != nil {
 		t.Fatal("there are teams")

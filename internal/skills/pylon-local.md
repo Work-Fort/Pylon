@@ -87,7 +87,8 @@ Extra public endpoints (main listener only, not mTLS):
 | `POST /oauth2/token` | Issuer address only. Requires `client_secret` in the form body for every grant. |
 
 Tokens are RS256 JWTs valid one hour; refresh tokens (with `offline_access`) are single-use and valid 30 days. The
-local user is always a super admin.
+local user is always a super admin. The setting `public_url` isn't needed here: routes and `app_domain` work without it,
+and Pylon logs no warning.
 
 In a container, publish the port on loopback only (e.g. `-p 127.0.0.1:16180:18000`) and never behind a reverse proxy.
 

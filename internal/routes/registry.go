@@ -43,9 +43,13 @@ type Registry struct {
 	changed  func(context.Context)
 	// issuerURL is Config.IssuerURL.
 	issuerURL string
+	// localAuth is Config.LocalAuth.
+	localAuth bool
 
-	mu     sync.Mutex
-	status map[string]*pylonv1.RouteStatus // from the last apply
+	mu sync.Mutex
+	// publicURL is the setting public_url.
+	publicURL string
+	status    map[string]*pylonv1.RouteStatus // from the last apply
 
 	// serving holds the oldest active http or https route to each endpoint, by
 	// endpoint ID, from the last apply.
@@ -72,6 +76,12 @@ type Config struct {
 	// IssuerURL is the sign-in provider, whose address is protected like that
 	// of a service. Empty when Pylon itself signs users in.
 	IssuerURL string
+	// PublicURL is Pylon's own address, which is protected like that of a
+	// service. While it is empty, only super admins add or enable routes, except
+	// with LocalAuth.
+	PublicURL string
+	// LocalAuth says that Pylon itself signs in the one user of a computer.
+	LocalAuth bool
 	// Reserved lists Pylon's own listen ports; routes can't take them.
 	Reserved []uint32
 	// Certificates returns the certificate for the host of a route stored
@@ -100,7 +110,7 @@ type Caller struct {
 	Open bool
 	// SuperAdmin may loosen what keeps host names from public certificates and
 	// projects from each other's names, and decide where routes on the
-	// addresses of services lead.
+	// addresses of services and of Pylon itself lead.
 	SuperAdmin bool
 	// Source is the endpoint source the caller's identity stands for, if any.
 	// Operators stand for domain.SourceOperator without it.
@@ -135,6 +145,8 @@ func New(cfg Config) *Registry {
 		plane:     p,
 		changed:   cfg.EndpointsChanged,
 		issuerURL: cfg.IssuerURL,
+		publicURL: cfg.PublicURL,
+		localAuth: cfg.LocalAuth,
 		now:       func() time.Time { return time.Now().UTC() },
 		status:    map[string]*pylonv1.RouteStatus{},
 	}
@@ -153,6 +165,12 @@ type Change struct {
 	// AppDomain must have passed applaunch.CheckDomain, or be empty, which
 	// turns ticket routes off. It needs Config.Tickets, without local origins.
 	AppDomain *string
+	// PublicURL is an https origin or empty. It is refused with an Error while
+	// enabled routes are on its address.
+	PublicURL *string
+	// Store, if set, saves the change before it applies. No route changes
+	// between the check of PublicURL and this. If it fails, nothing applies.
+	Store func() error
 }
 
 // Reconfigure applies c to the running routes at once. Stored routes that no
@@ -161,19 +179,32 @@ type Change struct {
 func (g *Registry) Reconfigure(ctx context.Context, c Change) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if c.AppDomain != nil {
-		t := g.plane.tickets
-		switch {
-		case t != nil && t.local() == nil:
-			t.domain.Store(c.AppDomain)
-		case *c.AppDomain != "":
-			return errors.New("this Pylon can't open apps under a domain")
+	t := g.plane.tickets
+	hasDomain := t != nil && t.local() == nil
+	if c.AppDomain != nil && *c.AppDomain != "" && !hasDomain {
+		return errors.New("this Pylon can't open apps under a domain")
+	}
+	if c.PublicURL != nil {
+		if err := g.checkPublicURL(ctx, *c.PublicURL); err != nil {
+			return err
 		}
+	}
+	if c.Store != nil {
+		if err := c.Store(); err != nil {
+			return err
+		}
+	}
+	if c.AppDomain != nil && hasDomain {
+		t.domain.Store(c.AppDomain)
+	}
+	if c.PublicURL != nil {
+		g.publicURL = *c.PublicURL
 	}
 	if c.Binds != nil {
 		g.binds = *c.Binds
 	}
-	return g.reload(ctx)
+	// The change is stored: finish applying it even if the caller left.
+	return g.reload(context.WithoutCancel(ctx))
 }
 
 // Close stops every route listener. It waits for open requests, at most for

@@ -66,7 +66,7 @@ func TestHTTPEndpointProtocol(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store := openStore(t)
-			g := New(Config{Store: store, Validator: tokenIsSubject{}, Projects: membersOf{"prj": "ann"}})
+			g := New(Config{PublicURL: ownURL, Store: store, Validator: tokenIsSubject{}, Projects: membersOf{"prj": "ann"}})
 			t.Cleanup(g.Close)
 			addEndpoint(t, store, "ep_1", "prj", tt.endpoint)
 			port := freePort(t)

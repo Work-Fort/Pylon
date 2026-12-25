@@ -33,8 +33,15 @@ type Admin struct {
 	// NoAppDomain, if set, says why this Pylon can't have an app_domain. Set it
 	// before serving.
 	NoAppDomain string
+	// LocalAuth says that Pylon itself signs in the one user of a computer,
+	// where app_domain doesn't need public_url. Set it before serving.
+	LocalAuth bool
 
-	// writeMu serialises mutations with the reload that follows them, so an
+	// settingsMu serialises changes of the settings. They wait for the route
+	// registry, which may wait for writeMu, so they can't hold that one.
+	settingsMu sync.Mutex
+
+	// writeMu serialises other mutations with the reload that follows them, so an
 	// older snapshot can never overwrite a newer one.
 	writeMu sync.Mutex
 

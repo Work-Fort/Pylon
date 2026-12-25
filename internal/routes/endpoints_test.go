@@ -39,7 +39,7 @@ type syncFixture struct {
 func newSyncFixture(t *testing.T, cfg Config) syncFixture {
 	t.Helper()
 	store := openStore(t)
-	cfg.Store = store
+	cfg.Store, cfg.PublicURL = store, ownURL
 	addPolicies(t, store)
 	g := New(cfg)
 	t.Cleanup(g.Close)
@@ -276,7 +276,7 @@ func TestRouteRequiresRole(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := openStore(t)
 			addEndpoint(t, store, "ep_1", "prj", up.URL)
-			g := New(Config{Store: store, Validator: tokenIsSubject{}, Projects: all, Roles: tc.roles})
+			g := New(Config{PublicURL: ownURL, Store: store, Validator: tokenIsSubject{}, Projects: all, Roles: tc.roles})
 			defer g.Close()
 			port, role := freePort(t), "role_admin"
 			in := endpointRoute(port, "a.test")

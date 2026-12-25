@@ -33,13 +33,13 @@ func TestSettingsCommand(t *testing.T) {
 			io.WriteString(w, `{"error":"no such luck"}`) //nolint:errcheck // test
 			return
 		}
-		io.WriteString(w, `{"fort_name":"fort","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.0.0.1","10.0.0.2"]}`) //nolint:errcheck // test
+		io.WriteString(w, `{"fort_name":"fort","poll_interval":"10s","probe_timeout":"5s","route_private_addresses":["10.0.0.1","10.0.0.2"],"public_url":"https://fort.example"}`) //nolint:errcheck // test
 	}))
 	defer srv.Close()
 	t.Setenv("PYLON_URL", srv.URL)
 	t.Setenv("PYLON_TOKEN", "from-env")
 
-	const all = "fort_name=fort\npoll_interval=10s\nprobe_timeout=5s\nroute_private_addresses=10.0.0.1,10.0.0.2\napp_domain=\n"
+	const all = "fort_name=fort\npoll_interval=10s\nprobe_timeout=5s\nroute_private_addresses=10.0.0.1,10.0.0.2\napp_domain=\npublic_url=https://fort.example\n"
 	const patch = "PATCH /api/admin/settings Bearer from-env "
 	for _, tc := range []struct {
 		args      []string
@@ -53,6 +53,9 @@ func TestSettingsCommand(t *testing.T) {
 		{[]string{"set", "route_private_addresses", "10.0.0.1, 10.0.0.2"}, patch + `{"route_private_addresses":{"addresses":["10.0.0.1","10.0.0.2"]}}`, all},
 		{[]string{"set", "route_private_addresses", ""}, patch + `{"route_private_addresses":{}}`, all},
 		{[]string{"set", "app_domain", "apps.example"}, patch + `{"app_domain":"apps.example"}`, all},
+		{[]string{"get", "public_url"}, "GET /api/admin/settings Bearer from-env ", "https://fort.example\n"},
+		{[]string{"set", "public_url", "https://new.example"}, patch + `{"public_url":"https://new.example"}`, all},
+		{[]string{"set", "public_url", ""}, patch + `{"public_url":""}`, all},
 	} {
 		out, err := runCmd(t, tc.args...)
 		if err != nil || out != tc.out || got != tc.sent {

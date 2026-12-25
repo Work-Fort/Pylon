@@ -83,10 +83,15 @@ The runtime settings live in the database and change live, without a restart, wi
 
 At a start, Pylon copies the flag's value into the database only if that setting was never set there. After that it
 ignores the flag, also when the setting was emptied. Each start with such a flag logs one warning per setting that
-names the setting and the API: remove the flag.
+names the setting and the API: remove the flag. While the setting `public_url` is empty, `app_domain` isn't imported, and
+the warning says so (not with `--local-auth`).
+
+Pylon can't find out its own public address, so a `super_admin` sets it after the first start:
+`pylon settings set public_url https://fort.example.com`. Until then, Pylon logs a warning at every start, only super admins
+can add or enable routes, and `app_domain` can't be set (`pylon skills show pylon-admin`, section 3).
 
 An import that isn't valid fails the start. A stored `app_domain` that no longer fits the startup options (no
-`--combine-url`, or related to the issuer or a service) doesn't: launching apps is off, with an error in the log, until
+`--combine-url`, or related to `public_url`, the issuer or a service) doesn't: launching apps is off, with an error in the log, until
 the setting or the options change.
 
 Startup services come from the `services:` list in YAML (`url`, `probe_url`, `health_path`, `name`, `label`, `route`,
@@ -169,7 +174,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ### Routes on the addresses of services
 
-Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) counts as a service here. Everyone else, operators and project members, gets 403 `forbidden` for:
+Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) and Pylon's own address (the setting `public_url`) count as services here. Everyone else, operators and project members, gets 403 `forbidden` for:
 
 - adding or enabling a route on the host of a service's `url` or `probe_url`, whatever its port and path, or moving a route there
 - adding or enabling a TCP route on the port of such a URL, unless its host is an IP address that the route doesn't listen on
@@ -177,6 +182,8 @@ Clients send users' tokens to the `url` of a service in the catalog (`/api/admin
 - giving an endpoint of source `operator` that such a route names a new address, also by adding a deleted ID again
 
 They can still rename, disable and delete these routes, change their access, and stop or disable the endpoints. Endpoints that Nexus reports follow their VMs.
+
+While `public_url` is empty, any route could be on Pylon's own address. So everyone but a `super_admin` gets 403 `forbidden` for adding or enabling any route, or changing its listener or upstream, except with `--local-auth`. Setting `public_url` is refused with 409 while enabled routes are on its address.
 
 ## Endpoints
 

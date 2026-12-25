@@ -45,7 +45,7 @@ func newPolicyAPI(t *testing.T) func(token, method, path, body string, want int,
 	if err := admin.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	reg := routes.New(routes.Config{Store: store})
+	reg := routes.New(routes.Config{PublicURL: "https://pylon.test", Store: store})
 	t.Cleanup(reg.Close)
 	srv, err := daemon.NewServer(daemon.ServerConfig{
 		Registry: registry,

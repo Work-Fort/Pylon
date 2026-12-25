@@ -23,6 +23,7 @@ func TestSettingsOutliveTheirFlags(t *testing.T) {
 		"--route-private-addrs", "10.255.255.1", "--games-domain", "apps.example"}
 	hc := &http.Client{Timeout: 10 * time.Second}
 
+	public := ""
 	var d *harness.Daemon
 	settings := func(args ...string) string {
 		t.Helper()
@@ -50,11 +51,17 @@ func TestSettingsOutliveTheirFlags(t *testing.T) {
 	}
 	want := func(name, addresses, domain string) {
 		t.Helper()
-		w := "fort_name=" + name + "\npoll_interval=10s\nprobe_timeout=5s\nroute_private_addresses=" + addresses + "\napp_domain=" + domain + "\n"
+		w := "fort_name=" + name + "\npoll_interval=10s\nprobe_timeout=5s\nroute_private_addresses=" + addresses + "\napp_domain=" + domain + "\npublic_url=" + public + "\n"
 		if got := settings("get"); got != w {
 			t.Errorf("settings = %q, want %q", got, w)
 		}
 	}
+
+	d = startDaemon(t, harness.WithArgs(append(args, combine...)...))
+	want("first", "10.255.255.1", "") // the domain waits for public_url
+	public = "https://pylon.fort.example"
+	settings("set", "public_url", public)
+	d.StopFatal(t)
 
 	d = startDaemon(t, harness.WithArgs(append(args, combine...)...))
 	want("first", "10.255.255.1", "apps.example")

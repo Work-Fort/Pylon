@@ -143,7 +143,7 @@ func TestBundleMismatchFailsRoute(t *testing.T) {
 	in := bundleRoute("x", digest)
 	in.Listener.Port = freePort(t)
 	name := putBundle(t, b, in, []byte("tampered"))
-	g := New(Config{Store: openStore(t), Bundles: b})
+	g := New(Config{PublicURL: ownURL, Store: openStore(t), Bundles: b})
 	defer g.Close()
 	r, err := g.Create(ctx, in, Caller{Operator: true, Open: true})
 	if err != nil {
