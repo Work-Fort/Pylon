@@ -35,6 +35,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const encryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
@@ -112,7 +113,7 @@ func readSecrets(t *testing.T, content string) (*certs.Secrets, error) {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	f := &fixture{t: t, ca: newTestCA(t, true), dbPath: filepath.Join(t.TempDir(), "p.db"), clock: &clock{}, logs: &syncBuffer{}, port: freePort(t)}
+	f := &fixture{t: t, ca: newTestCA(t, true), dbPath: filepath.Join(t.TempDir(), "p.db"), clock: &clock{}, logs: &syncBuffer{}, port: testport.Free(t)}
 	log.SetOutput(f.logs)
 	log.SetLevel(log.DebugLevel)
 	t.Cleanup(func() { log.SetOutput(os.Stderr); log.SetLevel(log.InfoLevel) })
@@ -493,7 +494,7 @@ func TestNames(t *testing.T) {
 	r := f.create(f.httpsRoute("app.internal.test", "internal"))
 	f.await(r.GetId(), "active", active)
 	theirs := f.httpsRoute("app.internal.test", "internal", func(r *pylonv1.Route) {
-		r.ProjectId, r.Listener.Port = "other", uint32(freePort(t))
+		r.ProjectId, r.Listener.Port = "other", uint32(testport.Free(t))
 		r.Upstream.GetServiceEndpoint().EndpointId = "ep_other"
 	})
 	f.refuse(theirs, http.StatusConflict, "listener_conflict", hostField)

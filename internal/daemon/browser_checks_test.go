@@ -3,7 +3,6 @@ package daemon_test
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const checksPath = "/v1/browser-checks"
@@ -47,12 +47,7 @@ func TestBrowserCheckAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := uint32(ln.Addr().(*net.TCPAddr).Port)
-	ln.Close()
+	port := uint32(testport.Free(t))
 	tickets, err := routes.NewTickets(routes.TicketConfig{
 		Local: &routes.LocalOrigins{Port: port, Addresses: []string{"127.0.0.1"}, PublicPort: port},
 		Store: store, Access: &fakeAppAccess{}, Files: noFiles{},

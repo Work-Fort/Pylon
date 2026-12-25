@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +26,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const (
@@ -111,12 +111,7 @@ func newLaunchFixture(t *testing.T, access routes.AppAccess) launchFixture {
 	if err := f.cfg.Routes.CreateEndpoint(ctx, domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:9"}, operator); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.port = uint32(ln.Addr().(*net.TCPAddr).Port)
-	ln.Close()
+	f.port = uint32(testport.Free(t))
 	bundle := &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: launchDigest}}}
 	service := &pylonv1.Upstream{Kind: &pylonv1.Upstream_ServiceEndpoint{ServiceEndpoint: &pylonv1.ServiceEndpoint{EndpointId: "ep_1"}}}
 	create := func(host string, mode pylonv1.RouteAccessMode, up *pylonv1.Upstream) string {

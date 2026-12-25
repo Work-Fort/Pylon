@@ -26,6 +26,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const (
@@ -244,12 +245,7 @@ func TestEndpointAPI(t *testing.T) {
 // The catalog has a service at http://flow:1.
 func TestServiceRoutesNeedSuperAdmin(t *testing.T) {
 	f := newHostedFixture(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := testport.Free(t)
 	const older = "/api/admin/endpoints"
 	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
 	route := func(path, endpoint string) string {
@@ -366,12 +362,7 @@ func TestDiscoveryOfHostedServices(t *testing.T) {
 		}
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := testport.Free(t)
 	route := func(host, project, endpoint string) *pylonv1.Route {
 		t.Helper()
 		var created pylonv1.CreateRouteResponse
@@ -461,14 +452,6 @@ func TestListedRouteOpensHostedService(t *testing.T) {
 	f.call("cert:node-1", "POST", endpointsPath, nexusEntry, 201, &entry)
 	f.registry.Poll(t.Context())
 
-	freePort := func() (net.Listener, int) {
-		t.Helper()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ln, ln.Addr().(*net.TCPAddr).Port
-	}
 	create := func(host, mode string, port int, state pylonv1.RouteState) *pylonv1.Route {
 		t.Helper()
 		var created pylonv1.CreateRouteResponse
@@ -513,14 +496,16 @@ func TestListedRouteOpensHostedService(t *testing.T) {
 		active, failed        = pylonv1.RouteState_ROUTE_STATE_ACTIVE, pylonv1.RouteState_ROUTE_STATE_FAILED
 	)
 
-	ln, port := freePort()
-	ln.Close()
+	port := testport.Free(t)
 	plain := create("plain.test", authenticated, port, active)
 	check("only an authenticated route", plain, false)
 
-	taken, takenPort := freePort() // another program has it
+	taken, err := net.Listen("tcp", "127.0.0.1:0") // another program has it
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer taken.Close()
-	create("failed.apps.example", ticket, takenPort, failed)
+	create("failed.apps.example", ticket, taken.Addr().(*net.TCPAddr).Port, failed)
 	check("a failed ticket route", plain, false)
 
 	opens := create("wiki.apps.example", ticket, port, active)

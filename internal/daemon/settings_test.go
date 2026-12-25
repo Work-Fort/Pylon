@@ -20,6 +20,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const settingsPath = "/api/admin/settings"
@@ -134,16 +135,6 @@ func routeBody(host, bind, access string, port int) string {
 		port, bind, host, access)
 }
 
-func freeTCPPort(t *testing.T, ip string) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
 // privateAddress returns a private address of this host.
 func privateAddress(t *testing.T) string {
 	t.Helper()
@@ -162,7 +153,7 @@ func privateAddress(t *testing.T) string {
 
 func TestSettingsRoutePrivateAddressesApplyLive(t *testing.T) {
 	ip, a := privateAddress(t), newSettingsAPI(t)
-	port := freeTCPPort(t, ip)
+	port := testport.Free(t)
 	bind := `"scope":"BIND_SCOPE_PRIVATE","address":"` + ip + `"`
 	a.call("POST", "/v1/routes", routeBody("one.example", bind, "AUTHENTICATED", port), http.StatusForbidden, nil)
 
@@ -171,7 +162,7 @@ func TestSettingsRoutePrivateAddressesApplyLive(t *testing.T) {
 		t.Fatalf("addresses = %v, want %s once", got, ip)
 	}
 	private := a.create("one.example", bind, "AUTHENTICATED", port)
-	loopback := a.create("two.example", "", "AUTHENTICATED", freeTCPPort(t, "127.0.0.1"))
+	loopback := a.create("two.example", "", "AUTHENTICATED", testport.Free(t))
 	listening := func() bool {
 		c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, fmt.Sprint(port)), time.Second)
 		if err == nil {
@@ -207,7 +198,7 @@ func TestSettingsRoutePrivateAddressesApplyLive(t *testing.T) {
 
 func TestSettingsAppDomainAppliesLive(t *testing.T) {
 	a := newSettingsAPI(t)
-	port := freeTCPPort(t, "127.0.0.1")
+	port := testport.Free(t)
 	launch := func(id string, want int) string {
 		t.Helper()
 		return a.call("POST", "/api/apps/launch", `{"route_id":"`+id+`"}`, want, nil)
