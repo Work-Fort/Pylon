@@ -33,8 +33,9 @@ func handleDiscovery(cfg domain.DiscoveryResponse, fortName func() string) http.
 func HandleServices(reg *Registry) http.HandlerFunc { return handleServices(reg, nil, nil) }
 
 // handleServices also lists the hosted services of the projects the caller can
-// access: those projects allows, and all of them for operators. Both admin and
-// projects are optional.
+// access: those projects allows, and all of them for operators. Only people whom
+// projects allows get the route_id, because only they can launch the service.
+// Both admin and projects are optional.
 func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		list := reg.Services()
@@ -49,9 +50,21 @@ func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) 
 				}
 				operator = role >= domain.RoleOperator
 			}
-			list = slices.DeleteFunc(list, func(e domain.ServiceEntry) bool {
-				return e.ProjectID != "" && !operator && (!known || projects == nil || !projects.AllowsProject(claims, e.ProjectID))
-			})
+			person := known && isPerson(claims)
+			hosted := list
+			list = make([]domain.ServiceEntry, 0, len(hosted))
+			for _, e := range hosted {
+				if e.ProjectID != "" {
+					member := known && projects != nil && projects.AllowsProject(claims, e.ProjectID)
+					if !member && !operator {
+						continue
+					}
+					if !member || !person {
+						e.RouteID = ""
+					}
+				}
+				list = append(list, e)
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{

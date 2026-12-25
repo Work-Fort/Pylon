@@ -108,6 +108,38 @@ func TestEndpointRouteIsTheOldestActiveRoute(t *testing.T) {
 	want("none active", "")
 }
 
+func TestEndpointRoutePrefersTicketRoutes(t *testing.T) {
+	ctx := context.Background()
+	tickets, err := NewTickets(TicketConfig{Domain: appDomain, Access: &fakeAccess{}, Files: fakeFiles{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSyncFixture(t, Config{Tickets: tickets})
+	f.sync(true, vmEndpoint("vm_1", "prj", "http", "192.0.2.10:30080"))
+	id, port := f.entry("vm_1").GetEndpointId(), freePort(t)
+	create := func(host string, mode pylonv1.RouteAccessMode) *pylonv1.Route {
+		t.Helper()
+		r := toEndpoint(endpointRoute(port, host), id)
+		r.Access = &pylonv1.Access{Mode: mode}
+		return mustCreate(t, f.g, r)
+	}
+	const ticket, authenticated = pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_TICKET, pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_AUTHENTICATED
+	plain := create("plain.test", authenticated)
+	first := create("first.apps.example", ticket)
+	second := create("second.apps.example", ticket)
+	create("newest.test", authenticated)
+
+	for _, want := range []*pylonv1.Route{first, second, plain} {
+		got, ok := f.g.EndpointRoute(id)
+		if !ok || got.ID != want.GetId() || got.Ticket != isTicket(want) {
+			t.Errorf("got %+v, want %s", got, want.GetListener().GetMatch().GetHost())
+		}
+		if err := f.g.Delete(ctx, want.GetId(), operator); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestEndpointRouteNeedsTheCertificate(t *testing.T) {
 	f := newSyncFixture(t, Config{})
 	f.sync(true, vmEndpoint("vm_1", "prj", "http", "192.0.2.10:30080"))

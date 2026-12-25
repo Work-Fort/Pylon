@@ -11,8 +11,8 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// EndpointRoute returns the oldest active http or https route to an endpoint,
-// if there is one. It doesn't wait for changes of routes.
+// EndpointRoute returns the oldest active ticket route to an endpoint, else the
+// oldest active http or https route to it, if there is one. It doesn't wait for changes of routes.
 func (g *Registry) EndpointRoute(endpointID string) (domain.EndpointRoute, bool) {
 	serving := g.serving.Load()
 	if serving == nil {
@@ -22,16 +22,18 @@ func (g *Registry) EndpointRoute(endpointID string) (domain.EndpointRoute, bool)
 	return r, ok
 }
 
-// endpointRoutes maps endpoint IDs to their oldest route in all that is active
-// in g.status. all is newest first.
+// endpointRoutes maps endpoint IDs to the route in all that EndpointRoute
+// returns, going by g.status. all is newest first.
 func (g *Registry) endpointRoutes(all []*pylonv1.Route) map[string]domain.EndpointRoute {
 	out := map[string]domain.EndpointRoute{}
 	for _, r := range all {
 		id := r.GetUpstream().GetServiceEndpoint().GetEndpointId()
 		if id != "" && isHTTP(r.GetListener().GetProtocol()) &&
 			g.status[r.GetId()].GetState() == pylonv1.RouteState_ROUTE_STATE_ACTIVE {
-			// An older one replaces it.
-			out[id] = domain.EndpointRoute{ID: r.GetId(), DisplayName: r.GetDisplayName(), URL: g.routeURL(r)}
+			// An older one replaces it, but no other kind replaces a ticket route.
+			if ticket := isTicket(r); ticket || !out[id].Ticket {
+				out[id] = domain.EndpointRoute{ID: r.GetId(), DisplayName: r.GetDisplayName(), URL: g.routeURL(r), Ticket: ticket}
+			}
 		}
 	}
 	return out

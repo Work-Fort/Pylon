@@ -35,11 +35,11 @@ const (
 		`"address":{"host":"192.0.2.10","port":30080},"roles":["ui"],"state":"ENDPOINT_STATE_AVAILABLE","disabled":true}}`
 )
 
-// usersOf maps project IDs to the names of their members.
+// usersOf maps project IDs to the names or subjects of their members.
 type usersOf map[string][]string
 
 func (m usersOf) AllowsProject(c domain.Claims, project string) bool {
-	return slices.Contains(m[project], c.Username)
+	return slices.Contains(m[project], c.Username) || slices.Contains(m[project], c.Subject)
 }
 
 // events accepts requests with the header "webhook-signature: good".
@@ -83,17 +83,25 @@ func newHostedFixture(t *testing.T) hostedFixture {
 	if err := admin.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	reg := routes.New(routes.Config{Store: store, EndpointsChanged: admin.EndpointsChanged})
+	// A launch knows people by their subject only. The others are members too,
+	// to show that being one isn't enough.
+	projects := usersOf{"prj": {"alice", "1", "bot", "builder"}, "other": {"bob", "2"}}
+	tickets, err := routes.NewTickets(routes.TicketConfig{Domain: "apps.example", Store: store, Access: &fakeAppAccess{}, Files: noFiles{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := routes.New(routes.Config{Store: store, EndpointsChanged: admin.EndpointsChanged, Tickets: tickets, Projects: projects})
 	t.Cleanup(reg.Close)
 	f.registry.SetHostedRoutes(reg.EndpointRoute)
 	cfg := daemon.ServerConfig{
 		Registry: f.registry, Admin: admin, Routes: reg,
-		Projects: usersOf{"prj": {"alice"}, "other": {"bob"}},
+		Projects: projects,
 		Sources:  map[string]string{"node-1": "nexus"}, VMEvents: f.events,
 		Validator: tokens{
 			"alice":  {Subject: "1", Username: "alice"},
 			"bob":    {Subject: "2", Username: "bob"},
 			"op":     {Subject: "3", Username: "oscar", Groups: []string{"agent-operations"}},
+			"bot":    {Subject: "client-bot", Username: "bot", Machine: true},
 			"super":  {Subject: "5", Username: "root"},
 			"node-1": {Subject: "4", Username: "node-1"}, // a person with the name of a node
 		},
@@ -444,4 +452,94 @@ func TestDiscoveryOfHostedServices(t *testing.T) {
 	if s := list("alice")[wikiID]; s != nil {
 		t.Errorf("after disabling the endpoint: %v", s)
 	}
+}
+
+func TestListedRouteOpensHostedService(t *testing.T) {
+	f := newHostedFixture(t)
+	f.prober.results["http://flow:1"] = domain.ProbeResult{Connected: true, UI: true, Manifest: domain.HealthManifest{Name: "flow"}}
+	var entry pylonv1.CreateEndpointResponse
+	f.call("cert:node-1", "POST", endpointsPath, nexusEntry, 201, &entry)
+	f.registry.Poll(t.Context())
+
+	freePort := func() (net.Listener, int) {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln, ln.Addr().(*net.TCPAddr).Port
+	}
+	create := func(host, mode string, port int, state pylonv1.RouteState) *pylonv1.Route {
+		t.Helper()
+		var created pylonv1.CreateRouteResponse
+		f.call("op", "POST", "/v1/routes", fmt.Sprintf(`{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP",`+
+			`"port":%d,"match":{"host":%q}},"upstream":{"service_endpoint":{"endpoint_id":%q}},"access":{"mode":%q}}}`,
+			port, host, entry.GetEndpoint().GetEndpointId(), mode), 201, &created)
+		if got := created.GetRoute().GetStatus(); got.GetState() != state {
+			t.Fatalf("route %s is %v", host, got)
+		}
+		return created.GetRoute()
+	}
+	// check wants everyone in callers to see the service at route, with a
+	// route_id only if callers says so.
+	callers := map[string]bool{"alice": true, "op": false, "bot": false, "cert:builder": false}
+	check := func(when string, route *pylonv1.Route, launchable bool) {
+		t.Helper()
+		for as, may := range callers {
+			var list pylonv1.ServiceList
+			f.call(as, "GET", "/api/services", "", 200, &list)
+			if len(list.GetServices()) != 2 {
+				t.Fatalf("%s: %s sees %v", when, as, &list)
+			}
+			if fort := list.GetServices()[0]; fort.RouteId != nil {
+				t.Errorf("%s: %s gets a route_id for a fort-wide service: %v", when, as, fort)
+			}
+			s := list.GetServices()[1]
+			host := route.GetListener().GetMatch().GetHost()
+			if s.GetName() != route.GetId() || s.GetRoute() != "/"+route.GetId() || !strings.HasPrefix(s.GetBaseUrl(), "http://"+host+":") {
+				t.Errorf("%s: %s sees %v, want the route on %s", when, as, s, host)
+			}
+			if want := launchable && may; (s.RouteId != nil) != want || want && s.GetRouteId() != route.GetId() {
+				t.Errorf("%s: %s gets route_id %v, want one: %v", when, as, s.RouteId, want)
+			}
+		}
+		var list pylonv1.ServiceList
+		if f.call("bob", "GET", "/api/services", "", 200, &list); len(list.GetServices()) != 1 {
+			t.Errorf("%s: a person outside the team sees %v", when, &list)
+		}
+	}
+	const (
+		ticket, authenticated = "ROUTE_ACCESS_MODE_TICKET", "ROUTE_ACCESS_MODE_AUTHENTICATED"
+		active, failed        = pylonv1.RouteState_ROUTE_STATE_ACTIVE, pylonv1.RouteState_ROUTE_STATE_FAILED
+	)
+
+	ln, port := freePort()
+	ln.Close()
+	plain := create("plain.test", authenticated, port, active)
+	check("only an authenticated route", plain, false)
+
+	taken, takenPort := freePort() // another program has it
+	defer taken.Close()
+	create("failed.apps.example", ticket, takenPort, failed)
+	check("a failed ticket route", plain, false)
+
+	opens := create("wiki.apps.example", ticket, port, active)
+	check("a newer ticket route", opens, true)
+
+	// The operator's listing shows the same route, which only the team can launch.
+	launch := `{"route_id":"` + opens.GetId() + `"}`
+	if rr := postLaunch(f.token, "alice", launch); rr.Code != http.StatusOK {
+		t.Errorf("launch with the listed ID: %d %s", rr.Code, rr.Body)
+	}
+	wantLaunchError(t, postLaunch(f.token, "op", launch), http.StatusNotFound, "no_access")
+	wantLaunchError(t, postLaunch(f.token, "bot", launch), http.StatusForbidden, "people_only")
+
+	disabled := true
+	body, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(&pylonv1.UpdateRouteRequest{
+		Route: opens, BaseRevision: opens.GetRevision(), Disabled: &disabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.call("op", "PATCH", "/v1/routes/"+opens.GetId(), string(body), 200, nil)
+	check("the ticket route is disabled", plain, false)
 }

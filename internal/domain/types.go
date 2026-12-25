@@ -61,6 +61,9 @@ type ServiceEntry struct {
 	// ProjectID is the Hive project of a hosted service; empty means that the
 	// service is fort-wide.
 	ProjectID string `json:"project_id,omitempty"`
+	// RouteID is the ticket route that opens a hosted service. Pylon sets it,
+	// never the service's manifest, and only for callers who may launch it.
+	RouteID string `json:"route_id,omitempty"`
 }
 
 // ServiceTarget describes a configured service to probe and advertise.

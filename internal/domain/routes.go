@@ -67,6 +67,8 @@ type EndpointRoute struct {
 	DisplayName string // may be empty
 	// URL is where clients reach the route, without a slash at the end.
 	URL string
+	// Ticket reports whether the project's team can launch the route.
+	Ticket bool
 }
 
 // NetworkPolicy lists the source networks that may connect to the tcp, tls

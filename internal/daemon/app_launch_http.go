@@ -100,12 +100,16 @@ func signedInPerson(w http.ResponseWriter, r *http.Request, refusal string) (sub
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return "", false
 	}
-	if claims.AuthMethod != domain.AuthOIDC || claims.Machine {
+	if !isPerson(claims) {
 		writeLaunchError(w, http.StatusForbidden, "people_only", refusal)
 		return "", false
 	}
 	return claims.Subject, true
 }
+
+// isPerson reports whether c is a signed-in person: not a certificate, nor a
+// client signed in as itself. Only people can launch.
+func isPerson(c domain.Claims) bool { return c.AuthMethod == domain.AuthOIDC && !c.Machine }
 
 func validLaunchIDs(ids ...string) bool {
 	for _, id := range ids {
