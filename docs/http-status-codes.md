@@ -162,8 +162,9 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 
 Off while the [setting](#runtime-settings) `app_domain` is empty; the path is
 then `404`. It needs `--combine-url` with `--combine-cert` and `--combine-key`, or
-the setting is refused: Combine decides who may open an app, and Pylon
-asks it before it issues a ticket. A single computer uses `--local-app-port`
+the setting is refused: Combine decides who may open a static bundle app, and
+Pylon asks it before it issues a ticket. A [service](#services-on-ticket-routes) is
+for the team that owns its project, and Combine isn't asked. A single computer uses `--local-app-port`
 instead, with `http://<label>.localhost:<port>` in place of `https://<label>.<domain>`
 and `app_domain` `localhost`; see [local-auth.md](local-auth.md#apps-on-this-computer).
 
@@ -215,7 +216,7 @@ Errors are `AppAccessError`, except `401`, which is as for `/api/services`:
 |--------|--------|---------|
 | 400, 413 | `invalid_request` | Malformed or oversized body, missing ID, both ways of naming the app, invalid digest, too long `slot_id`, a digest or slot for a route to a service endpoint, or a route of your project whose access mode isn't `ticket` |
 | 403 | `people_only` | The caller is a client certificate, or a token issued to an OIDC client instead of a person |
-| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served. Also any `digest` but the route's from a user who isn't a member of the project's team, whether that build exists or not |
+| 404 | `no_access` | No access, no such project, app or route, no `ticket` route for the app, or the route isn't being served. For a service, everyone outside the project's team, operators included, and everyone while the teams aren't known. Also any `digest` but the route's from a user who isn't a member of the project's team, whether that build exists or not |
 | 409 | `build_not_available` | The build can't be opened any more. For a member of the project's team, also a `digest` that names no build of the app |
 | 429 | `rate_limited` | More than 10 launches by this user within a minute |
 | 500 | `internal` | Unexpected failure; the detail is logged |
@@ -277,7 +278,8 @@ cookie redeems the ticket.
 
 Redeeming sets the session cookie `__Host-pylon-app` (Secure, HttpOnly,
 SameSite=Strict, no Domain), valid on that host and route for
-`--app-session-ttl` (12 hours). Pylon stores only its hash. Every other path goes
+`--app-session-ttl` (12 hours); sessions for a service [end earlier](#services-on-ticket-routes).
+Pylon stores only its hash. Every other path goes
 to the app, needs a live session, and reaches the app without that cookie.
 
 For a static bundle, `GET` and `HEAD` of any other path stream that file of the
@@ -290,18 +292,17 @@ within 30 seconds. Combine gets only the user's subject, the path and `Range`,
 `If-Range` and `If-None-Match`; the browser gets only the content headers and
 `ETag` back, with `200`, `206`, `304` or `416`. A download may take as long as it
 needs, but ends when either side stalls for 60 seconds. `--bundle-dir` isn't used
-for `ticket` routes. Nothing decides yet who may open a service endpoint, so
-launching such a route gives `no_access`.
+for `ticket` routes.
 
 Errors on the origin are `AppAccessError`:
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
 | 400, 413 | `invalid_request` | Malformed or oversized body, or more than one session cookie (another app under the domain may have planted one) |
-| 401 | `session_expired` | No live session: open the app again |
+| 401 | `session_expired` | No live session, or one for a service that wasn't used for an hour: open the app again |
 | 403 | `ticket_invalid` | The ticket is unknown, expired, used, or for another host; never says which |
-| 403 | `invalid_request` | A service worker script, or a write or WebSocket upgrade whose `Origin` isn't exactly this host |
-| 404 | `no_access` | No access, or no such app, build or file. Also every request of a test build's session once its user has left the project's team. Paths with dot segments, encoded separators or backslashes get a plain 404 |
+| 403 | `invalid_request` | A service worker script, a write or WebSocket upgrade whose `Origin` isn't exactly this host, or a `GET` or `HEAD` that [another origin caused](#requests-from-other-origins) |
+| 404 | `no_access` | No access, or no such app, build or file. Also every request of a session for a service or a test build once its user has left the project's team. Paths with dot segments, encoded separators or backslashes get a plain 404 |
 | 405 | `invalid_request` | Wrong method on a path of Pylon's own or on a file |
 | 409 | `build_not_available` | The build can't be served any more. Only redeeming and reloading answer this; files of a removed build answer `no_access` |
 | 416 | `invalid_request` | The file doesn't have the requested range |
@@ -310,10 +311,52 @@ Errors on the origin are `AppAccessError`:
 | 502 | `upstream_unreachable` | Combine can't be reached or refuses Pylon itself; the ticket stays usable, and the detail is logged |
 
 Every answer has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: no-referrer` and a content security policy that allows
+`Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and a
+content security policy that allows
 WebAssembly and connections only to the app's own origin. The launch page can't
 be framed at all; the app can be framed only by its own origin, because the
 launch page shows it in a frame. A policy the app sends itself applies as well.
+
+### Requests from other origins
+
+All hosts under the app domain are one site, so `SameSite=Strict` doesn't keep a page
+of one app from sending requests with the user's cookie for another. On every ticket
+route, Pylon therefore refuses with `403 invalid_request`:
+
+- requests other than `GET`, `HEAD` and `OPTIONS`, and WebSocket upgrades, unless
+  `Origin` is exactly this host;
+- `GET` and `HEAD` whose `Sec-Fetch-Site` is anything but `same-origin` or `none`,
+  except for opening a page in a tab (`Sec-Fetch-Mode: navigate` with
+  `Sec-Fetch-Dest: document`). So links from elsewhere work, while frames, images,
+  scripts and `fetch` don't. Browsers that don't send `Sec-Fetch-Site` pass.
+
+A link can still open any page of an app, so a `GET` must not change anything.
+
+### Services on ticket routes
+
+A `ticket` route to a service endpoint opens a project's service in a browser tab.
+
+- **Who:** members of the Hive team that owns the project, by OIDC subject, as on
+  `authenticated` routes. Operators get no exception. Everyone else gets `no_access`,
+  and so does everyone while Pylon doesn't know the teams: before the first team sync,
+  and once Hive hasn't confirmed them for 24 hours.
+- **When:** at the launch, when the ticket is redeemed, and on every request. Open
+  WebSockets, event streams and downloads are checked every 5 seconds, and close when
+  the user has left the team or the session has ended.
+- **Session:** it ends after 1 hour without use, and 12 hours after the launch at the
+  latest, or after `--app-session-ttl` if that is shorter. Every request counts as use,
+  also one that a page sends by itself. An open WebSocket counts only while the browser
+  sends text or binary messages: pings, pongs and messages from the service don't.
+  Other long responses count only when they start. A restart of Pylon changes nothing,
+  except that up to the last minute of use may be forgotten.
+- **What the service must do:** serve a normal web page at `/`, which the launch page
+  shows in a frame of the same origin. So it must not forbid that itself, with
+  `frame-ancestors 'none'` or `X-Frame-Options: DENY`. A UI made only to be loaded into
+  Scope doesn't work. Its own cookies should have the `__Host-` prefix, because other
+  apps under the domain can set cookies for it otherwise.
+- **What the service sees:** neither the ticket nor Pylon's cookies, nor
+  `Authorization` or [identity headers](#requests-forwarded-on-http-routes-pylon--upstream)
+  that the client sent. It doesn't learn who the user is.
 
 ### Browser check: browser → Pylon
 

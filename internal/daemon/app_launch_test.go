@@ -233,7 +233,7 @@ func TestLaunch(t *testing.T) {
 		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 			t.Fatal(err)
 		}
-		if access.user != tc.user || resp.GetAppDomain() != "apps.example" {
+		if (tc.host == launchHost && access.user != tc.user) || resp.GetAppDomain() != "apps.example" {
 			t.Errorf("%s: user %q, domain %q", tc.name, access.user, resp.GetAppDomain())
 		}
 		if left := time.Until(resp.GetTicketExpiresAt().AsTime()); left <= 50*time.Second || left > time.Minute {
@@ -308,6 +308,8 @@ func TestLaunchErrors(t *testing.T) {
 		{"unknown build", "alice", strings.Replace(launchBody, launchDigest, otherDigest, 1), 409, "build_not_available"},
 		{"unknown build, not a member", "bob", strings.Replace(launchBody, launchDigest, otherDigest, 1), 404, "no_access"},
 		{"test build, not a member", "bob", strings.Replace(launchBody, launchDigest, testDigest, 1), 404, "no_access"},
+		{"service, not a member", "bob", `{"route_id":"` + f.serviceRoute + `"}`, 404, "no_access"},
+		{"service, machine", "bot", `{"route_id":"` + f.serviceRoute + `"}`, 403, "people_only"},
 		{"build of a service", "alice", `{"route_id":"` + f.serviceRoute + `","digest":"` + otherDigest + `"}`, 400, "invalid_request"},
 		{"slot of a service", "alice", `{"route_id":"` + f.serviceRoute + `","slot_id":"slot-1"}`, 400, "invalid_request"},
 		{"visible route without tickets", "alice", `{"route_id":"` + f.private + `"}`, 400, "invalid_request"},

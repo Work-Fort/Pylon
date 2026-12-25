@@ -51,8 +51,14 @@ func (c *openConn) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // client side by failing its blocked reads and writes. live.mu must be held,
 // which also keeps the connection from being reused for another request.
 func (c *openConn) kill() {
-	c.cancel()
-	rc := http.NewResponseController(c.ResponseWriter)
+	endRequest(c.ResponseWriter, c.cancel)
+}
+
+// endRequest is kill for the request that w answers. The caller keeps the
+// connection from being reused meanwhile.
+func endRequest(w http.ResponseWriter, cancel context.CancelFunc) {
+	cancel()
+	rc := http.NewResponseController(w)
 	past := time.Unix(1, 0)
 	rc.SetReadDeadline(past)  //nolint:errcheck // best effort
 	rc.SetWriteDeadline(past) //nolint:errcheck // best effort

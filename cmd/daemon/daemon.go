@@ -286,7 +286,7 @@ func NewCmd() *cobra.Command {
 	if err := cmd.Flags().MarkHidden(deprecatedOriginFlag); err != nil {
 		panic(err) // the flag is defined above
 	}
-	cmd.Flags().StringVar(&opts.appSessionTTL, "app-session-ttl", "12h", "How long a browser may use an app opened through a ticket route before it has to be opened again")
+	cmd.Flags().StringVar(&opts.appSessionTTL, "app-session-ttl", "12h", "How long a browser may use an app opened through a ticket route before it has to be opened again; for services, at most 12h, and 1h without use")
 
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
 		switch name {

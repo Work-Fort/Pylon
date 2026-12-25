@@ -579,6 +579,6 @@ func (t *Tickets) needsCheck(req *http.Request, r *pylonv1.Route, host, old stri
 	if old == "" {
 		return true
 	}
-	_, err := t.cfg.Store.GetRouteSession(req.Context(), hashToken(old), r.GetId(), host, t.cfg.Now())
+	_, err := t.findSession(req.Context(), old, r, host)
 	return err != nil
 }

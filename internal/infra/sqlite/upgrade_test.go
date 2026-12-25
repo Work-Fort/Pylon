@@ -214,11 +214,22 @@ func TestUpgradeAddsAppState(t *testing.T) {
 	if got, err := store.GetRouteTicket(ctx, "t", "r", "h", now); err != nil || got.Pin != "p" || got.State != ref {
 		t.Fatalf("ticket = %+v, %v", got, err)
 	}
-	if err := store.RedeemRouteTicket(ctx, "t", domain.RouteSession{Hash: "n", RouteID: "r", Host: "h", User: "ann", Pin: "p", State: ref, ExpiresAt: expires}, "", now); err != nil {
+	if err := store.RedeemRouteTicket(ctx, "t", domain.RouteSession{Hash: "n", RouteID: "r", Host: "h", User: "ann", Pin: "p", State: ref, ExpiresAt: expires, UsedAt: now}, "", now); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := store.GetRouteSession(ctx, "n", "r", "h", now); err != nil || got.Pin != "p" || got.State != ref {
 		t.Fatalf("session = %+v, %v", got, err)
+	}
+	for _, tc := range []struct{ use, want time.Time }{{now.Add(time.Minute), now.Add(time.Minute)}, {now, now.Add(time.Minute)}} {
+		if err := store.UseRouteSession(ctx, "n", tc.use); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := store.GetRouteSession(ctx, "n", "r", "h", now); err != nil || got.UsedAt.UnixMilli() != tc.want.UnixMilli() || !got.ExpiresAt.Equal(time.UnixMilli(expires.UnixMilli())) {
+			t.Errorf("session used at %s = %+v, %v", tc.use, got, err)
+		}
+	}
+	if err := store.UseRouteSession(ctx, "unknown", now); err != nil {
+		t.Error(err)
 	}
 }
 

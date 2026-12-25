@@ -62,8 +62,8 @@ func (s *Store) RedeemRouteTicket(ctx context.Context, ticketHash string, r doma
 			}
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO route_sessions (session_hash, route_id, host, subject, pinned_digest, state_digest, state_slot_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.Hash, r.RouteID, r.Host, r.User, r.Pin, r.State.Digest, r.State.SlotID, r.ExpiresAt.UnixMilli()); err != nil {
+			`INSERT INTO route_sessions (session_hash, route_id, host, subject, pinned_digest, state_digest, state_slot_id, expires_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.Hash, r.RouteID, r.Host, r.User, r.Pin, r.State.Digest, r.State.SlotID, r.ExpiresAt.UnixMilli(), r.UsedAt.UnixMilli()); err != nil {
 			return fmt.Errorf("store route session: %w", err)
 		}
 		return nil
@@ -73,18 +73,27 @@ func (s *Store) RedeemRouteTicket(ctx context.Context, ticketHash string, r doma
 // GetRouteSession returns a live session.
 func (s *Store) GetRouteSession(ctx context.Context, hash, routeID, host string, now time.Time) (domain.RouteSession, error) {
 	r := domain.RouteSession{Hash: hash, RouteID: routeID, Host: host}
-	var expires int64
+	var expires, used int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT subject, pinned_digest, state_digest, state_slot_id, expires_at FROM route_sessions WHERE session_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
-		hash, routeID, host, now.UnixMilli()).Scan(&r.User, &r.Pin, &r.State.Digest, &r.State.SlotID, &expires)
+		`SELECT subject, pinned_digest, state_digest, state_slot_id, expires_at, used_at FROM route_sessions WHERE session_hash = ? AND route_id = ? AND host = ? AND expires_at > ?`,
+		hash, routeID, host, now.UnixMilli()).Scan(&r.User, &r.Pin, &r.State.Digest, &r.State.SlotID, &expires, &used)
 	if isNoRows(err) {
 		return domain.RouteSession{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.RouteSession{}, fmt.Errorf("get route session: %w", err)
 	}
-	r.ExpiresAt = time.UnixMilli(expires)
+	r.ExpiresAt, r.UsedAt = time.UnixMilli(expires), time.UnixMilli(used)
 	return r, nil
+}
+
+// UseRouteSession records the use of a session.
+func (s *Store) UseRouteSession(ctx context.Context, hash string, now time.Time) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE route_sessions SET used_at = ? WHERE session_hash = ? AND used_at < ?`, now.UnixMilli(), hash, now.UnixMilli()); err != nil {
+		return fmt.Errorf("record use of route session: %w", err)
+	}
+	return nil
 }
 
 // EndRouteSessions ends the sessions of user and drops their tickets.

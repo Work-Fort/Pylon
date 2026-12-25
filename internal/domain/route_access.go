@@ -35,6 +35,7 @@ type RouteSession struct {
 	Pin       string // see RouteTicket
 	State     AppStateRef
 	ExpiresAt time.Time
+	UsedAt    time.Time // last stored use; see UseRouteSession
 }
 
 // RouteTicketStore persists the tickets and sessions of ticket routes.
@@ -52,6 +53,9 @@ type RouteTicketStore interface {
 	// GetRouteSession returns ErrNotFound for a session that is unknown,
 	// expired, or for another route or host.
 	GetRouteSession(ctx context.Context, hash, routeID, host string, now time.Time) (RouteSession, error)
+	// UseRouteSession records that the session was used at now. An earlier time
+	// than the recorded one, or an unknown session, changes nothing.
+	UseRouteSession(ctx context.Context, hash string, now time.Time) error
 	// EndRouteSessions ends every session of user and drops their unused
 	// tickets.
 	EndRouteSessions(ctx context.Context, user string) error

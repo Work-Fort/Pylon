@@ -26,8 +26,8 @@ const (
 // that the route names.
 type BuildAccess struct{ Apps domain.AppAccess }
 
-// CheckApp implements AppAccess. Nothing decides about service endpoints yet,
-// so nobody may open those.
+// CheckApp implements AppAccess. It refuses service endpoints, which Combine
+// knows nothing about.
 func (a BuildAccess) CheckApp(ctx context.Context, user string, r *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, error) {
 	if r.GetUpstream().GetStaticBundle() == nil {
 		return nil, ErrNoAppAccess
