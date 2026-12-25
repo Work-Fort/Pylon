@@ -23,6 +23,7 @@ import (
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 // One project holds a host: another project can't add any path on it, on
@@ -234,12 +235,7 @@ func openStore(t *testing.T) domain.Store {
 
 func freePort(t *testing.T) uint32 {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return uint32(ln.Addr().(*net.TCPAddr).Port)
+	return uint32(testport.Free(t))
 }
 
 func endpointRoute(port uint32, host string) *pylonv1.Route {

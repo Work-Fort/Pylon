@@ -11,9 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 // --- Daemon ---
@@ -442,16 +445,12 @@ func (d *Daemon) Stop() ([]byte, error) {
 
 // --- Helpers ---
 
-// FreePort returns a TCP address on localhost that was free when
-// checked. The port is released before returning, so another listener
-// may take it before the caller binds; prefer passing "127.0.0.1:0" to
-// StartDaemon, which retries on a lost bind race.
+// FreePort returns an address on localhost with a port that was free when
+// checked and that the kernel gives to nobody else; see testport.
 func FreePort() (string, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	port, err := testport.Pick()
 	if err != nil {
 		return "", err
 	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return addr, nil
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil
 }

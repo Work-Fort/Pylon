@@ -71,12 +71,12 @@ func TestEndpointRouteIsTheOldestActiveRoute(t *testing.T) {
 	want("no route", "")
 
 	// Another program has the port of the oldest route, so it fails.
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	takenPort := freePort(t)
+	taken, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", takenPort))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	takenPort := uint32(taken.Addr().(*net.TCPAddr).Port)
 	failed, err := f.g.Create(ctx, route("failed.test", takenPort), operator)
 	if err != nil || failed.GetStatus().GetState() != pylonv1.RouteState_ROUTE_STATE_FAILED {
 		t.Fatalf("route on a taken port: %v, %v", failed.GetStatus(), err)

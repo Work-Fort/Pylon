@@ -94,16 +94,6 @@ func mustCreate(t *testing.T, g *Registry, r *pylonv1.Route) *pylonv1.Route {
 	return out
 }
 
-func freeUDPPort(t *testing.T) uint32 {
-	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc.Close()
-	return uint32(pc.LocalAddr().(*net.UDPAddr).Port)
-}
-
 // tcpBackend echoes what it reads; after the client's EOF it writes "bye"
 // and closes. It counts accepted connections.
 func tcpBackend(t *testing.T, accepted *atomic.Int32) string {
@@ -281,7 +271,7 @@ func TestUDPRouteConcurrentClients(t *testing.T) {
 	var got atomic.Int32
 	g, store := newRawRegistry(t)
 	addEndpoint(t, store, "ep_udp", "prj", "udp://"+udpBackend(t, &got))
-	port := freeUDPPort(t)
+	port := freePort(t)
 	mustCreate(t, g, rawRoute(pUDP, port, "ep_udp", "local"))
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
 
@@ -330,7 +320,7 @@ func TestUDPFlowsExpireWhenIdle(t *testing.T) {
 	g, store := newRawRegistry(t)
 	g.plane.udpIdle = 200 * time.Millisecond
 	addEndpoint(t, store, "ep_udp", "prj", "udp://"+udpBackend(t, &got))
-	port := freeUDPPort(t)
+	port := freePort(t)
 	mustCreate(t, g, rawRoute(pUDP, port, "ep_udp", "local"))
 
 	c, err := net.Dial("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
@@ -360,7 +350,7 @@ func TestUDPDeniedNeverReachesBackend(t *testing.T) {
 	var got atomic.Int32
 	g, store := newRawRegistry(t)
 	addEndpoint(t, store, "ep_udp", "prj", "udp://"+udpBackend(t, &got))
-	port := freeUDPPort(t)
+	port := freePort(t)
 	mustCreate(t, g, rawRoute(pUDP, port, "ep_udp", "none"))
 
 	c, err := net.Dial("udp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))

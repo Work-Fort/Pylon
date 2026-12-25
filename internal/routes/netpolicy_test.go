@@ -187,7 +187,7 @@ func TestPolicyChangeClosesDeniedUDPFlows(t *testing.T) {
 	var got atomic.Int32
 	g, store := newRawRegistry(t)
 	addEndpoint(t, store, "ep_udp", "prj", "udp://"+udpBackend(t, &got))
-	port := freeUDPPort(t)
+	port := freePort(t)
 	mustCreate(t, g, rawRoute(pUDP, port, "ep_udp", "local"))
 
 	kept, denied := dialFrom(t, "udp", "127.0.0.1", port), dialFrom(t, "udp", "127.0.0.2", port)

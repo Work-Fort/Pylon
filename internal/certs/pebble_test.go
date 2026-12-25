@@ -20,6 +20,8 @@ import (
 	"github.com/letsencrypt/pebble/v2/va"
 	"github.com/letsencrypt/pebble/v2/wfe"
 	"github.com/miekg/dns"
+
+	"github.com/Work-Fort/Pylon/internal/testport"
 )
 
 const (
@@ -40,29 +42,19 @@ type testCA struct {
 	dns       *testDNS
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
-}
-
 func newTestCA(t *testing.T, requireEAB bool) *testCA {
 	t.Helper()
 	t.Setenv("PEBBLE_VA_NOSLEEP", "1")
 	t.Setenv("PEBBLE_WFE_NONCEREJECT", "0")
 	t.Setenv("PEBBLE_AUTHZREUSE", "0") // every order has to answer a challenge
-	c := &testCA{tlsPort: freePort(t), dns: newTestDNS(t)}
+	c := &testCA{tlsPort: testport.Free(t), dns: newTestDNS(t)}
 	quiet := stdlog.New(io.Discard, "", 0)
 	store := db.NewMemoryStore()
 	if err := errors.Join(store.AddExternalAccountKeyByID(eabKeyID, eabKey), store.AddBlockedDomain(blocked)); err != nil {
 		t.Fatal(err)
 	}
 	authority := ca.New(quiet, store, "", "ecdsa", 0, 1, map[string]ca.Profile{"default": {ValidityPeriod: certHours * 3600}})
-	validator := va.New(quiet, freePort(t), c.tlsPort, false, c.dns.addr, store)
+	validator := va.New(quiet, testport.Free(t), c.tlsPort, false, c.dns.addr, store)
 	front := wfe.New(quiet, store, validator, authority, []string{"ca.test"}, false, requireEAB, 1, 1)
 	srv := httptest.NewTLSServer(front.Handler())
 	t.Cleanup(srv.Close)
