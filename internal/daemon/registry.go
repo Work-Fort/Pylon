@@ -236,6 +236,7 @@ func signalOnce(ch chan struct{}) {
 // Clients tell services apart by name and route, so a hosted service has those
 // of the Pylon route that serves it, not the ones it picks itself. Without such
 // a route, or if a fort-wide service has the same name or route, it is left out.
+// RouteID is set for every ticket route: clear it for callers who can't launch it.
 func (r *Registry) Services() []domain.ServiceEntry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -258,6 +259,9 @@ func (r *Registry) Services() []domain.ServiceEntry {
 					continue
 				}
 				e.Name, e.Route, e.BaseURL = route.ID, "/"+route.ID, route.URL
+				if route.Ticket {
+					e.RouteID = route.ID
+				}
 				if names[e.Name] || paths[e.Route] {
 					continue
 				}

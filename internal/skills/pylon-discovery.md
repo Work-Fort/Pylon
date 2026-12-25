@@ -69,12 +69,20 @@ The body is `{"services": [ServiceEntry, ...]}` in registration order, served fr
 | `commands_path` | string? | Same-service path of the service's command catalog (e.g. `/api/commands`). Resolve it against `base_url`. |
 | `notification_sounds` | map? | Up to 8 `key -> /ui/...` paths of notification sounds, relative to `base_url`. |
 | `project_id` | string? | Hive project of a hosted service; omitted for a fort-wide one. |
+| `route_id` | string? | ID of the route that opens a hosted service in its own browser tab. Only present when the caller can launch it now; never for a fort-wide service. |
 
 Notes:
 
-- A hosted service is listed only while an active route serves its endpoint; with several, `base_url` is that of the
-  oldest. It never shows the endpoint's own address. The route checks access: an `authenticated` one needs the user's
+- A hosted service is listed only while an active route serves its endpoint; with several, `name`, `route` and `base_url`
+  describe the oldest `ticket` route, else the oldest of the others. It never shows the endpoint's own address. The route checks access: an `authenticated` one needs the user's
   bearer token. Pylon passes the path prefix on to the service.
+- To open a hosted service, send its `route_id` as `{"route_id":"rte_..."}` to `POST /api/apps/launch` and open the
+  `launch_url` from the answer in a new tab. Launch again each time: the link works once, within 60 seconds.
+- `route_id` is set by Pylon, never by the service, and depends on who asks. It is there only for a signed-in person in
+  the project's team, and only while a `ticket` route to the service is active. Operators see the hosted services of
+  every project, but get a `route_id` only for those of their own teams. Agents with a certificate and OIDC clients
+  signed in as themselves never get one. Without a `route_id` the caller can't open the service this way; don't use
+  `name` instead.
 - `name` and `route` of a hosted service stay the same while the same route serves it, whatever its manifest says. Two
   projects can both host a `dashboard`: tell them apart by `name`, and show `label`. One with the `name` or `route` of a
   fort-wide service is left out.
