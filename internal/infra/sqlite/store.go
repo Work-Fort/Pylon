@@ -196,7 +196,8 @@ CREATE TABLE IF NOT EXISTS route_sessions (
 	expires_at   INTEGER NOT NULL, -- Unix milliseconds
 	state_digest  TEXT NOT NULL DEFAULT '', -- see upgrade
 	state_slot_id TEXT NOT NULL DEFAULT '', -- see upgrade
-	pinned_digest TEXT NOT NULL DEFAULT ''  -- see upgrade
+	pinned_digest TEXT NOT NULL DEFAULT '', -- see upgrade
+	used_at       INTEGER NOT NULL DEFAULT 0 -- Unix milliseconds; see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
 -- Per-user app addresses of older versions, from v0.23 on. They never served an app, and their
@@ -285,6 +286,8 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		{"route_sessions", "state_slot_id", `ALTER TABLE route_sessions ADD COLUMN state_slot_id TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "pinned_digest", `ALTER TABLE route_tickets ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
 		{"route_sessions", "pinned_digest", `ALTER TABLE route_sessions ADD COLUMN pinned_digest TEXT NOT NULL DEFAULT ''`},
+		// 0 ends the old sessions for service endpoints, of which there are none.
+		{"route_sessions", "used_at", `ALTER TABLE route_sessions ADD COLUMN used_at INTEGER NOT NULL DEFAULT 0`},
 		{"route_certificate_settings", "check_http_names", `ALTER TABLE route_certificate_settings ADD COLUMN check_http_names INTEGER NOT NULL DEFAULT 0`},
 		{"route_certificate_settings", "revision", `ALTER TABLE route_certificate_settings ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
 		{"route_certificate_settings", "updated_at", `ALTER TABLE route_certificate_settings ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`},

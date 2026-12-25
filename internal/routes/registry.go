@@ -58,8 +58,8 @@ type Config struct {
 	Binds     Binds
 	Bundles   *Bundles
 	Validator domain.TokenValidator
-	// Projects says who may use authenticated routes, and open test builds on
-	// ticket routes. Nil lets nobody.
+	// Projects says who may use authenticated routes, and open services and test
+	// builds on ticket routes. Nil lets nobody.
 	Projects domain.ProjectAccess
 	// Roles says who holds the Hive role an authenticated route asks for. Nil
 	// means that nobody does.

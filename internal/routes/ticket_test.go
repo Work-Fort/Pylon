@@ -82,7 +82,7 @@ type ticketFixture struct {
 	clock   *clock
 	port    uint32
 	route   *pylonv1.Route
-	team    *team // of project prj; set by newBundleFixture
+	team    *team // of project prj
 
 	mu   sync.Mutex
 	seen []*http.Request // what reached the service
@@ -116,7 +116,8 @@ func newTicketFixture(t *testing.T) *ticketFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.g = New(Config{Store: store, Tickets: f.tickets})
+	f.team = newTeam("ann", "bob", "cat")
+	f.g = New(Config{Store: store, Tickets: f.tickets, Projects: f.team})
 	t.Cleanup(f.g.Close)
 	f.route = f.create(ticketRoute(f.port, appHost))
 	return f
@@ -457,7 +458,8 @@ func TestTicketHeadersOnEveryAnswer(t *testing.T) {
 			}
 		}
 		if len(h.Values("Cache-Control")) != 1 || h.Get("Cache-Control") != "no-store" ||
-			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
+			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" ||
+			h.Get("Cross-Origin-Resource-Policy") != "same-origin" {
 			t.Errorf("%s: headers %v", name, h)
 		}
 		if h.Get("Cross-Origin-Opener-Policy")+h.Get("Cross-Origin-Embedder-Policy") != "" {
@@ -564,6 +566,10 @@ func TestReservedPathNotShadowed(t *testing.T) {
 func TestTicketAccessCheck(t *testing.T) {
 	f := newTicketFixture(t)
 	ctx := context.Background()
+	const host = "bundle.apps.example"
+	in := ticketRoute(f.port, host)
+	in.Upstream = &pylonv1.Upstream{Kind: &pylonv1.Upstream_StaticBundle{StaticBundle: &pylonv1.StaticBundle{AppId: "app", Digest: buildA}}}
+	f.route = f.create(in)
 	ticket, token := f.launch("ann", f.route), f.open("ann", f.route)
 	for _, tc := range []struct {
 		err    error
@@ -579,20 +585,20 @@ func TestTicketAccessCheck(t *testing.T) {
 		if l, err := f.g.Launch(ctx, "ann", f.route.GetId(), ""); !errors.Is(err, tc.err) || l != (Launch{}) {
 			t.Errorf("%s: launch = %v, want no launch", tc.code, err)
 		}
-		a := f.redeem(appHost, ticket)
+		a := f.redeem(host, ticket)
 		f.want("redeem", a, tc.status, tc.code)
 		if a.session() != "" || strings.Contains(a.body, "secret") {
 			t.Errorf("%s: got a session or a raw error", tc.code)
 		}
-		f.want("reload", f.redeem(appHost, "", cookie(token)), tc.status, tc.code)
+		f.want("reload", f.redeem(host, "", cookie(token)), tc.status, tc.code)
 	}
 	f.access.fail(nil)
-	f.want("the ticket is still good", f.redeem(appHost, ticket), 200, "")
+	f.want("the ticket is still good", f.redeem(host, ticket), 200, "")
 
 	for name, body := range map[string]string{"not JSON": "ticket", "wrong type": `{"ticket":1}`} {
-		f.want(name, f.do("POST", appHost, redeemURL, body, header("Origin", "https://"+appHost)), 400, "invalid_request")
+		f.want(name, f.do("POST", host, redeemURL, body, header("Origin", "https://"+host)), 400, "invalid_request")
 	}
-	f.want("too large", f.redeem(appHost, strings.Repeat("a", maxRedeemBody)), 413, "invalid_request")
+	f.want("too large", f.redeem(host, strings.Repeat("a", maxRedeemBody)), 413, "invalid_request")
 
 	member := f.create(func() *pylonv1.Route { r := ticketRoute(f.port, "plain.test"); r.Access.Mode = 1; return r }())
 	disabled := true
@@ -601,7 +607,7 @@ func TestTicketAccessCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, id := range map[string]string{"unknown": "rte_0", "another access mode": member.GetId(), "disabled": off.GetId()} {
-		if _, err := f.g.Launch(ctx, "ann", id, ""); !errors.Is(err, ErrNoAppAccess) {
+		if _, err := f.g.Launch(ctx, "eve", id, ""); !errors.Is(err, ErrNoAppAccess) {
 			t.Errorf("launch of a route that is %s = %v", name, err)
 		}
 	}

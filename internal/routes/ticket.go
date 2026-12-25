@@ -90,8 +90,9 @@ var (
 
 // AppAccess decides who may open the app behind a ticket route.
 type AppAccess interface {
-	// CheckApp returns what the launch page needs to start the app for user,
-	// an OIDC subject. It returns ErrNoAppAccess, ErrBuildGone, or
+	// CheckApp returns what the launch page needs to start the static bundle
+	// app for user, an OIDC subject. Routes to service endpoints never get here:
+	// they are for the project's team. It returns ErrNoAppAccess, ErrBuildGone, or
 	// domain.ErrUnreachable when the deciding service can't be asked. Any
 	// error means that the app must not be opened.
 	CheckApp(ctx context.Context, user string, route *pylonv1.Route) (*pylonv1.RedeemAppTicketResponse, error)
@@ -112,7 +113,8 @@ type TicketConfig struct {
 	Files domain.AppFiles
 	// State keeps the app state of static bundles. Without it there is none.
 	State AppStateService
-	// SessionTTL is how long a session lasts; 0 means 12 hours.
+	// SessionTTL is how long a session lasts; 0 means 12 hours. Sessions for
+	// service endpoints may end earlier; see serviceIdle.
 	SessionTTL time.Duration
 	Now        func() time.Time // time.Now when nil
 }
@@ -123,9 +125,13 @@ type Tickets struct {
 	cfg   TicketConfig
 	stall time.Duration
 	state *stateGateway
+	uses  *sessionUses
+	// recheck is recheckInterval, except in tests.
+	recheck time.Duration
 	// domain replaces cfg.Domain, which is only its first value.
 	domain atomic.Pointer[string]
-	// projects says who may open test builds; New sets it. Nil lets nobody.
+	// projects says who may open services and test builds; New sets it. Nil lets
+	// nobody.
 	projects domain.ProjectAccess
 	// checks is nil unless apps are at local origins.
 	checks *browserChecks
@@ -154,6 +160,7 @@ func NewTickets(cfg TicketConfig) (*Tickets, error) {
 	}
 	t := &Tickets{
 		cfg: cfg, stall: stallTimeout, state: newStateGateway(cfg.State, cfg.Now),
+		uses: newSessionUses(cfg.Store, cfg.Now), recheck: recheckInterval,
 		launches: map[string][]time.Time{},
 	}
 	t.domain.Store(&cfg.Domain)
@@ -384,6 +391,10 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 			writeAppError(w, http.StatusForbidden, "invalid_request", "The request came from another origin.")
 			return
 		}
+		if causedElsewhere(req) {
+			writeAppError(w, http.StatusForbidden, "invalid_request", "The request came from another origin.")
+			return
+		}
 		// Cleaned, so that no spelling of the reserved path gets through.
 		p := path.Clean(req.URL.Path)
 		if p+"/" == launchPrefix || strings.HasPrefix(p, launchPrefix) {
@@ -408,7 +419,7 @@ func (t *Tickets) handler(r *pylonv1.Route, next http.Handler) http.Handler {
 			t.serveFile(w, req, build, s.User)
 			return
 		}
-		next.ServeHTTP(w, withoutSessionCookie(req))
+		t.serveService(w, req, build, host, s, next)
 	})
 }
 
@@ -487,18 +498,18 @@ func (t *Tickets) redeem(w http.ResponseWriter, req *http.Request, r *pylonv1.Ro
 	if !ok {
 		return
 	}
-	token, replaces := newToken(), ""
+	token, replaces, lifetime := newToken(), "", t.lifetime(r)
 	if old != "" {
 		replaces = hashToken(old)
 	}
 	if err := t.cfg.Store.RedeemRouteTicket(req.Context(), hash, domain.RouteSession{
 		Hash: hashToken(token), RouteID: r.GetId(), Host: host, User: ticket.User, Pin: ticket.Pin, State: ticket.State,
-		ExpiresAt: now.Add(t.cfg.SessionTTL),
+		ExpiresAt: now.Add(lifetime), UsedAt: now,
 	}, replaces, now); err != nil {
 		writeRedeemError(w, err)
 		return
 	}
-	setHostCookie(w, sessionCookie, token, int(t.cfg.SessionTTL/time.Second))
+	setHostCookie(w, sessionCookie, token, int(lifetime/time.Second))
 	if checked {
 		setHostCookie(w, pendingCookie, "", -1)
 	}
@@ -516,15 +527,22 @@ func writeRedeemed(w http.ResponseWriter, app *pylonv1.RedeemAppTicketResponse, 
 
 // pinned returns the route to serve user with: r itself, or for a pin a copy of
 // r that names the pinned build. Only members of the project's team may open a
-// build other than the route's; everyone else gets ErrNoAppAccess, without
-// Combine being asked. It must be called for every request, because people leave
-// teams. A pin never falls back to the route's build.
+// service, or a build other than the route's; everyone else gets
+// ErrNoAppAccess, without Combine being asked. It must be called for every
+// request, because people leave teams. A pin never falls back to the route's
+// build.
 func (t *Tickets) pinned(user string, r *pylonv1.Route, pin string) (*pylonv1.Route, error) {
 	bundle := r.GetUpstream().GetStaticBundle()
+	if bundle == nil {
+		if pin != "" || !isMember(t.projects, user, r) {
+			return nil, ErrNoAppAccess
+		}
+		return r, nil
+	}
 	if pin == "" || pin == bundle.GetDigest() {
 		return r, nil
 	}
-	if bundle == nil || !isMember(t.projects, user, r) {
+	if !isMember(t.projects, user, r) {
 		return nil, ErrNoAppAccess
 	}
 	out := proto.Clone(r).(*pylonv1.Route)
@@ -532,12 +550,16 @@ func (t *Tickets) pinned(user string, r *pylonv1.Route, pin string) (*pylonv1.Ro
 	return out, nil
 }
 
-// check asks whether user may open the build that pin names, or the route's
-// build without a pin.
+// check asks whether user may open the service of the route, the build that pin
+// names, or the route's build without a pin.
 func (t *Tickets) check(ctx context.Context, user string, r *pylonv1.Route, pin string) (*pylonv1.RedeemAppTicketResponse, error) {
 	build, err := t.pinned(user, r, pin)
 	if err != nil {
 		return nil, err
+	}
+	if isService(build) {
+		// A service has no recorded metadata.
+		return &pylonv1.RedeemAppTicketResponse{Title: r.GetDisplayName()}, nil
 	}
 	app, err := t.cfg.Access.CheckApp(ctx, user, build)
 	if build != r && errors.Is(err, ErrNoAppAccess) {
@@ -553,10 +575,6 @@ func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string
 	app, err := t.check(req.Context(), user, r, pin)
 	switch {
 	case err == nil:
-		if r.GetUpstream().GetServiceEndpoint() != nil {
-			// A service has no recorded metadata.
-			app = &pylonv1.RedeemAppTicketResponse{Title: r.GetDisplayName()}
-		}
 		return app, true
 	case errors.Is(err, ErrNoAppAccess):
 		writeNoAppAccess(w)
@@ -572,8 +590,8 @@ func (t *Tickets) checkApp(w http.ResponseWriter, req *http.Request, user string
 	return nil, false
 }
 
-// session returns the live session of the request, and answers the request
-// when it has none.
+// session returns the live session of the request, which counts as a use of it,
+// and answers the request when it has none.
 func (t *Tickets) session(w http.ResponseWriter, req *http.Request, r *pylonv1.Route, host string) (domain.RouteSession, bool) {
 	token, err := sessionToken(req)
 	if err != nil {
@@ -581,8 +599,11 @@ func (t *Tickets) session(w http.ResponseWriter, req *http.Request, r *pylonv1.R
 		return domain.RouteSession{}, false
 	}
 	if token != "" {
-		s, err := t.cfg.Store.GetRouteSession(req.Context(), hashToken(token), r.GetId(), host, t.cfg.Now())
+		s, err := t.findSession(req.Context(), token, r, host)
 		if err == nil {
+			if isService(r) {
+				t.uses.use(s)
+			}
 			return s, true
 		}
 		if !errors.Is(err, domain.ErrNotFound) {
@@ -647,6 +668,21 @@ func safeRequest(req *http.Request) bool {
 		return req.Header.Get("Upgrade") == ""
 	}
 	return false
+}
+
+// causedElsewhere reports whether a page of another origin caused this GET or
+// HEAD, other than by opening a page in a tab of its own. Hosts under the app
+// domain are one site, so the browser sends the session cookie along. Browsers
+// that don't say where a request comes from pass.
+func causedElsewhere(req *http.Request) bool {
+	site := req.Header.Values("Sec-Fetch-Site")
+	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || len(site) == 0 {
+		return false
+	}
+	if len(site) == 1 && (site[0] == "same-origin" || site[0] == "none") {
+		return false
+	}
+	return req.Header.Get("Sec-Fetch-Mode") != "navigate" || req.Header.Get("Sec-Fetch-Dest") != "document"
 }
 
 func (t *Tickets) sameOrigin(req *http.Request) bool {
@@ -738,6 +774,7 @@ func (w *originWriter) WriteHeader(status int) {
 		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 	}
 	w.ResponseWriter.WriteHeader(status)

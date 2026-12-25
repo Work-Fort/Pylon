@@ -39,6 +39,7 @@ type settingsAPI struct {
 	handler http.Handler
 	admin   *daemon.Admin
 	reg     *routes.Registry
+	members projectMembers // of the projects of routes
 }
 
 // newSettingsAPI serves routes to one endpoint, ep, of project prj.
@@ -67,7 +68,8 @@ func newSettingsAPI(t *testing.T) *settingsAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := routes.New(routes.Config{Store: store, Tickets: tickets})
+	members := projectMembers{}
+	reg := routes.New(routes.Config{Store: store, Tickets: tickets, Projects: members})
 	t.Cleanup(reg.Close)
 	admin.Reconfigure = reg.Reconfigure
 	srv, err := daemon.NewServer(daemon.ServerConfig{
@@ -79,7 +81,7 @@ func newSettingsAPI(t *testing.T) *settingsAPI {
 	}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "app") }))
 	t.Cleanup(up.Close)
-	a := &settingsAPI{t: t, handler: srv.Handler, admin: admin, reg: reg}
+	a := &settingsAPI{t: t, handler: srv.Handler, admin: admin, reg: reg, members: members}
 	a.call("POST", "/api/admin/endpoints", `{"id":"ep","project_id":"prj","url":"`+up.URL+`"}`, http.StatusCreated, nil)
 	return a
 }
@@ -219,6 +221,10 @@ func TestSettingsAppDomainAppliesLive(t *testing.T) {
 		t.Fatalf("app_domain = %q", got)
 	}
 	id := a.create("one.apps.example", "", "TICKET", port)
+	if body := launch(id, http.StatusNotFound); !strings.Contains(body, "no_access") {
+		t.Errorf("launch by an operator outside the team = %s", body)
+	}
+	a.members["prj"] = "2"
 	if body := launch(id, http.StatusOK); !strings.Contains(body, "https://one.apps.example/") {
 		t.Errorf("launch = %s", body)
 	}

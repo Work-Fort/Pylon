@@ -288,7 +288,7 @@ func TestBundleAccessRemoved(t *testing.T) {
 	m.set(func() { m.users["ann"] = true })
 	f.want("access is back", f.do("GET", bundleHost, "/index.html", "", cookie(token)), 200, "")
 
-	// Nothing decides about services, so nobody opens them.
+	// Combine knows nothing about services; see TestServiceIsForTheTeam.
 	service := ticketRoute(f.port, appHost)
 	if _, err := (BuildAccess{}).CheckApp(ctx, "ann", service); !errors.Is(err, ErrNoAppAccess) {
 		t.Errorf("access to a service = %v", err)
