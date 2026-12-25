@@ -94,7 +94,8 @@ type Caller struct {
 	// Open is the grant that open access needs.
 	Open bool
 	// SuperAdmin may loosen what keeps host names from public certificates and
-	// projects from each other's names.
+	// projects from each other's names, and decide where routes on the
+	// addresses of services lead.
 	SuperAdmin bool
 	// Source is the endpoint source the caller's identity stands for, if any.
 	// Operators stand for domain.SourceOperator without it.
@@ -414,6 +415,9 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	}
 	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
+	}
+	if err := g.checkService(ctx, cur, r, c); err != nil {
+		return err
 	}
 	if servesAlike(cur, r) {
 		if disabledRoute(cur) && !disabledRoute(r) {

@@ -535,14 +535,20 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus `/api/admin/services*` except for adding a service or changing its `url` or `probe_url`, `/api/admin/settings`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*`, adding services and changing their addresses, routes on those addresses, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
 Groups come from the OIDC `groups` claim and from memberships stored in Pylon;
 certificate callers have only the latter, so a `super_admin` must add an agent
-to `agent-operations` before it can onboard services.
+to `agent-operations` before it can manage services.
+
+Clients send users' tokens to the addresses of services, so only a `super_admin`
+decides where they lead. Anyone else gets `403` for adding a service, for a `PUT`
+that changes its `url` or `probe_url` (the stored values must be repeated exactly),
+and for adding, enabling or redirecting a route on the address of a service
+(*Routes on the addresses of services* in the `pylon-daemon` skill).
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
 `user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. It is a one-time
@@ -575,10 +581,10 @@ request with a key that Pylon doesn't know is refused with `400`.
 | Route | Success |
 |-------|---------|
 | `GET /api/admin/services` | 200 `{"services": [...]}` |
-| `POST /api/admin/services` | 201 record (optional `?wait=true`) |
+| `POST /api/admin/services` | 201 record (optional `?wait=true`); `super_admin` only |
 | `POST /api/admin/services/probe` | 200 probe result (see below) |
 | `GET /api/admin/services/{id}` | 200 record |
-| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`) |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `url` or `probe_url` needs `super_admin` |
 | `DELETE /api/admin/services/{id}` | 204 |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; 400 changes nothing |

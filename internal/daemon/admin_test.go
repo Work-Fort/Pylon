@@ -140,9 +140,9 @@ func TestAdmin_Authorization(t *testing.T) {
 func TestAdmin_ServicesAndSettings(t *testing.T) {
 	f := newAdminFixture(t, root)
 
-	created := f.call(t, "op", "POST", "/api/admin/services", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
+	created := f.call(t, "super", "POST", "/api/admin/services", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
 	id := created["id"].(string)
-	f.call(t, "op", "POST", "/api/admin/services", `{"url":"https://a.example.com"}`, http.StatusConflict)
+	f.call(t, "super", "POST", "/api/admin/services", `{"url":"https://a.example.com"}`, http.StatusConflict)
 	for _, body := range []string{
 		`{}`,
 		`{"url":"a.example.com"}`,
@@ -153,7 +153,7 @@ func TestAdmin_ServicesAndSettings(t *testing.T) {
 		`{"url":"https://b.example.com"}{}`,
 		`not json`,
 	} {
-		f.call(t, "op", "POST", "/api/admin/services", body, http.StatusBadRequest)
+		f.call(t, "super", "POST", "/api/admin/services", body, http.StatusBadRequest)
 	}
 	f.call(t, "op", "GET", "/api/admin/services/"+id, "", http.StatusOK)
 	f.call(t, "op", "PUT", "/api/admin/services/"+id, `{"name":"a2","url":"https://a.example.com"}`, http.StatusOK)
@@ -540,12 +540,12 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 	}
 
 	// Without wait nothing is probed until the poll loop runs.
-	f.call(t, "op", "POST", "/api/admin/services?wait=false", `{"name":"lazy","url":"https://lazy.example.com"}`, http.StatusCreated)
+	f.call(t, "super", "POST", "/api/admin/services?wait=false", `{"name":"lazy","url":"https://lazy.example.com"}`, http.StatusCreated)
 	if got := f.services(t); len(got) != 0 {
 		t.Fatalf("services = %v before any poll, want empty", got)
 	}
 
-	created := f.call(t, "op", "POST", "/api/admin/services?wait=true", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
+	created := f.call(t, "super", "POST", "/api/admin/services?wait=true", `{"name":"a","url":"https://a.example.com"}`, http.StatusCreated)
 	id, _ := created["id"].(string)
 	if id == "" || created["url"] != "https://a.example.com" || created["name"] != "a" {
 		t.Fatalf("created = %v", created)
@@ -558,7 +558,7 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 		t.Fatalf("services after create?wait = %v, want connected alpha", got)
 	}
 
-	updated := f.call(t, "op", "PUT", "/api/admin/services/"+id+"?wait=1", `{"name":"b","url":"https://b.example.com"}`, http.StatusOK)
+	updated := f.call(t, "super", "PUT", "/api/admin/services/"+id+"?wait=1", `{"name":"b","url":"https://b.example.com"}`, http.StatusOK)
 	if updated["id"] != id || updated["url"] != "https://b.example.com" {
 		t.Fatalf("updated = %v", updated)
 	}
@@ -568,7 +568,7 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 	}
 
 	// An unreachable target is still created and cached as disconnected.
-	down := f.call(t, "op", "POST", "/api/admin/services?wait=true",
+	down := f.call(t, "super", "POST", "/api/admin/services?wait=true",
 		`{"name":"down","label":"Down","url":"https://down.example.com"}`, http.StatusCreated)
 	got = f.services(t)
 	if len(got) != 2 || got[1]["name"] != "down" || got[1]["label"] != "Down" || got[1]["connected"] != false {
@@ -581,7 +581,7 @@ func TestAdmin_CreateAndUpdateWait(t *testing.T) {
 	}
 
 	// An invalid wait value is rejected before anything is written.
-	f.call(t, "op", "POST", "/api/admin/services?wait=maybe", `{"name":"c","url":"https://c.example.com"}`, http.StatusBadRequest)
+	f.call(t, "super", "POST", "/api/admin/services?wait=maybe", `{"name":"c","url":"https://c.example.com"}`, http.StatusBadRequest)
 	f.call(t, "op", "PUT", "/api/admin/services/"+id+"?wait=", `{"name":"c","url":"https://c.example.com"}`, http.StatusBadRequest)
 	records, err := f.store.ListServices(context.Background())
 	if err != nil || len(records) != 3 {
@@ -612,10 +612,10 @@ func TestAdmin_ServiceCommandsPath(t *testing.T) {
 		"/a b",
 	} {
 		body, _ := json.Marshal(map[string]string{"url": "https://hive.example.com", "commands_path": cp})
-		f.call(t, "op", "POST", "/api/admin/services", string(body), http.StatusBadRequest)
+		f.call(t, "super", "POST", "/api/admin/services", string(body), http.StatusBadRequest)
 	}
 
-	created := f.call(t, "op", "POST", "/api/admin/services",
+	created := f.call(t, "super", "POST", "/api/admin/services",
 		`{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:17000","health_path":"/v1/health","commands_path":" /v1/commands "}`,
 		http.StatusCreated)
 	id := created["id"].(string)
@@ -646,5 +646,41 @@ func TestAdmin_ServiceCommandsPath(t *testing.T) {
 		http.StatusOK)
 	if _, present := updated["commands_path"]; present {
 		t.Fatalf("cleared commands_path must be omitted: %v", updated)
+	}
+}
+
+// Clients send users' tokens to the addresses of services, so only super admins
+// decide them.
+func TestAdmin_ServiceAddressesNeedSuperAdmin(t *testing.T) {
+	f := newAdminFixture(t, root)
+	const path = "/api/admin/services"
+	const stored = `"url":"https://a.example.com","probe_url":"http://a:8080"`
+
+	f.call(t, "op", "POST", path, `{"name":"a",`+stored+`}`, http.StatusForbidden)
+	id := f.call(t, "super", "POST", path, `{"name":"a",`+stored+`}`, http.StatusCreated)["id"].(string)
+
+	for _, addresses := range []string{
+		`"url":"https://evil.example.com","probe_url":"http://a:8080"`,
+		`"url":"https://a.example.com:8443","probe_url":"http://a:8080"`,
+		`"url":"https://a.example.com","probe_url":"http://evil:8080"`,
+		`"url":"https://a.example.com"`,
+	} {
+		f.call(t, "op", "PUT", path+"/"+id, `{"name":"changed",`+addresses+`}`, http.StatusForbidden)
+		got := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
+		if got["name"] != "a" || got["url"] != "https://a.example.com" || got["probe_url"] != "http://a:8080" {
+			t.Fatalf("after a refused update with %s: %v", addresses, got)
+		}
+	}
+
+	got := f.call(t, "op", "PUT", path+"/"+id,
+		`{"name":"b","label":"B","route":"/b","display":"hidden","health_path":"/healthz","commands_path":"/commands",`+stored+`}`, http.StatusOK)
+	if got["name"] != "b" || got["label"] != "B" || got["health_path"] != "/healthz" {
+		t.Fatalf("operator's update = %v", got)
+	}
+	f.call(t, "op", "PUT", path+"/unknown", `{`+stored+`}`, http.StatusNotFound)
+
+	got = f.call(t, "super", "PUT", path+"/"+id, `{"name":"b","url":"https://b.example.com","probe_url":"http://b:8080"}`, http.StatusOK)
+	if got["url"] != "https://b.example.com" || got["probe_url"] != "http://b:8080" {
+		t.Fatalf("super admin's update = %v", got)
 	}
 }

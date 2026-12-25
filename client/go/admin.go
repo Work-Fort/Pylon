@@ -15,7 +15,7 @@ import (
 )
 
 // The management API below requires the operator role (services, settings, theme) or
-// the super_admin role (policy). Authenticate with a bearer JWT, or pass an
+// the super_admin role (policy, adding services and changing their url or probe_url). Authenticate with a bearer JWT, or pass an
 // empty token and a client-certificate transport via WithHTTPClient.
 
 // ServiceRecords lists the configured service catalog.

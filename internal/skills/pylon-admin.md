@@ -13,8 +13,8 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | Role | Can |
 |---|---|
 | none | Read `GET /api/services` and `GET /api/theme`. |
-| `operator` | Manage services, settings and the theme. |
-| `super_admin` | Everything, plus policy (grants and groups). |
+| `operator` | Manage services, settings and the theme, but not add services or change their `url` or `probe_url`. |
+| `super_admin` | Everything, plus policy (grants and groups) and the addresses of services. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
 groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
@@ -35,11 +35,15 @@ Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `fal
 | Method & path | Body | Answer |
 |---|---|---|
 | `GET /api/admin/services` | | `200 {"services":[ServiceRecord...]}` |
-| `POST /api/admin/services[?wait=true]` | service | `201` ServiceRecord |
+| `POST /api/admin/services[?wait=true]` (`super_admin`) | service | `201` ServiceRecord |
 | `GET /api/admin/services/{id}` | | `200` ServiceRecord |
 | `PUT /api/admin/services/{id}[?wait=true]` | service (full replace) | `200` ServiceRecord |
 | `DELETE /api/admin/services/{id}` | | `204` |
 | `POST /api/admin/services/probe` | `{url, probe_url, health_path}` | `200` probe result |
+
+Clients send users' tokens to these addresses, so an `operator` gets `403` for adding a service, and for a `PUT` whose
+`url` or `probe_url` differs from the stored one. Repeat both exactly to change other fields. The same goes for routes on
+the address of a service (`pylon skills show pylon-daemon`, Routes).
 
 Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
 `health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).

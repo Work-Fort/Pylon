@@ -308,7 +308,9 @@ func TestAdmin_MTLSListener(t *testing.T) {
 	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/groups/agent-operations/members",
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusCreated)
 
-	call(t, agent, "", "POST", secure+"/api/admin/services", svc, http.StatusCreated)
+	// Operators can't decide where users' tokens go.
+	call(t, agent, "", "POST", secure+"/api/admin/services", svc, http.StatusForbidden)
+	call(t, http.DefaultClient, super, "POST", public+"/api/admin/services", svc, http.StatusCreated)
 	call(t, agent, "", "PATCH", secure+"/api/admin/settings", `{"fort_name":"via-mtls"}`, http.StatusOK)
 	waitServices(t, agent, "", secure, "api")
 	call(t, agent, "", "GET", secure+"/api/admin/policy/grants", "", http.StatusForbidden)
