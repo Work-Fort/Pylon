@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS policy_group_members (
 	created_at     TEXT NOT NULL,
 	PRIMARY KEY (group_name, principal_type, principal)
 );
+-- The last revision given is in meta, as ceremony_origin_revision.
+CREATE TABLE IF NOT EXISTS ceremony_origins (
+	id         TEXT PRIMARY KEY,
+	origin     TEXT NOT NULL,
+	rp_id      TEXT NOT NULL,
+	revision   INTEGER NOT NULL UNIQUE,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_auth (
 	id                 INTEGER PRIMARY KEY CHECK (id = 1),
 	issuer             TEXT NOT NULL,

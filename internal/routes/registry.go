@@ -450,6 +450,9 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	if err := protocolAllowed(r, c); err != nil {
 		return err
 	}
+	if err := g.checkCeremony(ctx, r); err != nil {
+		return err
+	}
 	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
 	}

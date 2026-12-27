@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Pylon/internal/applaunch"
+	"github.com/Work-Fort/Pylon/internal/ceremony"
 	"github.com/Work-Fort/Pylon/internal/certs"
 	"github.com/Work-Fort/Pylon/internal/config"
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
@@ -445,10 +446,16 @@ func noAppDomain(opts runOptions) string {
 	return ""
 }
 
+// appDomainStore holds what an app domain must be unrelated to.
+type appDomainStore interface {
+	domain.ServiceStore
+	domain.CeremonyOriginReader
+}
+
 // startAppDomain returns the app domain to start with. A flag that brings a
 // bad one stops the start. A stored one that no longer fits the startup options
 // turns launching apps off instead, so that the API can still change it.
-func startAppDomain(ctx context.Context, store domain.ServiceStore, services []config.ServiceConfig, s startSettings, opts runOptions, issuerURL string) (string, error) {
+func startAppDomain(ctx context.Context, store appDomainStore, services []config.ServiceConfig, s startSettings, opts runOptions, issuerURL string) (string, error) {
 	if s.AppDomain == "" {
 		return "", nil
 	}
@@ -456,6 +463,15 @@ func startAppDomain(ctx context.Context, store domain.ServiceStore, services []c
 		services = nil // ignored
 	}
 	err := checkAppOrigins(ctx, store, services, s.AppDomain, false, issuerURL, s.PublicURL)
+	if err == nil {
+		var origins []domain.CeremonyOrigin
+		if origins, err = store.ListCeremonyOrigins(ctx); err != nil {
+			return "", err
+		}
+		if err = ceremony.CheckDomain(origins, s.AppDomain); err != nil {
+			err = fmt.Errorf("app_domain %q can't be used: it is related to the host of a ceremony origin", s.AppDomain)
+		}
+	}
 	if reason := noAppDomain(opts); err == nil && reason != "" {
 		err = fmt.Errorf("app_domain %q can't be used: %s", s.AppDomain, reason)
 	}
@@ -467,6 +483,26 @@ func startAppDomain(ctx context.Context, store domain.ServiceStore, services []c
 	}
 	log.Error("launching apps is off: the stored app_domain can't be used; change it with PATCH /api/admin/settings or pylon settings set", "err", err)
 	return "", nil
+}
+
+// checkCeremonyOrigins stops a start whose options would put something else on
+// the host of a registered ceremony origin. The API refuses the same for what
+// the database holds.
+func checkCeremonyOrigins(ctx context.Context, store domain.CeremonyOriginReader, issuerURL, shellURL, localAppDomain string) error {
+	origins, err := store.ListCeremonyOrigins(ctx)
+	if err != nil {
+		return err
+	}
+	if ceremony.CheckURLs(origins, issuerURL) != nil {
+		return errors.New("the issuer is on the host of a ceremony origin, which must serve nothing else: change the issuer, or remove the ceremony origin first")
+	}
+	if ceremony.CheckURLs(origins, shellURL) != nil {
+		return errors.New("--local-auth: the app shell is on the host of a ceremony origin, which must serve nothing else")
+	}
+	if ceremony.CheckDomain(origins, localAppDomain) != nil {
+		return fmt.Errorf("--local-app-port: apps get addresses under %s, where a ceremony origin is registered: remove that first", localAppDomain)
+	}
+	return nil
 }
 
 // importBootstrapAdmins turns the --bootstrap-admin entries into super_admin
@@ -501,6 +537,8 @@ type signIn struct {
 	discovery domain.OIDCDiscovery
 	public    map[string]http.Handler
 	admins    []domain.PrincipalRef
+	// shellURL is where the app shell is, if sign-in itself says so.
+	shellURL string
 }
 
 // externalSignIn relies on the identity provider given with --oidc-issuer.
@@ -536,6 +574,7 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 		discovery: provider.Discovery(),
 		public:    provider.Routes(),
 		admins:    []domain.PrincipalRef{provider.Admin()},
+		shellURL:  provider.ShellURL(),
 	}, nil
 }
 
@@ -894,6 +933,14 @@ func run(opts runOptions) error {
 			return err
 		}
 	}
+	localAppDomain := ""
+	if opts.localAppPort != 0 {
+		// Also while the key for Combine is missing.
+		localAppDomain = routes.LocalDomain
+	}
+	if err := checkCeremonyOrigins(daemonCtx, store, auth.discovery.IssuerURL, auth.shellURL, localAppDomain); err != nil {
+		return err
+	}
 	settings, err := readSettings(daemonCtx, store, opts)
 	if err != nil {
 		return err
@@ -933,6 +980,7 @@ func run(opts runOptions) error {
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
 	admin.IssuerURL, admin.NoAppDomain = auth.discovery.IssuerURL, noAppDomain(opts)
 	admin.LocalAuth = opts.localAuth
+	admin.LocalShellURL, admin.LocalAppDomain = auth.shellURL, localAppDomain
 	if opts.localAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.
 		admin.CheckServiceURLs = checkLocalURLs
@@ -998,7 +1046,7 @@ func run(opts runOptions) error {
 			<-issuing
 		}()
 	}
-	admin.Reconfigure = routeRegistry.Reconfigure
+	admin.Reconfigure, admin.LockRoutes = routeRegistry.Reconfigure, routeRegistry.Locked
 	follower, err := newFollower(opts, routeRegistry)
 	if err != nil {
 		return err

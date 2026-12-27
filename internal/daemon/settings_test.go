@@ -92,7 +92,7 @@ func newSettingsAPIAt(t *testing.T, path string) *settingsAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(reg.Close)
-	admin.Reconfigure = reg.Reconfigure
+	admin.Reconfigure, admin.LockRoutes = reg.Reconfigure, reg.Locked
 	srv, err := daemon.NewServer(daemon.ServerConfig{
 		Registry: registry, Admin: admin, Routes: reg,
 		Validator: tokens{

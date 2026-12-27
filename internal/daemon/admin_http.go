@@ -32,6 +32,8 @@ func (a *Admin) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
 	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
 
+	a.registerCeremonyOrigins(mux)
+
 	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))
 	mux.HandleFunc("GET /api/admin/theme", operator(a.getTheme))
 	mux.HandleFunc("PUT /api/admin/theme", operator(a.putTheme))
@@ -49,6 +51,13 @@ func (a *Admin) register(mux *http.ServeMux) {
 }
 
 func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc {
+	return a.requireOr(min, func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusForbidden, "forbidden")
+	}, next)
+}
+
+// requireOr passes callers with a lower role than min to denied.
+func (a *Admin) requireOr(min domain.Role, denied, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := ClaimsFromContext(r.Context())
 		if !ok {
@@ -61,7 +70,7 @@ func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc
 			return
 		}
 		if role < min {
-			writeError(w, http.StatusForbidden, "forbidden")
+			denied(w, r)
 			return
 		}
 		next(w, r)
@@ -76,7 +85,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin):
+	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin),
+		errors.Is(err, domain.ErrCeremonyHost), errors.Is(err, errPublicURLNeeded):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		log.Error("management request failed", "err", err)
@@ -208,6 +218,9 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() (err error) {
+		if err := a.checkServiceHosts(r.Context(), svc); err != nil {
+			return err
+		}
 		svc, err = a.store.CreateService(r.Context(), svc)
 		return err
 	})
@@ -254,6 +267,9 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 		}
 		if role < domain.RoleSuperAdmin && !sameService(svc, stored) {
 			return errServiceIdentity
+		}
+		if err := a.checkServiceHosts(r.Context(), svc); err != nil {
+			return err
 		}
 		svc, err = a.store.UpdateService(r.Context(), svc)
 		return err

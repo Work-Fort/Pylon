@@ -761,3 +761,9 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestShellURLIsTheOriginOfTheRedirect(t *testing.T) {
+	if got := new(Provider).ShellURL(); got != "http://127.0.0.1:16199" {
+		t.Errorf("ShellURL() = %q", got)
+	}
+}
