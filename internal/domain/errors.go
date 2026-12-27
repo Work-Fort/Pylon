@@ -16,6 +16,13 @@ var (
 	// ErrConflict is returned when a write collides with an existing record.
 	ErrConflict = errors.New("already exists")
 
+	// ErrStaleRevision is returned when a write is based on an old revision.
+	ErrStaleRevision = errors.New("the record has changed")
+
+	// ErrCeremonyHost is returned when something else would move to the host of
+	// a ceremony origin.
+	ErrCeremonyHost = errors.New("the host belongs to a ceremony origin")
+
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
 	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin")
 

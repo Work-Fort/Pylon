@@ -69,6 +69,29 @@ type PolicyStore interface {
 	RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error
 }
 
+// CeremonyOriginReader lists the registered ceremony origins.
+type CeremonyOriginReader interface {
+	// ListCeremonyOrigins returns every ceremony origin, by ID.
+	ListCeremonyOrigins(ctx context.Context) ([]CeremonyOrigin, error)
+}
+
+// CeremonyOriginStore persists ceremony origins. One counter gives every create,
+// update and delete a higher revision, so that none is ever used twice.
+type CeremonyOriginStore interface {
+	CeremonyOriginReader
+	// GetCeremonyOrigin returns ErrNotFound for an unknown ID.
+	GetCeremonyOrigin(ctx context.Context, id string) (CeremonyOrigin, error)
+	// CreateCeremonyOrigin assigns the revision and times. It returns
+	// ErrConflict when the ID is taken.
+	CreateCeremonyOrigin(ctx context.Context, o CeremonyOrigin) (CeremonyOrigin, error)
+	// UpdateCeremonyOrigin replaces the origin and RP ID of o.ID. It returns
+	// ErrNotFound for an unknown ID, and ErrStaleRevision, changing nothing,
+	// unless expected is the stored revision.
+	UpdateCeremonyOrigin(ctx context.Context, o CeremonyOrigin, expected int64) (CeremonyOrigin, error)
+	// DeleteCeremonyOrigin fails like UpdateCeremonyOrigin.
+	DeleteCeremonyOrigin(ctx context.Context, id string, expected int64) error
+}
+
 // LocalStore sets up single-host installs.
 type LocalStore interface {
 	// InitLocal writes the initial content and the identity provider state of a
@@ -112,6 +135,7 @@ type Store interface {
 	SettingsStore
 	ThemeStore
 	PolicyStore
+	CeremonyOriginStore
 	LocalStore
 	LocalAuthStore
 	RouteStore
@@ -129,6 +153,8 @@ type Store interface {
 // service endpoints routes may name.
 type RouteStore interface {
 	HostNameStore
+	// Routes can't have the hosts of ceremony origins.
+	CeremonyOriginReader
 
 	// ListServices returns the service catalog, whose addresses only super
 	// admins may route.

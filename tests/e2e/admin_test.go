@@ -336,3 +336,54 @@ func TestAdmin_MTLSListener(t *testing.T) {
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusForbidden)
 	call(t, http.DefaultClient, super, "GET", public+"/api/admin/policy/grants", "", http.StatusOK)
 }
+
+// The one listener for services and the one for people have the same ceremony
+// origins, and their revisions go on after a restart.
+func TestAdmin_CeremonyOrigins(t *testing.T) {
+	ca := newCA(t)
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	serverCert, serverKey := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
+	mtlsAddr := freeAddr(t)
+	args := harness.WithArgs(
+		"--db", filepath.Join(dir, "pylon.db"), "--bootstrap-admin", "root",
+		"--mtls-addr", mtlsAddr, "--mtls-cert", write("server.crt", serverCert), "--mtls-key", write("server.key", serverKey),
+		"--mtls-client-ca", write("ca.crt", ca.pem), "--mtls-san-suffix", ".agents.example.com",
+	)
+	agent := ca.client(t, "flow.agents.example.com")
+	const path = "/api/admin/ceremony-origins"
+	const keys = `{"id":"keys","origin":"https://keys.example","rp_id":"keys.example"}`
+
+	d := startDaemon(t, args)
+	super := d.SignJWT("1", "root", "Root")
+	public := "http://" + d.Addr()
+	if out := call(t, http.DefaultClient, super, "POST", public+path, keys, http.StatusConflict); !strings.Contains(string(out), "public_url_required") {
+		t.Errorf("without public_url: %s", out)
+	}
+	setPublicURL(t, d, "https://pylon.example")
+	call(t, http.DefaultClient, super, "POST", public+path, keys, http.StatusCreated)
+	call(t, agent, "", "GET", "https://"+mtlsAddr+path, "", http.StatusForbidden)
+	for _, out := range [][]byte{
+		call(t, agent, "", "GET", "https://"+mtlsAddr+"/api/services", "", http.StatusOK),
+		call(t, http.DefaultClient, d.SignJWT("2", "alice", "Alice"), "GET", public+"/api/services", "", http.StatusOK),
+	} {
+		if !strings.Contains(string(out), `"origin":"https://keys.example"`) || !strings.Contains(string(out), `"revision":"1"`) {
+			t.Errorf("listing: %s", out)
+		}
+	}
+	call(t, http.DefaultClient, super, "DELETE", public+path+"/keys", "", http.StatusConflict)
+	call(t, http.DefaultClient, super, "DELETE", public+path+"/keys", `{"expected_revision":"1"}`, http.StatusOK)
+	d.StopFatal(t)
+
+	d = startDaemon(t, args)
+	defer d.StopFatal(t)
+	if out := call(t, http.DefaultClient, d.SignJWT("1", "root", "Root"), "POST", "http://"+d.Addr()+path, keys, http.StatusCreated); !strings.Contains(string(out), `"revision":"3"`) {
+		t.Errorf("registered again after a restart: %s", out)
+	}
+}

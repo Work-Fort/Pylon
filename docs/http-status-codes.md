@@ -572,9 +572,11 @@ doesn't know its own address, so it logs a warning at every start and:
 - `app_domain` can't be set (`400`), and its deprecated flag isn't imported.
 - Only a `super_admin` can add or enable a route, or change its listener or
   upstream (`403`). Others can still rename, disable and delete routes.
+- No [ceremony origin](#ceremony-origins) can be registered (`409`).
 - Stored routes and a stored `app_domain` keep working.
 
-`public_url` can't be removed while `app_domain` is set (`400`). It can't be set or
+`public_url` can't be removed while `app_domain` is set (`400`) or a ceremony origin is
+registered (`409`). It can't be set or
 changed while enabled routes are on its address (`409`, with their IDs): disable or
 delete them first. A `--local-auth` install doesn't need `public_url`, and none of the
 limits for an empty one apply there.
@@ -600,8 +602,8 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -635,6 +637,32 @@ group through the OIDC `groups` claim, so such a group does not count.
 `bootstrap_admins` in the grant listing holds only super admins without a grant:
 the user of a `--local-auth` install. It is empty otherwise.
 
+## Ceremony origins
+
+A ceremony origin is an isolated `https` origin on which people use a hardware key.
+Every authenticated caller of `GET /api/services`, on both listeners, gets the current
+ones as `ceremony_origins`, read from the database at each request. Pylon ignores
+what services say about them in their health answers, and `GET /api/discovery`
+doesn't have them.
+
+Operators read `/api/admin/ceremony-origins`, and only super admins write it. The
+bodies are those of `workfort.pylon.v1` `ceremony_origin.proto`. Errors, except
+`401`, are `CeremonyOriginError`:
+
+| Status | `code` | Meaning |
+|--------|--------|---------|
+| 400 | `invalid_ceremony_origin` | Malformed JSON, an unknown key, or a bad `id`, `origin` or `rp_id` (then `field` names it). The message never repeats the request |
+| 403 | `forbidden` | Not an operator, or a write by somebody who isn't a super admin |
+| 404 | `not_found` | No ceremony origin with this ID |
+| 409 | `ceremony_origin_exists` | The ID is taken |
+| 409 | `origin_conflict` | Something else uses the host, on any port |
+| 409 | `public_url_required` | `public_url` is empty, so Pylon can't keep the origin away from the app shell. With `--local-auth` it knows the app shell's address without it |
+| 409 | `stale_revision` | `expected_revision` of a `PUT` or `DELETE` is missing, zero or not the current one, or the `DELETE` has no body. Nothing changes |
+
+The other way round, a change of `public_url`, `app_domain` or a service that would
+take the host of a ceremony origin gets `409` with `{"error": "..."}`, and an HTTP or
+HTTPS route `409` with the `RouteError` code `listener_conflict`.
+
 ## Management API
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
@@ -657,6 +685,9 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |
+| `GET /api/admin/ceremony-origins`, `GET /api/admin/ceremony-origins/{id}` | 200; see [Ceremony origins](#ceremony-origins) |
+| `POST /api/admin/ceremony-origins` | 201; `super_admin` only |
+| `PUT /api/admin/ceremony-origins/{id}`, `DELETE /api/admin/ceremony-origins/{id}` | 200; `super_admin` only |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
 | `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`) |
 | `DELETE /api/admin/policy/grants/{id}` | 204 |

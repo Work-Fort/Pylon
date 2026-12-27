@@ -35,6 +35,7 @@ func HandleServices(reg *Registry) http.HandlerFunc { return handleServices(reg,
 // handleServices also lists the hosted services of the projects the caller can
 // access: those projects allows, and all of them for operators. Only people whom
 // projects allows get the route_id, because only they can launch the service.
+// The ceremony origins come from the store at every request, for every caller.
 // Both admin and projects are optional.
 func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +67,18 @@ func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) 
 				list = append(list, e)
 			}
 		}
+		body := map[string]any{"services": list}
+		if admin != nil {
+			origins, err := admin.ceremonyOriginList(r.Context())
+			if err != nil {
+				writeStoreError(w, err)
+				return
+			}
+			if len(origins) > 0 {
+				body["ceremony_origins"] = origins
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"services": list,
-		})
+		json.NewEncoder(w).Encode(body)
 	}
 }

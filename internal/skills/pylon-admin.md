@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, fort theme (/api/theme, /api/admin/theme) and /api/admin/policy grants and groups.
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
 ---
 
 # Pylon Management API
@@ -14,7 +14,7 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 |---|---|
 | none | Read `GET /api/services` and `GET /api/theme`. |
 | `operator` | Manage services, settings and the theme, but not add or delete services or change their `name`, `url`, `probe_url` or `health_path`. |
-| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, and the settings `public_url` and `app_domain`. |
+| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, ceremony origins, and the settings `public_url` and `app_domain`. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
 groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
@@ -95,7 +95,8 @@ and logs a warning at every start. Then:
 
 `409` when setting `public_url` means that enabled routes are on its address; the message lists their IDs. Disable or
 delete them, and set it again. Enabling one after that needs `super_admin`. Emptying `public_url` while `app_domain` is
-set gets `400`. With `--local-auth`, none of the limits for an empty `public_url` apply.
+set gets `400`, and while a ceremony origin (section 6) is registered `409`. So does putting `public_url` or `app_domain`
+on the host of one. With `--local-auth`, none of the limits for an empty `public_url` apply.
 
 Changes apply at once, without a restart. A change of `route_private_addresses` or `app_domain` checks the stored routes
 again: a route on an address that is no longer approved, or on a host outside the domain, stops serving and gets status
@@ -141,4 +142,40 @@ An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interpret
   only if it has a member stored in Pylon.
 - `bootstrap_admins` lists only super admins without a grant: the local user with `--local-auth`, otherwise nobody.
 
-A Go client for these routes is in `github.com/Work-Fort/Pylon/client/go`.
+A Go client for the routes of sections 2 to 5 is in `github.com/Work-Fort/Pylon/client/go`.
+
+## 6. Ceremony origins (read: `operator`; write: `super_admin`)
+
+The isolated `https` origins on which people use a hardware key (`pylon.v1` ceremony_origin.proto). Every signed-in caller
+and every service with a client certificate reads the current ones in `GET /api/services`.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/ceremony-origins` | | `200 {"ceremony_origins":[...]}`, by ID |
+| `GET /api/admin/ceremony-origins/{id}` | | `200 {"ceremony_origin":{...}}` |
+| `POST /api/admin/ceremony-origins` | `{id, origin, rp_id}` | `201 {"ceremony_origin":{...}}` |
+| `PUT /api/admin/ceremony-origins/{id}` | `{origin, rp_id, expected_revision}` | `200 {"ceremony_origin":{...}}` |
+| `DELETE /api/admin/ceremony-origins/{id}` | `{expected_revision}` | `200 {}` |
+
+- `id`: `[a-z0-9][a-z0-9_-]{0,63}`. `origin`: `https://<host>[:<port>]` with a lowercase host name, not an IP address, and
+  without `:443`, path, query, fragment or credentials. `rp_id`: exactly the host name in `origin`, never a parent domain.
+- `revision` is a JSON string. Every create, update and delete takes the next number of one counter for the whole fort, so
+  a revision is never used twice, also not when an ID is deleted and registered again.
+- `expected_revision` is the `revision` you read. Without it, or without a body, nothing changes (`409 stale_revision`).
+
+The host serves nothing else, on any port, because cookies ignore ports. Registering is refused while the host is that of
+`public_url`, the app shell of `--local-auth`, the issuer, a service (`url` or `probe_url`), an HTTP or HTTPS route (also a
+disabled one) or another ceremony origin, or is `app_domain` or above or below it. The other way round, settings, services and routes
+can't take the host of a ceremony origin: `409`, for super admins too. A daemon whose `--oidc-issuer` is on such a host
+doesn't start.
+
+Errors are `{"code","message","field"}`, except `401`: `invalid_ceremony_origin` (`400`, `field` names the bad one),
+`forbidden` (`403`), `not_found` (`404`), and with `409` `ceremony_origin_exists`, `origin_conflict`, `stale_revision` and
+`public_url_required` (set `public_url` first; not needed with `--local-auth`, where Pylon knows the app shell's address).
+
+```sh
+curl -fsS -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/admin/ceremony-origins \
+  -d '{"id":"keys","origin":"https://keys.example.com","rp_id":"keys.example.com"}'
+curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/admin/ceremony-origins/keys \
+  -d '{"expected_revision":"1"}'
+```

@@ -108,6 +108,10 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 		settings.PublicURL = patch.GetPublicUrl()
 	}
 	if change.AppDomain != nil || change.PublicURL != nil {
+		if err := a.checkSettingsHosts(r.Context(), settings); err != nil {
+			writeStoreError(w, err)
+			return
+		}
 		services, err := a.store.ListServices(r.Context())
 		if err != nil {
 			writeStoreError(w, err)

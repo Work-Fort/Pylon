@@ -162,6 +162,9 @@ func (p *Provider) Discovery() domain.OIDCDiscovery {
 	return domain.OIDCDiscovery{IssuerURL: p.auth.Issuer, ClientID: p.auth.ClientID, Scopes: slices.Clone(scopes)}
 }
 
+// ShellURL is where the WorkFort application, the only client there is, listens.
+func (p *Provider) ShellURL() string { return strings.TrimSuffix(redirectURI, "/auth/callback") }
+
 // Admin names the local user, who always is a super admin: nobody else could
 // repair the policy of a single-user install.
 func (p *Provider) Admin() domain.PrincipalRef {

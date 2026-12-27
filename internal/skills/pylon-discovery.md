@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path and notification_sounds).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path and notification_sounds, and the ceremony_origins for hardware keys).
 ---
 
 # Pylon Service Discovery
@@ -47,7 +47,8 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...]}` in registration order, served from cache (no probe per request).
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...]}`. The services are in
+registration order, served from cache (no probe per request).
 
 ### ServiceEntry
 
@@ -95,6 +96,23 @@ Notes:
   `commands_path` path rules and not end in `/`. Invalid entries are dropped one by one; more than 8 entries drops the
   whole map. Pylon forwards paths only and never fetches audio.
 - Fields are omitted, never `null`, when empty (`omitempty`), except `ws_paths` which may be `null`.
+
+### CeremonyOrigin
+
+The isolated origins on which people use a hardware key, by ID, for every caller. `ceremony_origins` is omitted when there
+are none. Pylon reads them from its database at every request, never from a service's health answer, and
+`GET /api/discovery` doesn't have them. Super admins register them (`pylon skills show pylon-admin`, section 6).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Stable ID. |
+| `origin` | string | `https://<host>[:<port>]`. The host serves nothing else. |
+| `rp_id` | string | WebAuthn RP ID: exactly the host in `origin`. When verifying a key's answer, compare the origin too. |
+| `revision` | string | An integer. It changes with every update and is never used again, also not for a new registration with the same `id`. |
+| `created_at`, `updated_at` | string | RFC 3339 times. |
+
+Keep `id` and `revision` with whatever you bind to a ceremony origin. If the origin is gone or has another revision at the
+time of use, refuse.
 
 ## 3. Typical client flow
 

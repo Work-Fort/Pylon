@@ -36,6 +36,15 @@ type Admin struct {
 	// LocalAuth says that Pylon itself signs in the one user of a computer,
 	// where app_domain doesn't need public_url. Set it before serving.
 	LocalAuth bool
+	// LocalShellURL is where the app shell is with LocalAuth, as built into
+	// Pylon. Set it before serving.
+	LocalShellURL string
+	// LocalAppDomain is the parent of the hosts of apps that need no app_domain.
+	// Set it before serving.
+	LocalAppDomain string
+	// LockRoutes runs a function while no route changes. Set it before serving
+	// routes.
+	LockRoutes func(func() error) error
 
 	// settingsMu serialises changes of the settings. They wait for the route
 	// registry, which may wait for writeMu, so they can't hold that one.
