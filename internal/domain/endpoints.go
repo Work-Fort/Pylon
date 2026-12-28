@@ -12,6 +12,7 @@ import (
 
 var (
 	endpointProtocols = []string{"http", "https", "tcp", "tls", "udp"}
+	sourceName        = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	endpointHost      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
 
@@ -26,6 +27,9 @@ type EndpointReport struct {
 	// the source didn't answer.
 	Complete bool
 }
+
+// ValidSource reports whether name can be the source of an endpoint.
+func ValidSource(name string) bool { return sourceName.MatchString(name) }
 
 // EndpointURL is the URL of an endpoint at address, a host and port, or empty
 // for none. It reports false for an unknown protocol or a bad address.

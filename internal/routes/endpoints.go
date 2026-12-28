@@ -26,10 +26,7 @@ const (
 	forgetMissing = 24 * time.Hour
 )
 
-var (
-	sourceName   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	endpointRole = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
-)
+var endpointRole = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
 // owns reports whether the caller may write the entries of a source.
 func (c Caller) owns(source string) bool {
@@ -105,7 +102,7 @@ func (g *Registry) endpoint(ctx context.Context, id string, c Caller) (domain.En
 
 // CreateEndpointEntry stores a new entry. Only the source it names may.
 func (g *Registry) CreateEndpointEntry(ctx context.Context, in *pylonv1.EndpointEntry, c Caller) (*pylonv1.EndpointEntry, error) {
-	if !sourceName.MatchString(in.GetSource()) {
+	if !domain.ValidSource(in.GetSource()) {
 		return nil, invalidEndpoint("endpoint.source", "source must be 1 to 64 lowercase letters, digits, '_' or '-'.")
 	}
 	if !c.owns(in.GetSource()) {
