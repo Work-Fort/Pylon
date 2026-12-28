@@ -234,9 +234,16 @@ func TestRoutes_PlainServiceAndStaticSiteOnOneRegistry(t *testing.T) {
 // the agent ci own prj_svc. It returns the daemon flags that use it.
 func fakeHive(t *testing.T, ca testCA) []string {
 	t.Helper()
-	const teams = `{"etag":"v1","team_count":1,"teams":[{"id":"tm_1","slug":"svc","display_name":"Svc",` +
-		`"members":[{"kind":"user","principal":"2","username":"alice"},{"kind":"agent","principal":"ci","username":"ci"}],` +
-		`"projects":[{"id":"prj_svc","name":"svc"}]}]}`
+	return hiveServing(t, ca, func() string { return svcTeam })
+}
+
+const svcTeam = `{"etag":"v1","team_count":1,"teams":[{"id":"tm_1","slug":"svc","display_name":"Svc",` +
+	`"members":[{"kind":"user","principal":"2","username":"alice"},{"kind":"agent","principal":"ci","username":"ci"}],` +
+	`"projects":[{"id":"prj_svc","name":"svc"}]}]}`
+
+// hiveServing is fakeHive with the team directory that teams returns.
+func hiveServing(t *testing.T, ca testCA, teams func() string) []string {
+	t.Helper()
 	certPEM, keyPEM := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
@@ -249,7 +256,7 @@ func fakeHive(t *testing.T, ca testCA) []string {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, teams)
+		fmt.Fprint(w, teams())
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
 	srv.StartTLS()
@@ -266,6 +273,74 @@ func fakeHive(t *testing.T, ca testCA) []string {
 	clientCert, clientKey := ca.issue(t, x509.ExtKeyUsageClientAuth, "pylon.agents.example.com")
 	return []string{"--hive-url", srv.URL, "--hive-ca-cert", write("ca.crt", ca.pem),
 		"--hive-cert", write("hive.crt", clientCert), "--hive-key", write("hive.key", clientKey)}
+}
+
+// A route that requires a role lets in only people whom Hive lists with exactly
+// that role, until Hive no longer does.
+func TestRoutes_RequiredRole(t *testing.T) {
+	t.Parallel() // waits for a second Hive sync
+	var hits atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer backend.Close()
+
+	directory := func(etag, aliceRoles string) string {
+		member := func(kind, principal, roles string) string {
+			return `{"kind":"` + kind + `","principal":"` + principal + `"` + roles + `}`
+		}
+		return `{"etag":"` + etag + `","teams":[{"id":"tm_1","members":[` + strings.Join([]string{
+			member("user", "2", aliceRoles),
+			member("user", "3", `,"role_ids":["rl_child"]`),
+			member("user", "4", ""),
+			member("user", "pylon-e2e-machine", `,"role_ids":["rl_ops"]`),
+			member("agent", "5", `,"role_ids":["rl_ops"]`),
+		}, ",") + `],"projects":[{"id":"prj_svc"}]}]}`
+	}
+	var teams atomic.Value
+	teams.Store(directory("v1", `,"role_ids":["rl_ops"]`))
+	d := startDaemon(t, harness.WithArgs(append(hiveServing(t, newCA(t), func() string { return teams.Load().(string) }), "--bootstrap-admin", "root")...))
+	defer d.StopFatal(t)
+	base, root, alice := "http://"+d.Addr(), d.SignJWT("1", "root", "Root"), d.SignJWT("2", "alice", "Alice")
+
+	call(t, http.DefaultClient, root, "POST", base+"/api/admin/endpoints", `{"id":"ep_svc","project_id":"prj_svc","url":"`+backend.URL+`"}`, http.StatusCreated)
+	listen := freeAddr(t)
+	_, port, _ := net.SplitHostPort(listen)
+	for host, role := range map[string]string{"role.test": `,"required_role_id":"rl_ops"`, "any.test": ""} {
+		call(t, http.DefaultClient, root, "POST", base+"/v1/routes", `{"route":{"project_id":"prj_svc","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+
+			`,"match":{"host":"`+host+`"}},"upstream":{"service_endpoint":{"endpoint_id":"ep_svc"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"`+role+`}}}`, http.StatusCreated)
+	}
+	waitMember(t, d, alice)
+
+	if code, _ := get(t, listen, "role.test", alice); code != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("holder: %d with %d requests passed on, want 200 and 1", code, hits.Load())
+	}
+	for name, token := range map[string]string{
+		"another role":               d.SignJWT("3", "bob", "Bob"),
+		"no roles":                   d.SignJWT("4", "cat", "Cat"),
+		"machine":                    d.SignJWTWithOptions("pylon-e2e-machine", d.IssuerURL(), []string{d.ClientID(), "pylon-e2e-machine"}, "machine", ""),
+		"person named like an agent": d.SignJWT("5", "5", ""),
+		"operator":                   root,
+	} {
+		if code, _ := get(t, listen, "role.test", token); code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", name, code)
+		}
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("%d refused requests reached the backend", n-1)
+	}
+
+	teams.Store(directory("v2", ""))
+	for deadline := time.Now().Add(45 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		code, _ := get(t, listen, "role.test", alice)
+		if code == http.StatusForbidden {
+			break
+		}
+		if code != http.StatusOK || time.Now().After(deadline) {
+			t.Fatalf("after the role was revoked: %d, want 403", code)
+		}
+	}
+	if code, _ := get(t, listen, "any.test", alice); code != http.StatusOK {
+		t.Errorf("still a member, on the route without a role: %d, want 200", code)
+	}
 }
 
 // waitMember waits for the daemon's first Hive sync: until then the member

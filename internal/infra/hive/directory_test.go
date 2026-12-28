@@ -237,3 +237,97 @@ func TestSyncStatus(t *testing.T) {
 	sync(ctx)
 	want("no certificate", domain.SyncStatus{LastSync: now, Fresh: true, Failure: "certificate files unusable", Failures: 3})
 }
+
+func TestHoldsRole(t *testing.T) {
+	const held = `{"etag":"v1","teams":[
+ {"id":"tm_1","members":[{"kind":"user","principal":"sub-ann","username":"ann","role_ids":["rl_child","rl_ops"]},
+  {"kind":"user","principal":"sub-bob"},{"kind":"user","principal":"sub-cat","role_ids":[]},
+  {"kind":"agent","principal":"web-lead","role_ids":["rl_ops",""]},{"kind":"robot","principal":"r2","role_ids":["rl_ops"]}],"projects":[{"id":"prj_1"}]},
+ {"id":"tm_2","members":[{"kind":"user","principal":"sub-ann","role_ids":["rl_child","rl_ops"]}]}]}`
+	status, body := http.StatusOK, held
+	d := syncedFrom(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body)) //nolint:errcheck // test
+	})
+	start := time.Now()
+	now := start
+	d.now = func() time.Time { return now }
+	ctx := context.Background()
+	ann := user("sub-ann", "ann")
+	holds := func() bool { return d.HoldsRole(ctx, ann, "rl_ops") }
+
+	if holds() {
+		t.Error("holds a role before the first sync")
+	}
+	if err := d.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	machine := ann
+	machine.Machine = true
+	for _, tc := range []struct {
+		name string
+		c    domain.Claims
+		role string
+		want bool
+	}{
+		{"holder", ann, "rl_ops", true},
+		{"holder of a child role", ann, "rl_parent", false},
+		{"role name", ann, "ops", false},
+		{"no role asked for", ann, "", false},
+		{"role_ids left out", user("sub-bob", "bob"), "rl_ops", false},
+		{"role_ids empty", user("sub-cat", "cat"), "rl_ops", false},
+		{"in no team", user("sub-eve", "eve"), "rl_ops", false},
+		{"username only", user("sub-x", "ann"), "rl_ops", false},
+		{"agent listed with the role", agent("web-lead"), "rl_ops", false},
+		{"person named like that agent", user("web-lead", "web-lead"), "rl_ops", false},
+		{"agent named like the holder", agent("sub-ann"), "rl_ops", false},
+		{"unknown kind", user("r2", "r2"), "rl_ops", false},
+		{"machine token", machine, "rl_ops", false},
+		{"no identity", domain.Claims{}, "rl_ops", false},
+	} {
+		if got := d.HoldsRole(ctx, tc.c, tc.role); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// A broken answer keeps the copy, but not its age.
+	body = `{"etag":"v2","teams":[{"id":"tm_1","members":[{"kind":"user","principal":"sub-ann","role_ids":["rl_other",""]}]}]}`
+	now = start.Add(roleStaleAfter - time.Second)
+	if err := d.Sync(ctx); err == nil {
+		t.Error("sync accepted an empty role ID")
+	}
+	if !holds() || d.HoldsRole(ctx, ann, "rl_other") {
+		t.Error("a broken answer replaced the copy")
+	}
+	now = start.Add(roleStaleAfter)
+	if holds() {
+		t.Error("a stale copy still gives roles")
+	}
+	if !d.AllowsProject(ann, "prj_1") {
+		t.Error("project access went stale with the roles")
+	}
+	now = start.Add(-maxClockSkew)
+	if !holds() {
+		t.Error("a small clock step took the role")
+	}
+	now = start.Add(-maxClockSkew - time.Second)
+	if holds() {
+		t.Error("a check in the future still gives roles")
+	}
+
+	now = start.Add(time.Hour)
+	status, body = http.StatusNotModified, ""
+	if err := d.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !holds() {
+		t.Error("a confirmed copy gives no roles")
+	}
+	status, body = http.StatusOK, `{"etag":"v3","teams":[{"id":"tm_1","members":[{"kind":"user","principal":"sub-ann","role_ids":["rl_child"]}],"projects":[{"id":"prj_1"}]}]}`
+	if err := d.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if holds() || !d.HoldsRole(ctx, ann, "rl_child") || !d.AllowsProject(ann, "prj_1") {
+		t.Error("want only the revoked role gone")
+	}
+}
