@@ -595,6 +595,13 @@ limits for an empty one apply there.
 sets `update_notices_enabled`. They are independent of usage telemetry: neither
 switch needs or changes the other.
 
+Without `--release-feed-url`, both routes answer `404`, and at its start Pylon turns
+the notices off and forgets what the last check found. The notices are on only for the
+URL that was configured when an operator turned them on: if Pylon starts with another
+one, it does the same, and an operator has to turn them on again. That is also so if
+the old URL comes back, and once after the upgrade from v0.54.0 or older, which didn't
+store the URL. A feed that can't be reached changes nothing.
+
 | Field | Meaning |
 |-------|---------|
 | `update_notices_enabled` | Missing: off. The only field that `PATCH` takes; `{}` changes nothing |
@@ -607,8 +614,7 @@ While the notices are on, Pylon reads the feed at `--release-feed-url`
 again after 1 minute, and then after twice as long each time, up to 6 hours. A failed
 check changes no field. Turning the notices off cancels a running check, and keeps
 what the last one found. While they are off, Pylon sends nothing, not even a DNS
-lookup. The flag is empty by default, and then Pylon never checks, also with the
-notices on.
+lookup. The flag is empty by default, and then Pylon never checks.
 
 A check is a plain `GET` that says nothing about the fort or its version; Pylon
 compares versions itself. The feed must be `https`, also after redirects, and at most
@@ -635,6 +641,13 @@ versions aren't semantic versions, and ignores unknown keys.
 operators. Telemetry is off until an operator turns it on, and independent of the
 update notices.
 
+Without `--telemetry-url`, both routes answer `404`, and at its start Pylon deletes the
+install ID, the consent and what was last sent. The consent is only for the URL that was
+configured when an operator gave it: if Pylon starts with another one, it does the same,
+and sends nothing until an operator agrees again. That is also so if the old URL comes
+back, and once after the upgrade from v0.54.0, which didn't store the URL. A receiver
+that can't be reached changes nothing.
+
 | `PATCH` body | Effect |
 |--------------|--------|
 | `{"enabled": true, "consent_version": N}` while off | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
@@ -656,7 +669,7 @@ isn't configured, refuses or fails; it never writes zero instead. It needs these
 
 | Flag | For |
 |------|-----|
-| `--telemetry-url` | `https` URL that gets the report. Empty by default, and then Pylon never sends one, also with telemetry on |
+| `--telemetry-url` | `https` URL that gets the report. Empty by default, and then Pylon never sends one and the routes answer `404` |
 | `--hive-url` with its certificates | `configured_agents` |
 | `--sharkfin-url`, `--sharkfin-cert`, `--sharkfin-key`, `--sharkfin-ca-cert` | `chat_people_sending`, `chat_agents_sending` |
 | `--flow-url`, `--flow-cert`, `--flow-key`, `--flow-ca-cert` | `flow_items_created`, `flow_items_worked_on`, `flow_step_changes` |
@@ -771,8 +784,8 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
-| `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; see [Update notices](#update-notices) |
-| `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 changes nothing; see [Usage telemetry](#usage-telemetry) |
+| `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; 404 without `--release-feed-url`; see [Update notices](#update-notices) |
+| `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 changes nothing; 404 without `--telemetry-url`; see [Usage telemetry](#usage-telemetry) |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |

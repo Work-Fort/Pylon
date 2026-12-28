@@ -12,6 +12,9 @@ import (
 // found. They have nothing to do with usage telemetry.
 type UpdateNotices struct {
 	Enabled bool
+	// FeedURL is the feed that the notices were last turned on for. It is empty
+	// in what Pylon v0.54.0 and older stored.
+	FeedURL string
 	UpdateCheck
 }
 
@@ -32,8 +35,14 @@ type UpdateNoticeStore interface {
 	// GetUpdateNotices returns the zero value, which is off, when nothing was
 	// ever stored.
 	GetUpdateNotices(ctx context.Context) (UpdateNotices, error)
-	// SetUpdateNoticesEnabled keeps what the last check found.
-	SetUpdateNoticesEnabled(ctx context.Context, enabled bool) error
+	// EnableUpdateNotices turns the notices on for the feed at feedURL. It keeps
+	// what the last check found if that was in the same feed.
+	EnableUpdateNotices(ctx context.Context, feedURL string) error
+	// DisableUpdateNotices turns the notices off and keeps the rest.
+	DisableUpdateNotices(ctx context.Context) error
+	// ResetUpdateNotices turns the notices off, and forgets the feed and what the
+	// last check found.
+	ResetUpdateNotices(ctx context.Context) error
 	// PutUpdateCheck replaces what the last check found. It changes nothing
 	// while the notices are off.
 	PutUpdateCheck(ctx context.Context, c UpdateCheck) error

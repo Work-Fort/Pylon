@@ -3,6 +3,7 @@ package daemon_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,11 @@ func (c *countingAgents) ConfiguredAgents(context.Context) (domain.SmallCount, e
 	return 2, nil
 }
 
+// noReceiver takes no report.
+type noReceiver struct{}
+
+func (noReceiver) Send(context.Context, []byte) error { return errors.New("down") }
+
 func newTelemetryFixture(t *testing.T) (adminFixture, *countingAgents) {
 	t.Helper()
 	ctx := t.Context()
@@ -39,7 +45,8 @@ func newTelemetryFixture(t *testing.T) (adminFixture, *countingAgents) {
 		t.Fatal(err)
 	}
 	registry, agents := daemon.NewRegistry(&fakeProber{}, nil), &countingAgents{}
-	tel := telemetry.New(telemetry.Config{Store: store, Services: registry.Services, Agents: agents, Version: "v1.0.0"})
+	tel := telemetry.New(telemetry.Config{Store: store, Services: registry.Services, Agents: agents, Version: "v1.0.0",
+		Sender: noReceiver{}, ReceiverURL: "https://telemetry.example.com/v1/reports"})
 	if err := tel.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

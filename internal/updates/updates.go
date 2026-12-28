@@ -30,6 +30,7 @@ const (
 type Notices struct {
 	store   domain.UpdateNoticeStore
 	feed    domain.ReleaseFeed
+	feedURL string
 	version string
 
 	mu     sync.Mutex // serialises changes, and guards the fields below
@@ -38,20 +39,35 @@ type Notices struct {
 	stop   func()             // ends the running checks and waits; nil: none run
 }
 
-// New returns the notices for a Pylon of this version. Without a feed it only
-// keeps the setting and never checks.
-func New(store domain.UpdateNoticeStore, feed domain.ReleaseFeed, version string) *Notices {
-	return &Notices{store: store, feed: feed, version: version}
+// errNoFeed is returned when the notices are turned on without a feed.
+var errNoFeed = errors.New("update notices need a release feed")
+
+// New returns the notices for a Pylon of this version, which reads feed at
+// feedURL. The two must be set together. Without them, Start turns the notices
+// off, and they can't be turned on.
+func New(store domain.UpdateNoticeStore, feed domain.ReleaseFeed, feedURL, version string) *Notices {
+	return &Notices{store: store, feed: feed, feedURL: feedURL, version: version}
 }
 
 // Start begins checking if the notices are on, until ctx ends or Close. Until
-// it is called, nothing is checked.
+// it is called, nothing is checked. Notices that were turned on for another feed
+// than the configured one are turned off first, so that an operator has to turn
+// them on again.
 func (n *Notices) Start(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	cur, err := n.Get(ctx)
 	if err != nil {
 		return err
+	}
+	if n.feedURL == "" || (cur.Enabled && cur.FeedURL != n.feedURL) {
+		if err := n.store.ResetUpdateNotices(ctx); err != nil {
+			return err
+		}
+		if cur.Enabled {
+			log.Warn("turned update notices off, because --release-feed-url isn't the feed that they were turned on for")
+		}
+		cur = domain.UpdateNotices{}
 	}
 	n.base, n.cancel = context.WithCancel(ctx)
 	if cur.Enabled {
@@ -103,7 +119,15 @@ func (n *Notices) SetEnabled(ctx context.Context, enabled bool) (domain.UpdateNo
 	if cur.Enabled == enabled {
 		return cur, nil
 	}
-	if err := n.store.SetUpdateNoticesEnabled(ctx, enabled); err != nil {
+	switch {
+	case !enabled:
+		err = n.store.DisableUpdateNotices(ctx)
+	case n.feedURL == "":
+		err = errNoFeed
+	default:
+		err = n.store.EnableUpdateNotices(ctx, n.feedURL)
+	}
+	if err != nil {
 		return domain.UpdateNotices{}, err
 	}
 	n.halt()
@@ -123,10 +147,6 @@ func (n *Notices) halt() {
 
 // run starts checking after wait. The caller holds mu.
 func (n *Notices) run(wait time.Duration) {
-	if n.feed == nil {
-		log.Warn("update notices are on, but Pylon can't check for updates without --release-feed-url")
-		return
-	}
 	if n.base == nil || n.base.Err() != nil {
 		return
 	}

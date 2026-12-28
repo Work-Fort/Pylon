@@ -12,9 +12,9 @@ func (s *Store) GetTelemetry(ctx context.Context) (domain.Telemetry, error) {
 	var out domain.Telemetry
 	var consented, sent string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT install_id, consent_version, consented_at, last_sent_at, last_sent_iso_week, last_sent_report
+		`SELECT install_id, consent_version, consented_at, receiver_url, last_sent_at, last_sent_iso_week, last_sent_report
 		 FROM telemetry WHERE id = 1`).
-		Scan(&out.Consent.InstallID, &out.Consent.Version, &consented, &sent, &out.Sent.ISOWeek, &out.Sent.Report)
+		Scan(&out.Consent.InstallID, &out.Consent.Version, &consented, &out.Consent.ReceiverURL, &sent, &out.Sent.ISOWeek, &out.Sent.Report)
 	if isNoRows(err) {
 		return domain.Telemetry{}, nil
 	}
@@ -34,13 +34,14 @@ func (s *Store) GetTelemetry(ctx context.Context) (domain.Telemetry, error) {
 func (s *Store) PutTelemetryConsent(ctx context.Context, c domain.TelemetryConsent) error {
 	// Another install ID starts over, so nothing sent under the old one stays.
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO telemetry (id, install_id, consent_version, consented_at) VALUES (1, ?, ?, ?)
+		`INSERT INTO telemetry (id, install_id, consent_version, consented_at, receiver_url) VALUES (1, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET
 			last_sent_at       = CASE WHEN install_id = excluded.install_id THEN last_sent_at ELSE '' END,
 			last_sent_iso_week = CASE WHEN install_id = excluded.install_id THEN last_sent_iso_week ELSE '' END,
 			last_sent_report   = CASE WHEN install_id = excluded.install_id THEN last_sent_report ELSE '' END,
-			install_id = excluded.install_id, consent_version = excluded.consent_version, consented_at = excluded.consented_at`,
-		c.InstallID, c.Version, formatTime(c.At.UTC()))
+			install_id = excluded.install_id, consent_version = excluded.consent_version, consented_at = excluded.consented_at,
+			receiver_url = excluded.receiver_url`,
+		c.InstallID, c.Version, formatTime(c.At.UTC()), c.ReceiverURL)
 	return err
 }
 

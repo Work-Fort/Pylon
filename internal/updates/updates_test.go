@@ -14,10 +14,13 @@ import (
 	"github.com/Work-Fort/Pylon/internal/updates"
 )
 
+// feedURL is where fakeFeed publishes.
+const feedURL = "https://example.com/feed.json"
+
 type fakeStore struct {
-	mu  sync.Mutex
-	cur domain.UpdateNotices
-	err error
+	mu            sync.Mutex
+	cur           domain.UpdateNotices
+	err, resetErr error
 }
 
 func (s *fakeStore) GetUpdateNotices(context.Context) (domain.UpdateNotices, error) {
@@ -26,11 +29,27 @@ func (s *fakeStore) GetUpdateNotices(context.Context) (domain.UpdateNotices, err
 	return s.cur, s.err
 }
 
-func (s *fakeStore) SetUpdateNoticesEnabled(_ context.Context, enabled bool) error {
+func (s *fakeStore) EnableUpdateNotices(_ context.Context, feedURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cur.Enabled = enabled
+	s.cur.Enabled, s.cur.FeedURL = true, feedURL
 	return s.err
+}
+
+func (s *fakeStore) DisableUpdateNotices(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur.Enabled = false
+	return s.err
+}
+
+func (s *fakeStore) ResetUpdateNotices(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resetErr == nil {
+		s.cur = domain.UpdateNotices{}
+	}
+	return s.resetErr
 }
 
 func (s *fakeStore) PutUpdateCheck(_ context.Context, c domain.UpdateCheck) error {
@@ -72,7 +91,12 @@ func publishes(rel domain.Releases) *fakeFeed {
 
 func start(t *testing.T, store domain.UpdateNoticeStore, feed domain.ReleaseFeed, version string) *updates.Notices {
 	t.Helper()
-	n := updates.New(store, feed, version)
+	return startFor(t, store, feed, feedURL, version)
+}
+
+func startFor(t *testing.T, store domain.UpdateNoticeStore, feed domain.ReleaseFeed, url, version string) *updates.Notices {
+	t.Helper()
+	n := updates.New(store, feed, url, version)
 	if err := n.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +221,7 @@ func TestRetriesBackOffToALimit(t *testing.T) {
 func TestRestartKeepsTheSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		on := func(age time.Duration, version string) *fakeStore {
-			return &fakeStore{cur: domain.UpdateNotices{Enabled: true, UpdateCheck: domain.UpdateCheck{
+			return &fakeStore{cur: domain.UpdateNotices{Enabled: true, FeedURL: feedURL, UpdateCheck: domain.UpdateCheck{
 				CheckedAt: time.Now().Add(-age), ForVersion: version, LatestVersion: "v1.0.1", AdvisoryURL: "https://example.com/1"}}}
 		}
 		// Each case makes its store when it runs, because the others move the clock.
@@ -205,7 +229,7 @@ func TestRestartKeepsTheSchedule(t *testing.T) {
 			store func() *fakeStore
 			wait  time.Duration
 		}{
-			"never checked":     {func() *fakeStore { return &fakeStore{cur: domain.UpdateNotices{Enabled: true}} }, 0},
+			"never checked":     {func() *fakeStore { return &fakeStore{cur: domain.UpdateNotices{Enabled: true, FeedURL: feedURL}} }, 0},
 			"checked recently":  {func() *fakeStore { return on(20*time.Hour, "v1.0.0") }, 4 * time.Hour},
 			"overdue":           {func() *fakeStore { return on(48*time.Hour, "v1.0.0") }, 0},
 			"clock was ahead":   {func() *fakeStore { return on(-1000*time.Hour, "v1.0.0") }, 24 * time.Hour},
@@ -214,8 +238,8 @@ func TestRestartKeepsTheSchedule(t *testing.T) {
 		} {
 			feed := publishes(domain.Releases{LatestVersion: "v1.0.1"})
 			began := time.Now()
-			n := updates.New(tc.store(), feed, "v1.0.0")
-			if got := get(t, n); name == "another version" && got != (domain.UpdateNotices{Enabled: true}) {
+			n := updates.New(tc.store(), feed, feedURL, "v1.0.0")
+			if got := get(t, n); name == "another version" && got != (domain.UpdateNotices{Enabled: true, FeedURL: feedURL}) {
 				t.Errorf("%s: shows what it found: %+v", name, got)
 			}
 			if err := n.Start(t.Context()); err != nil {
@@ -241,10 +265,12 @@ func TestClosedOrFeedlessNeverChecks(t *testing.T) {
 		n.Close()
 		set(t, n, true)
 
-		feedless := start(t, &fakeStore{}, nil, "v1.0.0")
-		set(t, feedless, true)
+		feedless := startFor(t, &fakeStore{}, nil, "", "v1.0.0")
+		if _, err := feedless.SetEnabled(t.Context(), true); err == nil {
+			t.Error("turned on without a feed")
+		}
 		time.Sleep(48 * time.Hour)
-		if feed.count() != 0 || !get(t, feedless).CheckedAt.IsZero() {
+		if feed.count() != 0 || get(t, feedless) != (domain.UpdateNotices{}) {
 			t.Errorf("%d checks after Close, %+v without a feed", feed.count(), get(t, feedless))
 		}
 	})
@@ -318,6 +344,106 @@ func TestMalformedAnswerKeepsTheLastCheck(t *testing.T) {
 		time.Sleep(25 * time.Hour)
 		if got := get(t, n); got != want || got.AdvisoryURL == "" || feed.count() < 2 {
 			t.Errorf("got %+v after %d checks, want %+v", got, feed.count(), want)
+		}
+	})
+}
+
+// Notices are on only for the feed that they were turned on for.
+func TestAnotherFeedNeedsTurningOnAgain(t *testing.T) {
+	const other = "https://other.example.com/feed.json"
+	for name, tc := range map[string]struct {
+		stored string   // the feed that the notices are on for
+		starts []string // the feeds of the starts after that
+	}{
+		"stored by v0.54.0":       {"", []string{feedURL}},
+		"stored by v0.54.0, none": {"", []string{""}},
+		"removed":                 {feedURL, []string{""}},
+		"removed and restored":    {feedURL, []string{"", feedURL}},
+		"changed":                 {feedURL, []string{other}},
+		"changed and back":        {feedURL, []string{other, feedURL}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				feed := publishes(domain.Releases{LatestVersion: "v1.0.1"})
+				store := &fakeStore{cur: domain.UpdateNotices{Enabled: true, FeedURL: tc.stored, UpdateCheck: domain.UpdateCheck{
+					CheckedAt: time.Now().Add(-48 * time.Hour), ForVersion: "v1.0.0", LatestVersion: "v1.0.1", AdvisoryURL: "https://example.com/1"}}}
+				run := func(url string) *updates.Notices {
+					if url == "" {
+						return startFor(t, store, nil, "", "v1.0.0")
+					}
+					return startFor(t, store, feed, url, "v1.0.0")
+				}
+				for _, url := range tc.starts {
+					n := run(url)
+					time.Sleep(3 * 24 * time.Hour)
+					if store.cur != (domain.UpdateNotices{}) || feed.count() != 0 {
+						t.Errorf("after a start with %q: %+v, %d checks", url, store.cur, feed.count())
+					}
+					n.Close()
+				}
+				last := tc.starts[len(tc.starts)-1]
+				if last == "" {
+					return
+				}
+				n := run(last)
+				defer n.Close()
+				set(t, n, true)
+				synctest.Wait()
+				if got := get(t, n); got.FeedURL != last || feed.count() != 1 {
+					t.Errorf("turned on again: %+v, %d checks", got, feed.count())
+				}
+			})
+		})
+	}
+}
+
+// Without a feed, also what a check found while the notices were on is removed.
+func TestNoFeedForgetsTheLastCheck(t *testing.T) {
+	store := &fakeStore{cur: domain.UpdateNotices{FeedURL: feedURL, UpdateCheck: domain.UpdateCheck{ForVersion: "v1.0.0", LatestVersion: "v1.0.1"}}}
+	startFor(t, store, nil, "", "v1.0.0").Close()
+	if store.cur != (domain.UpdateNotices{}) {
+		t.Errorf("left %+v", store.cur)
+	}
+}
+
+func TestNoticesThatCannotBeReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		feed := publishes(domain.Releases{LatestVersion: "v1.0.1"})
+		store := &fakeStore{cur: domain.UpdateNotices{Enabled: true}, resetErr: errors.New("disk full")}
+		if err := updates.New(store, feed, feedURL, "v1.0.0").Start(t.Context()); !errors.Is(err, store.resetErr) {
+			t.Errorf("error = %v", err)
+		}
+		time.Sleep(48 * time.Hour)
+		if feed.count() != 0 {
+			t.Errorf("%d checks", feed.count())
+		}
+	})
+}
+
+// A feed that is down is no other feed, also across a restart.
+func TestOutageKeepsTheNoticesOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		restored := time.Now().Add(3 * time.Hour)
+		feed := &fakeFeed{fn: func(context.Context) (domain.Releases, error) {
+			if time.Now().Before(restored) {
+				return domain.Releases{}, errors.New("down")
+			}
+			return domain.Releases{LatestVersion: "v1.0.1"}, nil
+		}}
+		store := &fakeStore{}
+		n := start(t, store, feed, "v1.0.0")
+		set(t, n, true)
+		time.Sleep(time.Hour)
+		n.Close()
+		n = start(t, store, feed, "v1.0.0")
+		defer n.Close()
+		time.Sleep(time.Hour)
+		if got := get(t, n); !got.Enabled || got.FeedURL != feedURL || !got.CheckedAt.IsZero() {
+			t.Fatalf("during the outage: %+v", got)
+		}
+		time.Sleep(7 * time.Hour)
+		if got := get(t, n); !got.Enabled || got.LatestVersion != "v1.0.1" {
+			t.Errorf("after the outage: %+v", got)
 		}
 	})
 }

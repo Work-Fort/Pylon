@@ -28,7 +28,7 @@ func TestTelemetry(t *testing.T) {
 		}
 	}
 	at := time.Date(2027, 1, 2, 12, 0, 0, 5, time.UTC)
-	consent := domain.TelemetryConsent{InstallID: "a", Version: 1, At: at}
+	consent := domain.TelemetryConsent{InstallID: "a", Version: 1, At: at, ReceiverURL: "https://a.example.com"}
 	sent := domain.TelemetrySent{At: at.Add(time.Hour), ISOWeek: "2026-W53", Report: []byte(`{"schema_version":1}`)}
 
 	expect(domain.Telemetry{})
@@ -42,7 +42,7 @@ func TestTelemetry(t *testing.T) {
 	must(store.PutTelemetrySent(ctx, "a", sent))
 	expect(domain.Telemetry{Consent: consent, Sent: sent})
 
-	consent.Version, consent.At = 2, at.Add(2*time.Hour)
+	consent.Version, consent.At, consent.ReceiverURL = 2, at.Add(2*time.Hour), "https://b.example.com"
 	must(store.PutTelemetryConsent(ctx, consent))
 	store = open(t, path)
 	expect(domain.Telemetry{Consent: consent, Sent: sent})

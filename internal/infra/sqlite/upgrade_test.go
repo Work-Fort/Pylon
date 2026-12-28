@@ -418,3 +418,68 @@ func TestUpgradeAddsCertificateSettings(t *testing.T) {
 		t.Errorf("grants after reopening: %+v, %v", got, err)
 	}
 }
+
+// v0540 is what v0.54.0 stored with update notices and usage telemetry on.
+const v0540 = `
+CREATE TABLE update_notices (
+	id             INTEGER PRIMARY KEY CHECK (id = 1),
+	enabled        INTEGER NOT NULL DEFAULT 0,
+	checked_at     TEXT NOT NULL DEFAULT '',
+	for_version    TEXT NOT NULL DEFAULT '',
+	latest_version TEXT NOT NULL DEFAULT '',
+	advisory_url   TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE telemetry (
+	id                 INTEGER PRIMARY KEY CHECK (id = 1),
+	install_id         TEXT NOT NULL CHECK (install_id <> ''),
+	consent_version    INTEGER NOT NULL CHECK (consent_version > 0),
+	consented_at       TEXT NOT NULL,
+	last_sent_at       TEXT NOT NULL DEFAULT '',
+	last_sent_iso_week TEXT NOT NULL DEFAULT '',
+	last_sent_report   TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO update_notices VALUES (1, 1, '2026-12-14T00:00:00Z', 'v0.54.0', 'v0.54.0', '');
+INSERT INTO telemetry VALUES (1, 'a', 1, '2026-12-01T00:00:00Z', '2026-12-08T00:00:00Z', '2026-W50', '{}');
+`
+
+// What v0.54.0 stored names no destination, so it matches no configured one.
+func TestUpgradeAddsDestinations(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v0540); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	n, err := store.GetUpdateNotices(ctx)
+	if err != nil || !n.Enabled || n.FeedURL != "" || n.LatestVersion != "v0.54.0" {
+		t.Errorf("update notices after the upgrade: %+v, %v", n, err)
+	}
+	tel, err := store.GetTelemetry(ctx)
+	if err != nil || tel.Consent.InstallID != "a" || tel.Consent.ReceiverURL != "" || tel.Sent.ISOWeek != "2026-W50" {
+		t.Errorf("telemetry after the upgrade: %+v, %v", tel, err)
+	}
+
+	const url = "https://a.example.com"
+	if err := store.EnableUpdateNotices(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	tel.Consent.ReceiverURL = url
+	if err := store.PutTelemetryConsent(ctx, tel.Consent); err != nil {
+		t.Fatal(err)
+	}
+	// Reopening runs the upgrade again, which must keep the destinations.
+	store = open(t, path)
+	if n, err := store.GetUpdateNotices(ctx); err != nil || n.FeedURL != url {
+		t.Errorf("update notices after reopening: %+v, %v", n, err)
+	}
+	if got, err := store.GetTelemetry(ctx); err != nil || got.Consent != tel.Consent {
+		t.Errorf("telemetry after reopening: %+v, %v", got, err)
+	}
+}

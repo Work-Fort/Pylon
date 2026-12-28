@@ -123,8 +123,11 @@ Off by default, and independent of usage telemetry.
 | `PATCH /api/admin/update-notices` | `{"update_notices_enabled":true}` | same, after the change; `{}` changes nothing |
 
 While on, Pylon reads the feed of `--release-feed-url` at once and then daily, without saying anything about the fort.
-Without that flag it never checks, and `last_checked_at` stays missing. `security_advisory_url` is there only if an
-advisory affects the running version. Turning the notices off cancels a running check; while off, Pylon sends nothing.
+Without that flag both routes answer `404` and Pylon never checks. If Pylon starts without the flag or with another URL than
+the notices were turned on for, it turns them off and forgets the last check: turn them on again, also if the old URL is
+back, and once after the upgrade from v0.54.0 or older. A feed that is down doesn't do that.
+
+`security_advisory_url` is there only if an advisory affects the running version. Turning the notices off cancels a running check; while off, Pylon sends nothing.
 
 ### Usage telemetry (`operator`)
 
@@ -140,6 +143,11 @@ While on, Pylon posts one report a week to `--telemetry-url`, the first a week a
 chat senders and work item activity, versions, the names of connected WorkFort services and a random install ID, and no
 other names, messages or exact counts. A range is missing if Pylon couldn't get it: check `--hive-url`, `--sharkfin-url`,
 `--flow-url` and the `usage:read` grant in each service. While off, Pylon asks no service and sends nothing.
+
+Without `--telemetry-url` both routes answer `404`. The consent is only for the URL that was configured when it was given: if
+Pylon starts without the flag or with another URL, it deletes the consent, the install ID and what was last sent. A person
+has to agree again, also if the old URL is back, and once after the upgrade from v0.54.0. A receiver that is down doesn't do
+that.
 
 ## 4. Fort theme
 
