@@ -85,7 +85,8 @@ func TestTelemetry(t *testing.T) {
 		t.Fatalf("while off: %d connections to services, %d to the receiver", a, r)
 	}
 
-	s := do("PATCH", `{"enabled":true,"consent_version":1}`)
+	revision, _ := do("GET", "")["destination_revision"].(string)
+	s := do("PATCH", telemetryOptIn.enable(revision))
 	preview, _ := s["preview"].(map[string]any)
 	if preview["chat_people_sending"] != "SMALL_COUNT_BUCKET_ZERO" || preview["chat_agents_sending"] != "SMALL_COUNT_BUCKET_ONE_TO_FIVE" ||
 		preview["flow_items_created"] != nil || preview["configured_agents"] != nil || preview["bundle_version"] != "v9.8.7" || preview["install_id"] == nil {

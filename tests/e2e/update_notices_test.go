@@ -41,6 +41,7 @@ func TestUpdateNotices(t *testing.T) {
 	d := startDaemon(t, harness.WithArgs("--release-feed-url", feed.URL+"/feed.json", "--bootstrap-admin", "root"))
 	defer d.Stop()
 	token := d.SignJWT("1", "root", "Root")
+	revision := session{d, token}.revision(t, noticesOptIn)
 	patch := func(body string) {
 		t.Helper()
 		call(t, http.DefaultClient, token, "PATCH", "http://"+d.Addr()+"/api/admin/update-notices", body, http.StatusOK)
@@ -51,7 +52,7 @@ func TestUpdateNotices(t *testing.T) {
 		t.Fatalf("%d connections to the feed while off", n)
 	}
 
-	patch(`{"update_notices_enabled":true}`)
+	patch(noticesOptIn.enable(revision))
 	select {
 	case r := <-requests:
 		sent, err := json.Marshal([]any{r.Header, r.RequestURI})

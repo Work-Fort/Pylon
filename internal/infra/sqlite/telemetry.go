@@ -3,6 +3,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -30,10 +31,44 @@ func (s *Store) GetTelemetry(ctx context.Context) (domain.Telemetry, error) {
 	return out, nil
 }
 
-// PutTelemetryConsent turns telemetry on or replaces the consent.
-func (s *Store) PutTelemetryConsent(ctx context.Context, c domain.TelemetryConsent) error {
+// BindTelemetry makes receiverURL the configured receiver.
+func (s *Store) BindTelemetry(ctx context.Context, receiverURL string) (revision string, ended bool, err error) {
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		var boundTo *string
+		var consented string
+		err := tx.QueryRowContext(ctx, `SELECT receiver_url FROM telemetry WHERE id = 1`).Scan(&consented)
+		if err == nil {
+			boundTo = &consented
+		} else if !isNoRows(err) {
+			return err
+		}
+		revision, err = bindDestination(ctx, tx, telemetryFeature, receiverURL, boundTo, func() error {
+			ended = boundTo != nil
+			_, err := tx.ExecContext(ctx, `DELETE FROM telemetry`)
+			return err
+		})
+		return err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return revision, ended, nil
+}
+
+// PutTelemetryConsent turns telemetry on or replaces the consent, if its
+// receiver is the configured one and has this revision.
+func (s *Store) PutTelemetryConsent(ctx context.Context, c domain.TelemetryConsent, revision string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := checkDestination(ctx, tx, telemetryFeature, c.ReceiverURL, revision); err != nil {
+			return err
+		}
+		return putTelemetryConsent(ctx, tx, c)
+	})
+}
+
+func putTelemetryConsent(ctx context.Context, tx *sql.Tx, c domain.TelemetryConsent) error {
 	// Another install ID starts over, so nothing sent under the old one stays.
-	_, err := s.db.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		`INSERT INTO telemetry (id, install_id, consent_version, consented_at, receiver_url) VALUES (1, ?, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET
 			last_sent_at       = CASE WHEN install_id = excluded.install_id THEN last_sent_at ELSE '' END,

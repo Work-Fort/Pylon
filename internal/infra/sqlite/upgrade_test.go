@@ -466,12 +466,21 @@ func TestUpgradeAddsDestinations(t *testing.T) {
 		t.Errorf("telemetry after the upgrade: %+v, %v", tel, err)
 	}
 
+	// So both are turned off when one is configured.
 	const url = "https://a.example.com"
-	if err := store.EnableUpdateNotices(ctx, url); err != nil {
+	noticesRevision, ended, err := store.BindUpdateNotices(ctx, url)
+	if n, _ := store.GetUpdateNotices(ctx); err != nil || !ended || n != (domain.UpdateNotices{}) {
+		t.Errorf("update notices with a feed: %+v, ended %v, %v", n, ended, err)
+	}
+	revision, ended, err := store.BindTelemetry(ctx, url)
+	if got, _ := store.GetTelemetry(ctx); err != nil || !ended || got.Enabled() || got.Sent.Report != nil {
+		t.Errorf("telemetry with a receiver: %+v, ended %v, %v", got, ended, err)
+	}
+	if err := store.EnableUpdateNotices(ctx, url, noticesRevision); err != nil {
 		t.Fatal(err)
 	}
 	tel.Consent.ReceiverURL = url
-	if err := store.PutTelemetryConsent(ctx, tel.Consent); err != nil {
+	if err := store.PutTelemetryConsent(ctx, tel.Consent, revision); err != nil {
 		t.Fatal(err)
 	}
 	// Reopening runs the upgrade again, which must keep the destinations.

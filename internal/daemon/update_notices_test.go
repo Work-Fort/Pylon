@@ -3,9 +3,12 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,7 +43,7 @@ func newUpdateNoticesFixture(t *testing.T) (adminFixture, stubFeed) {
 		t.Fatal(err)
 	}
 	feed := stubFeed{asked: make(chan struct{}, 10)}
-	notices := updates.New(store, feed, "https://example.com/feed.json", "v1.0.0")
+	notices := updates.New(store, feed, "https://Example.com:443/feed.json?key=secret", "v1.0.0")
 	if err := notices.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -83,12 +86,18 @@ func TestUpdateNotices_ReadAndPatch(t *testing.T) {
 			t.Fatalf("%s %s = %v, want %v", method, body, got, want)
 		}
 	}
-	off := map[string]any{}
+	first := f.call(t, "op", "GET", updateNoticesPath, "", http.StatusOK)["settings"].(map[string]any)
+	revision, _ := first["destination_revision"].(string)
+	if revision == "" {
+		t.Fatal("no destination_revision")
+	}
+	off := map[string]any{"destination_origin": "https://example.com", "destination_revision": revision}
 	expect("GET", "", off)
 	expect("PATCH", "{}", off)
 	expect("PATCH", `{"update_notices_enabled":false}`, off)
 	for _, body := range []string{"", "[]", `{"enabled":true}`, `{"update_notices_enabled":"yes"}`,
-		`{"update_notices_enabled":true,"telemetry_enabled":true}`, `{"update_notices_enabled":true,"last_checked_at":"2027-01-02T12:00:00Z"}`} {
+		`{"update_notices_enabled":true,"expected_destination_revision":"` + revision + `","telemetry_enabled":true}`,
+		`{"update_notices_enabled":true,"expected_destination_revision":"` + revision + `","last_checked_at":"2027-01-02T12:00:00Z"}`} {
 		if got := f.call(t, "op", "PATCH", updateNoticesPath, body, http.StatusBadRequest); got["error"] == nil {
 			t.Errorf("PATCH %s: %v, want an AdminError", body, got)
 		}
@@ -98,7 +107,7 @@ func TestUpdateNotices_ReadAndPatch(t *testing.T) {
 		t.Fatal("checked for updates while off")
 	}
 
-	f.call(t, "op", "PATCH", updateNoticesPath, `{"update_notices_enabled":true}`, http.StatusOK)
+	f.call(t, "op", "PATCH", updateNoticesPath, `{"update_notices_enabled":true,"expected_destination_revision":"`+revision+`"}`, http.StatusOK)
 	var found map[string]any
 	for deadline := time.Now().Add(10 * time.Second); found["last_checked_at"] == nil; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -111,7 +120,8 @@ func TestUpdateNotices_ReadAndPatch(t *testing.T) {
 		t.Errorf("last_checked_at = %v", found["last_checked_at"])
 	}
 	want := map[string]any{"update_notices_enabled": true, "last_checked_at": found["last_checked_at"],
-		"latest_available_version": "v1.0.1", "security_advisory_url": "https://example.com/advisories/1"}
+		"latest_available_version": "v1.0.1", "security_advisory_url": "https://example.com/advisories/1",
+		"destination_origin": "https://example.com", "destination_revision": revision}
 	expect("GET", "", want)
 	expect("PATCH", "{}", want)
 	delete(want, "update_notices_enabled")
@@ -123,4 +133,126 @@ func TestUpdateNotices_ReadAndPatch(t *testing.T) {
 
 func TestUpdateNotices_Optional(t *testing.T) {
 	newAdminFixture(t).call(t, "op", "GET", updateNoticesPath, "", http.StatusNotFound)
+}
+
+// The cases are from Proto's contract-tests/update_notices_destination.json.
+func TestUpdateNotices_Contract(t *testing.T) {
+	raw, err := os.ReadFile("testdata/update_notices_destination.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Requests []struct {
+			ID     string `json:"id"`
+			Before struct {
+				Enabled  bool   `json:"update_notices_enabled"`
+				Revision string `json:"destination_revision"`
+			} `json:"before"`
+			Body    json.RawMessage `json:"body"`
+			Outcome string          `json:"outcome"`
+			Enabled bool            `json:"enabled"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Requests) != 15 {
+		t.Fatalf("%d cases, want 15; %v", len(doc.Requests), err)
+	}
+	const feedURL = "https://example.com/feed.json"
+	for _, tc := range doc.Requests {
+		t.Run(tc.ID, func(t *testing.T) {
+			ctx := t.Context()
+			store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			// rev-a is a revision that was right once.
+			stale, _, err := store.BindUpdateNotices(ctx, "https://old.example.com")
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, _, err := store.BindUpdateNotices(ctx, feedURL)
+			if err != nil || stale == current || tc.Before.Revision != "rev-b" {
+				t.Fatalf("revisions %q and %q, %v", stale, current, err)
+			}
+			if tc.Before.Enabled {
+				if err := store.EnableUpdateNotices(ctx, feedURL, current); err != nil {
+					t.Fatal(err)
+				}
+				// Recent, so that the start doesn't check by itself.
+				if err := store.PutUpdateCheck(ctx, domain.UpdateCheck{CheckedAt: time.Now(), ForVersion: "v1.0.0", LatestVersion: "v1.0.0"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stored := func() domain.UpdateNotices {
+				t.Helper()
+				cur, err := store.GetUpdateNotices(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cur
+			}
+			before := stored()
+
+			feed := stubFeed{asked: make(chan struct{}, 10)}
+			notices := updates.New(store, feed, feedURL, "v1.0.0")
+			if err := notices.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer notices.Close()
+			registry := daemon.NewRegistry(&fakeProber{}, nil)
+			admin := daemon.NewAdmin(store, registry, []domain.PrincipalRef{root})
+			admin.UpdateNotices = notices
+			srv, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Validator: tokens{"super": {Subject: "3", Username: "root"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := adminFixture{handler: srv.Handler, registry: registry, store: store}
+
+			status := map[string]int{"refused": http.StatusBadRequest, "conflict": http.StatusConflict}[tc.Outcome]
+			if status == 0 {
+				status = http.StatusOK
+			}
+			body := strings.NewReplacer("rev-a", stale, "rev-b", current).Replace(string(tc.Body))
+			got := f.call(t, "super", "PATCH", updateNoticesPath, body, status)
+			if status != http.StatusOK {
+				if got["error"] == nil {
+					t.Errorf("answer %v, want an AdminError", got)
+				}
+			} else if s := got["settings"].(map[string]any); (s["update_notices_enabled"] == true) != tc.Enabled ||
+				s["destination_origin"] != "https://example.com" || s["destination_revision"] != current {
+				t.Errorf("settings %v", s)
+			}
+
+			switch tc.Outcome {
+			case "on":
+				select {
+				case <-feed.asked:
+				case <-time.After(10 * time.Second):
+					t.Error("no check after turning the notices on")
+				}
+			case "off", "unchanged", "refused", "conflict":
+			default:
+				t.Fatalf("unknown outcome %q", tc.Outcome)
+			}
+			after := stored()
+			if after.Enabled != tc.Enabled {
+				t.Errorf("stored enabled %v, want %v", after.Enabled, tc.Enabled)
+			}
+			if tc.Outcome != "on" {
+				if tc.Outcome == "off" {
+					before.Enabled = false
+				}
+				if after != before {
+					t.Errorf("stored %+v, want %+v", after, before)
+				}
+				notices.Close() // waits for a check that began
+				if len(feed.asked) != 0 {
+					t.Errorf("%d checks", len(feed.asked))
+				}
+			}
+			if again, _, err := store.BindUpdateNotices(ctx, feedURL); err != nil || again != current {
+				t.Errorf("the revision changed to %q, %v", again, err)
+			}
+		})
+	}
 }

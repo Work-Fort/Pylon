@@ -3,6 +3,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -25,10 +26,46 @@ func (s *Store) GetUpdateNotices(ctx context.Context) (domain.UpdateNotices, err
 	return out, nil
 }
 
-// EnableUpdateNotices turns the update notices on for the feed at feedURL.
-func (s *Store) EnableUpdateNotices(ctx context.Context, feedURL string) error {
+// BindUpdateNotices makes feedURL the configured feed.
+func (s *Store) BindUpdateNotices(ctx context.Context, feedURL string) (revision string, ended bool, err error) {
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		var boundTo *string
+		var enabled bool
+		var stored string
+		err := tx.QueryRowContext(ctx, `SELECT enabled, feed_url FROM update_notices WHERE id = 1`).Scan(&enabled, &stored)
+		if err != nil && !isNoRows(err) {
+			return err
+		}
+		if enabled || stored != "" {
+			boundTo = &stored
+		}
+		revision, err = bindDestination(ctx, tx, updateNoticesFeature, feedURL, boundTo, func() error {
+			ended = enabled
+			_, err := tx.ExecContext(ctx, `DELETE FROM update_notices`)
+			return err
+		})
+		return err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return revision, ended, nil
+}
+
+// EnableUpdateNotices turns the update notices on, if the feed at feedURL is the
+// configured one and has this revision.
+func (s *Store) EnableUpdateNotices(ctx context.Context, feedURL, revision string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := checkDestination(ctx, tx, updateNoticesFeature, feedURL, revision); err != nil {
+			return err
+		}
+		return enableUpdateNotices(ctx, tx, feedURL)
+	})
+}
+
+func enableUpdateNotices(ctx context.Context, tx *sql.Tx, feedURL string) error {
 	// Another feed starts over, so nothing found in the old one stays.
-	_, err := s.db.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		`INSERT INTO update_notices (id, enabled, feed_url) VALUES (1, 1, ?)
 		 ON CONFLICT (id) DO UPDATE SET
 			checked_at     = CASE WHEN feed_url = excluded.feed_url THEN checked_at ELSE '' END,
@@ -42,13 +79,6 @@ func (s *Store) EnableUpdateNotices(ctx context.Context, feedURL string) error {
 // DisableUpdateNotices turns the update notices off and keeps the rest.
 func (s *Store) DisableUpdateNotices(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE update_notices SET enabled = 0`)
-	return err
-}
-
-// ResetUpdateNotices turns the update notices off and forgets the rest.
-func (s *Store) ResetUpdateNotices(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE update_notices SET enabled = 0, feed_url = '', checked_at = '', for_version = '', latest_version = '', advisory_url = ''`)
 	return err
 }
 

@@ -48,9 +48,17 @@ type TelemetrySent struct {
 type TelemetryStore interface {
 	// GetTelemetry returns the zero value while telemetry is off.
 	GetTelemetry(ctx context.Context) (Telemetry, error)
+	// BindTelemetry makes receiverURL the configured receiver, where "" means
+	// none, and returns its revision, or "" for none. The revision stays the same
+	// for as long as the receiver does. If it was another one, or the consent is
+	// for another one, BindTelemetry also does what DeleteTelemetry does, in the
+	// same step. ended reports whether that ended a consent.
+	BindTelemetry(ctx context.Context, receiverURL string) (revision string, ended bool, err error)
 	// PutTelemetryConsent turns telemetry on or replaces the consent. It keeps
-	// what was sent under the same install ID.
-	PutTelemetryConsent(ctx context.Context, c TelemetryConsent) error
+	// what was sent under the same install ID. In the same step it checks that
+	// the receiver of c is the configured one and has this revision: if not, it
+	// returns ErrDestinationChanged and changes nothing.
+	PutTelemetryConsent(ctx context.Context, c TelemetryConsent, revision string) error
 	// PutTelemetrySent replaces the last sent report. It changes nothing unless
 	// telemetry is on with this install ID.
 	PutTelemetrySent(ctx context.Context, installID string, s TelemetrySent) error

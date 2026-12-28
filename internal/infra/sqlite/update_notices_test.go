@@ -35,14 +35,19 @@ func TestUpdateNotices(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	bind := func(url string) (revision string) {
+		t.Helper()
+		revision, _, err := store.BindUpdateNotices(ctx, url)
+		must(err)
+		return revision
+	}
 	const feed, other = "https://a.example.com", "https://b.example.com"
 	expect(domain.UpdateNotices{})
 	put(check) // off: not stored
 	expect(domain.UpdateNotices{})
 	must(store.DisableUpdateNotices(ctx))
-	must(store.ResetUpdateNotices(ctx))
 	expect(domain.UpdateNotices{})
-	must(store.EnableUpdateNotices(ctx, feed))
+	must(store.EnableUpdateNotices(ctx, feed, bind(feed)))
 	expect(domain.UpdateNotices{Enabled: true, FeedURL: feed})
 	put(check)
 	expect(domain.UpdateNotices{Enabled: true, FeedURL: feed, UpdateCheck: check})
@@ -52,14 +57,14 @@ func TestUpdateNotices(t *testing.T) {
 
 	store = open(t, path)
 	expect(domain.UpdateNotices{FeedURL: feed, UpdateCheck: check})
-	must(store.EnableUpdateNotices(ctx, feed))
+	must(store.EnableUpdateNotices(ctx, feed, bind(feed)))
 	expect(domain.UpdateNotices{Enabled: true, FeedURL: feed, UpdateCheck: check})
 	put(domain.UpdateCheck{CheckedAt: check.CheckedAt, ForVersion: "v1.0.1", LatestVersion: "v1.0.1"}) // clears the advisory
 	expect(domain.UpdateNotices{Enabled: true, FeedURL: feed, UpdateCheck: domain.UpdateCheck{CheckedAt: check.CheckedAt, ForVersion: "v1.0.1", LatestVersion: "v1.0.1"}})
-	must(store.EnableUpdateNotices(ctx, other)) // which said nothing yet
+	must(store.EnableUpdateNotices(ctx, other, bind(other))) // which said nothing yet
 	expect(domain.UpdateNotices{Enabled: true, FeedURL: other})
 	put(check)
-	must(store.ResetUpdateNotices(ctx))
+	bind("")
 	expect(domain.UpdateNotices{})
 }
 
@@ -80,7 +85,11 @@ func TestUpgradeAddsUpdateNotices(t *testing.T) {
 	if got, err := store.GetUpdateNotices(ctx); err != nil || got != (domain.UpdateNotices{}) {
 		t.Fatalf("after the upgrade: %+v, %v; want off", got, err)
 	}
-	if err := store.EnableUpdateNotices(ctx, "https://a.example.com"); err != nil {
+	revision, _, err := store.BindUpdateNotices(ctx, "https://a.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableUpdateNotices(ctx, "https://a.example.com", revision); err != nil {
 		t.Fatal(err)
 	}
 	// Reopening runs the upgrade again, which must keep the setting.

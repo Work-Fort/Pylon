@@ -119,10 +119,12 @@ Off by default, and independent of usage telemetry.
 
 | Method & path | Body | Answer |
 |---|---|---|
-| `GET /api/admin/update-notices` | | `200 {"settings":{"update_notices_enabled":true,"last_checked_at":"...","latest_available_version":"v1.2.3","security_advisory_url":"https://example.com/advisories/1"}}`, without the empty ones |
-| `PATCH /api/admin/update-notices` | `{"update_notices_enabled":true}` | same, after the change; `{}` changes nothing |
+| `GET /api/admin/update-notices` | | `200 {"settings":{"update_notices_enabled":true,"last_checked_at":"...","latest_available_version":"v1.2.3","security_advisory_url":"https://example.com/advisories/1","destination_origin":"https://releases.example.com","destination_revision":"..."}}`, without the empty ones |
+| `PATCH /api/admin/update-notices` | `{"update_notices_enabled":true,"expected_destination_revision":"..."}` | same, after the change; `{}` changes nothing. See "Destination" below for the revision, `400` and `409` |
+| `PATCH /api/admin/update-notices` | `{"update_notices_enabled":false}` | same. Needs no revision |
 
-While on, Pylon reads the feed of `--release-feed-url` at once and then daily, without saying anything about the fort.
+While on, Pylon reads the feed of `--release-feed-url` at once and then daily, without saying anything about the fort. It
+follows redirects only within `destination_origin`.
 Without that flag both routes answer `404` and Pylon never checks. If Pylon starts without the flag or with another URL than
 the notices were turned on for, it turns them off and forgets the last check: turn them on again, also if the old URL is
 back, and once after the upgrade from v0.54.0 or older. A feed that is down doesn't do that.
@@ -135,9 +137,9 @@ Off by default. Turn it on only when a person who runs the fort asked for that a
 
 | Method & path | Body | Answer |
 |---|---|---|
-| `GET /api/admin/telemetry` | | `200 {"settings":{...}}`: `enabled`, `consent_version`, `consented_at`, `preview` (the report as it would be sent now; an example if `preview_is_example`), `last_sent_at`, `last_sent_report`, `available_consent_version`, without the empty ones |
-| `PATCH /api/admin/telemetry` | `{"enabled":true,"consent_version":1}` | same, after the change. `consent_version` must be `available_consent_version`; `400` changes nothing |
-| `PATCH /api/admin/telemetry` | `{"enabled":false}` | same. Deletes the install ID, the consent and what was last sent |
+| `GET /api/admin/telemetry` | | `200 {"settings":{...}}`: `enabled`, `consent_version`, `consented_at`, `preview` (the report as it would be sent now; an example if `preview_is_example`), `last_sent_at`, `last_sent_report`, `available_consent_version`, `destination_origin`, `destination_revision`, without the empty ones |
+| `PATCH /api/admin/telemetry` | `{"enabled":true,"consent_version":1,"expected_destination_revision":"..."}` | same, after the change. `consent_version` must be `available_consent_version`; `400` and `409` change nothing |
+| `PATCH /api/admin/telemetry` | `{"enabled":false}` | same. Needs no revision. Deletes the install ID, the consent and what was last sent |
 
 While on, Pylon posts one report a week to `--telemetry-url`, the first a week after the consent. It has ranges of agents,
 chat senders and work item activity, versions, the names of connected WorkFort services and a random install ID, and no
@@ -148,6 +150,20 @@ Without `--telemetry-url` both routes answer `404`. The consent is only for the 
 Pylon starts without the flag or with another URL, it deletes the consent, the install ID and what was last sent. A person
 has to agree again, also if the old URL is back, and once after the upgrade from v0.54.0. A receiver that is down doesn't do
 that.
+
+### Destination of update notices and telemetry
+
+`destination_origin` is where Pylon would connect, such as `https://example.com:8443`, without the path or query string of
+the configured URL. `destination_revision` is random, separate for the two features, and new whenever the configured URL
+changes, also if an earlier one comes back.
+
+To turn a feature on, `GET` its settings, show the person `destination_origin`, and send the `destination_revision` of that
+answer as `expected_destination_revision`, also if the feature is on already:
+
+- `400`: the revision is missing or empty, or the request is invalid in another way. A request that doesn't turn a feature
+  on must not have one.
+- `409`: the destination changed after the `GET`. Get the settings again and ask the person again about the new origin. Never
+  retry by yourself with the new revision.
 
 ## 4. Fort theme
 

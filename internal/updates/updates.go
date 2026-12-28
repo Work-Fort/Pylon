@@ -7,6 +7,7 @@ package updates
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type Notices struct {
 	feed    domain.ReleaseFeed
 	feedURL string
 	version string
+	dest    domain.Destination // of feedURL; set by Start
 
 	mu     sync.Mutex // serialises changes, and guards the fields below
 	base   context.Context
@@ -52,22 +54,28 @@ func New(store domain.UpdateNoticeStore, feed domain.ReleaseFeed, feedURL, versi
 // Start begins checking if the notices are on, until ctx ends or Close. Until
 // it is called, nothing is checked. Notices that were turned on for another feed
 // than the configured one are turned off first, so that an operator has to turn
-// them on again.
+// them on again. Start must return before Patch or Destination is called.
 func (n *Notices) Start(ctx context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	cur, err := n.Get(ctx)
+	if n.feedURL != "" {
+		origin, err := domain.ParseHTTPSOrigin(n.feedURL)
+		if err != nil {
+			return fmt.Errorf("release feed: %w", err)
+		}
+		n.dest.Origin = origin
+	}
+	revision, ended, err := n.store.BindUpdateNotices(ctx, n.feedURL)
 	if err != nil {
 		return err
 	}
-	if n.feedURL == "" || (cur.Enabled && cur.FeedURL != n.feedURL) {
-		if err := n.store.ResetUpdateNotices(ctx); err != nil {
-			return err
-		}
-		if cur.Enabled {
-			log.Warn("turned update notices off, because --release-feed-url isn't the feed that they were turned on for")
-		}
-		cur = domain.UpdateNotices{}
+	if ended {
+		log.Warn("turned update notices off, because --release-feed-url isn't the feed that they were turned on for")
+	}
+	n.dest.Revision = revision
+	cur, err := n.Get(ctx)
+	if err != nil {
+		return err
 	}
 	n.base, n.cancel = context.WithCancel(ctx)
 	if cur.Enabled {
@@ -104,10 +112,21 @@ func (n *Notices) Get(ctx context.Context) (domain.UpdateNotices, error) {
 	return cur, nil
 }
 
-// SetEnabled turns the notices on, which checks at once, or off, which cancels
-// a running check and returns after it ended. Repeating the current value
-// changes nothing.
-func (n *Notices) SetEnabled(ctx context.Context, enabled bool) (domain.UpdateNotices, error) {
+// Destination returns what an operator may see of the configured feed.
+func (n *Notices) Destination() domain.Destination { return n.dest }
+
+// Patch turns the notices on, which checks at once, or off, which cancels a
+// running check and returns after it ended. Repeating the current value, or nil
+// for enabled, changes nothing. An error that is domain.ErrDestinationRevision
+// or domain.ErrDestinationChanged changed nothing either.
+func (n *Notices) Patch(ctx context.Context, enabled *bool, revision *string) (domain.UpdateNotices, error) {
+	on := enabled != nil && *enabled
+	if err := domain.CheckExpectedRevision(on, revision); err != nil {
+		return domain.UpdateNotices{}, err
+	}
+	if enabled == nil {
+		return n.Get(ctx)
+	}
 	// A caller that goes away must not leave the checks out of step with the store.
 	ctx = context.WithoutCancel(ctx)
 	n.mu.Lock()
@@ -116,22 +135,25 @@ func (n *Notices) SetEnabled(ctx context.Context, enabled bool) (domain.UpdateNo
 	if err != nil {
 		return domain.UpdateNotices{}, err
 	}
-	if cur.Enabled == enabled {
-		return cur, nil
-	}
 	switch {
-	case !enabled:
+	case !on && !cur.Enabled:
+		return cur, nil
+	case !on:
 		err = n.store.DisableUpdateNotices(ctx)
 	case n.feedURL == "":
 		err = errNoFeed
+	case *revision != n.dest.Revision:
+		err = domain.ErrDestinationChanged
+	case cur.Enabled && cur.FeedURL == n.feedURL:
+		return cur, nil
 	default:
-		err = n.store.EnableUpdateNotices(ctx, n.feedURL)
+		err = n.store.EnableUpdateNotices(ctx, n.feedURL, *revision)
 	}
 	if err != nil {
 		return domain.UpdateNotices{}, err
 	}
 	n.halt()
-	if enabled {
+	if on {
 		n.run(0)
 	}
 	return n.Get(ctx) // again, as a check may have completed meanwhile

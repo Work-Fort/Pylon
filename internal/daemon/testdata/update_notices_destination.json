@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "description": "Contract vectors for turning update notices on and off. See proto/workfort/pylon/v1/update_notices.proto. `body` is a body of PATCH /api/admin/update-notices (workfort.pylon.v1.PatchUpdateNoticesRequest) and `before` is what is stored (workfort.pylon.v1.UpdateNoticeSettings, only the fields that matter here). `outcome` is `on`, `off`, `unchanged`, `refused` (400) or `conflict` (409: the release feed changed since the admin loaded the settings; load them again and wait for another click, never retry by itself). After `refused` and `conflict` nothing changes and nothing is sent. `enabled` is the stored switch afterwards.",
+  "requests": [
+    { "id": "off-enable", "before": { "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "rev-b" }, "outcome": "on", "enabled": true },
+    { "id": "off-revision-missing", "before": { "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true }, "outcome": "refused", "enabled": false },
+    { "id": "off-revision-empty", "before": { "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "" }, "outcome": "refused", "enabled": false },
+    { "id": "off-revision-stale", "before": { "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "rev-a" }, "outcome": "conflict", "enabled": false },
+    { "id": "off-disable", "before": { "destination_revision": "rev-b" }, "body": { "update_notices_enabled": false }, "outcome": "unchanged", "enabled": false },
+    { "id": "on-enable", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "rev-b" }, "outcome": "unchanged", "enabled": true },
+    { "id": "on-revision-missing", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true }, "outcome": "refused", "enabled": true },
+    { "id": "on-revision-empty", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "" }, "outcome": "refused", "enabled": true },
+    { "id": "on-revision-stale", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": true, "expected_destination_revision": "rev-a" }, "outcome": "conflict", "enabled": true },
+    { "id": "on-disable", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": false }, "outcome": "off", "enabled": false },
+    { "id": "disable-with-revision", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": false, "expected_destination_revision": "rev-b" }, "outcome": "refused", "enabled": true },
+    { "id": "disable-with-empty-revision", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "update_notices_enabled": false, "expected_destination_revision": "" }, "outcome": "refused", "enabled": true },
+    { "id": "revision-only", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "expected_destination_revision": "rev-b" }, "outcome": "refused", "enabled": true },
+    { "id": "empty-revision-only", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": { "expected_destination_revision": "" }, "outcome": "refused", "enabled": true },
+    { "id": "empty", "before": { "update_notices_enabled": true, "destination_revision": "rev-b" }, "body": {}, "outcome": "unchanged", "enabled": true }
+  ]
+}

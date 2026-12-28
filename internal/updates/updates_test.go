@@ -4,7 +4,9 @@ package updates_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -21,6 +23,31 @@ type fakeStore struct {
 	mu            sync.Mutex
 	cur           domain.UpdateNotices
 	err, resetErr error
+	url, revision string // the configured feed
+	bound         int    // revisions made
+}
+
+func (s *fakeStore) BindUpdateNotices(_ context.Context, url string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	on := s.cur.Enabled || s.cur.FeedURL != ""
+	if url != "" && s.url == url && (!on || s.cur.FeedURL == url) {
+		return s.revision, false, nil
+	}
+	ended := false
+	if url == "" || s.url != "" || !on || s.cur.FeedURL != url {
+		if s.resetErr != nil {
+			return "", false, s.resetErr
+		}
+		ended = s.cur.Enabled
+		s.cur = domain.UpdateNotices{}
+	}
+	s.url, s.revision = url, ""
+	if url != "" {
+		s.bound++
+		s.revision = fmt.Sprintf("rev-%d", s.bound)
+	}
+	return s.revision, ended, nil
 }
 
 func (s *fakeStore) GetUpdateNotices(context.Context) (domain.UpdateNotices, error) {
@@ -29,9 +56,12 @@ func (s *fakeStore) GetUpdateNotices(context.Context) (domain.UpdateNotices, err
 	return s.cur, s.err
 }
 
-func (s *fakeStore) EnableUpdateNotices(_ context.Context, feedURL string) error {
+func (s *fakeStore) EnableUpdateNotices(_ context.Context, feedURL, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.url != feedURL || s.revision != revision {
+		return domain.ErrDestinationChanged
+	}
 	s.cur.Enabled, s.cur.FeedURL = true, feedURL
 	return s.err
 }
@@ -41,15 +71,6 @@ func (s *fakeStore) DisableUpdateNotices(context.Context) error {
 	defer s.mu.Unlock()
 	s.cur.Enabled = false
 	return s.err
-}
-
-func (s *fakeStore) ResetUpdateNotices(context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.resetErr == nil {
-		s.cur = domain.UpdateNotices{}
-	}
-	return s.resetErr
 }
 
 func (s *fakeStore) PutUpdateCheck(_ context.Context, c domain.UpdateCheck) error {
@@ -105,11 +126,25 @@ func startFor(t *testing.T, store domain.UpdateNoticeStore, feed domain.ReleaseF
 
 func set(t *testing.T, n *updates.Notices, enabled bool) domain.UpdateNotices {
 	t.Helper()
-	got, err := n.SetEnabled(t.Context(), enabled)
+	got, err := change(t, n, enabled)
 	if err != nil || got.Enabled != enabled {
-		t.Fatalf("SetEnabled(%v) = %+v, %v", enabled, got, err)
+		t.Fatalf("Patch(%v) = %+v, %v", enabled, got, err)
 	}
 	return got
+}
+
+// change is set for a change that may fail.
+func change(t *testing.T, n *updates.Notices, enabled bool) (domain.UpdateNotices, error) {
+	t.Helper()
+	var revision *string
+	if enabled {
+		r := n.Destination().Revision
+		if r == "" {
+			r = "x"
+		}
+		revision = &r
+	}
+	return n.Patch(t.Context(), &enabled, revision)
 }
 
 func get(t *testing.T, n *updates.Notices) domain.UpdateNotices {
@@ -266,7 +301,7 @@ func TestClosedOrFeedlessNeverChecks(t *testing.T) {
 		set(t, n, true)
 
 		feedless := startFor(t, &fakeStore{}, nil, "", "v1.0.0")
-		if _, err := feedless.SetEnabled(t.Context(), true); err == nil {
+		if _, err := change(t, feedless, true); err == nil {
 			t.Error("turned on without a feed")
 		}
 		time.Sleep(48 * time.Hour)
@@ -281,7 +316,7 @@ func TestStoreErrorChangesNothing(t *testing.T) {
 		store, feed := &fakeStore{}, publishes(domain.Releases{LatestVersion: "v1.0.1"})
 		n := start(t, store, feed, "v1.0.0")
 		store.err = errors.New("disk full")
-		if _, err := n.SetEnabled(t.Context(), true); !errors.Is(err, store.err) {
+		if _, err := change(t, n, true); !errors.Is(err, store.err) {
 			t.Errorf("error = %v", err)
 		}
 		time.Sleep(48 * time.Hour)
@@ -446,4 +481,35 @@ func TestOutageKeepsTheNoticesOn(t *testing.T) {
 			t.Errorf("after the outage: %+v", got)
 		}
 	})
+}
+
+// Another Pylon with the same database may have another feed.
+func TestFeedOfAnotherPylon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, feed := &fakeStore{}, publishes(domain.Releases{LatestVersion: "v1.0.1"})
+		n := start(t, store, feed, "v1.0.0")
+		defer n.Close()
+		m := startFor(t, store, feed, "https://other.example.com/feed.json", "v1.0.0")
+		defer m.Close()
+		for _, on := range []bool{false, true} {
+			if on {
+				set(t, m, true)
+				synctest.Wait()
+			}
+			want := get(t, m)
+			if _, err := change(t, n, true); !errors.Is(err, domain.ErrDestinationChanged) || get(t, m) != want {
+				t.Errorf("other feed on %v: %v, %+v", on, err, get(t, m))
+			}
+		}
+		if feed.count() != 1 {
+			t.Errorf("%d checks, want only the one of the other Pylon", feed.count())
+		}
+	})
+}
+
+func TestStartRefusesABadFeed(t *testing.T) {
+	err := updates.New(&fakeStore{}, publishes(domain.Releases{}), "https://user:secret@example.com", "v1.0.0").Start(t.Context())
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("error = %v", err)
+	}
 }
