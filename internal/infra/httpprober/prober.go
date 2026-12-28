@@ -20,7 +20,7 @@ import (
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"github.com/Work-Fort/Pylon/internal/domain"
-	"github.com/Work-Fort/Pylon/internal/infra/oidc"
+	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 )
 
 const (
@@ -45,7 +45,7 @@ func New(timeout time.Duration) *Prober {
 // NewWithCACert creates a Prober that trusts system roots plus any PEM
 // certificates in caCertPath (when non-empty).
 func NewWithCACert(timeout time.Duration, caCertPath string) (*Prober, error) {
-	client, err := oidc.NewHTTPClientWithCACert(timeout, caCertPath)
+	client, err := tlsclient.NewHTTPClientWithCACert(timeout, caCertPath)
 	if err != nil {
 		return nil, err
 	}
