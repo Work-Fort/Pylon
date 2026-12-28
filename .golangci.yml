@@ -60,6 +60,11 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not
                 depend on the oidc adapter. Accept domain.TokenValidator as a
                 parameter instead of constructing a concrete validator.
+            - pkg: github.com/Work-Fort/Pylon/internal/infra/releasefeed
+              desc: >
+                Production code outside internal/infra/ and cmd/ must not
+                depend on the releasefeed adapter. Accept domain.ReleaseFeed as
+                a parameter instead of constructing a concrete feed.
             - pkg: github.com/Work-Fort/Pylon/internal/infra/sqlite
               desc: >
                 Production code outside internal/infra/ and cmd/ must not
@@ -93,6 +98,10 @@ linters:
           msg: >
             Use domain.TokenValidator as the function parameter/return type — not
             the concrete *oidc.Validator.
+        - pattern: 'releasefeed\.Feed'
+          msg: >
+            Use domain.ReleaseFeed as the function parameter/return type — not
+            the concrete *releasefeed.Feed.
         - pattern: 'sqlite\.Store'
           msg: >
             Use domain.Store as the function parameter/return type — not

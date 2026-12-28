@@ -32,6 +32,11 @@ func (a *Admin) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
 	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
 
+	if a.UpdateNotices != nil {
+		mux.HandleFunc("GET /api/admin/update-notices", operator(a.getUpdateNotices))
+		mux.HandleFunc("PATCH /api/admin/update-notices", operator(a.patchUpdateNotices))
+	}
+
 	a.registerCeremonyOrigins(mux)
 
 	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))

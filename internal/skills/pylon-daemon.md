@@ -32,6 +32,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--poll-interval` | `10s` | Service polling interval (seed only). |
 | `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
+| `--release-feed-url` | | `https://` URL of the published release and security feed. Read once a day, and only while an operator has update notices on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never checks. |
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
 | `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |
 | `--local-app-public-port` | `--local-app-port` | Port at which browsers reach `--local-app-port`, if something forwards it. |

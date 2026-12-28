@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS theme (
 	payload    TEXT NOT NULL, -- compact JSON object, never interpreted
 	updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS update_notices (
+	id             INTEGER PRIMARY KEY CHECK (id = 1),
+	enabled        INTEGER NOT NULL DEFAULT 0,
+	checked_at     TEXT NOT NULL DEFAULT '', -- this and below: the last completed check
+	for_version    TEXT NOT NULL DEFAULT '', -- the Pylon release it was made for
+	latest_version TEXT NOT NULL DEFAULT '',
+	advisory_url   TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS policy_grants (
 	id             TEXT PRIMARY KEY,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),

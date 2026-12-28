@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
 ---
 
 # Pylon Management API
@@ -112,6 +112,19 @@ pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
 pylon settings set public_url https://fort.example.com   # super_admin
 pylon settings set app_domain ""                     # super_admin
 ```
+
+### Update notices (`operator`)
+
+Off by default, and independent of usage telemetry.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/update-notices` | | `200 {"settings":{"update_notices_enabled":true,"last_checked_at":"...","latest_available_version":"v1.2.3","security_advisory_url":"https://example.com/advisories/1"}}`, without the empty ones |
+| `PATCH /api/admin/update-notices` | `{"update_notices_enabled":true}` | same, after the change; `{}` changes nothing |
+
+While on, Pylon reads the feed of `--release-feed-url` at once and then daily, without saying anything about the fort.
+Without that flag it never checks, and `last_checked_at` stays missing. `security_advisory_url` is there only if an
+advisory affects the running version. Turning the notices off cancels a running check; while off, Pylon sends nothing.
 
 ## 4. Fort theme
 

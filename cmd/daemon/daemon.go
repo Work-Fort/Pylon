@@ -33,10 +33,12 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/nexus"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
+	"github.com/Work-Fort/Pylon/internal/infra/releasefeed"
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/localauth"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/updates"
 )
 
 type runOptions struct {
@@ -55,6 +57,7 @@ type runOptions struct {
 	pollInterval  string
 	probeTimeout  string
 	metricsAddr   string
+	releaseFeed   string
 
 	localAuth       bool
 	dbPath          string
@@ -175,6 +178,7 @@ func NewCmd() *cobra.Command {
 				}
 			}
 			fromViper(&opts.metricsAddr, "metrics-addr")
+			fromViper(&opts.releaseFeed, "release-feed-url")
 			fromViper(&opts.dbPath, "db-path", "db")
 			fromViper(&opts.bootstrapAdmin, "bootstrap-admin")
 			fromViper(&opts.mtlsAddr, "mtls-addr")
@@ -249,6 +253,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
+	cmd.Flags().StringVar(&opts.releaseFeed, "release-feed-url", "", "https:// URL of the published release and security feed, read once a day and only while an operator has update notices on (empty: Pylon never checks)")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
@@ -851,6 +856,19 @@ func newIssuer(ctx context.Context, store domain.CertificateStore, binds routes.
 	return m, addrs, nil
 }
 
+// newReleaseFeed returns where to read about releases, or nil without
+// --release-feed-url. It sends nothing.
+func newReleaseFeed(opts runOptions) (domain.ReleaseFeed, error) {
+	if opts.releaseFeed == "" {
+		return nil, nil
+	}
+	feed, err := releasefeed.New(opts.releaseFeed)
+	if err != nil {
+		return nil, fmt.Errorf("--release-feed-url: %w", err)
+	}
+	return feed, nil
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -886,6 +904,11 @@ func run(opts runOptions) error {
 		return err
 	}
 	builds, err := newBuilds(opts)
+	if err != nil {
+		return err
+	}
+
+	feed, err := newReleaseFeed(opts)
 	if err != nil {
 		return err
 	}
@@ -1051,6 +1074,13 @@ func run(opts runOptions) error {
 	if err != nil {
 		return err
 	}
+
+	notices := updates.New(store, feed, opts.version)
+	if err := notices.Start(daemonCtx); err != nil {
+		return fmt.Errorf("update notices: %w", err)
+	}
+	defer notices.Close() // before the store
+	admin.UpdateNotices = notices
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,
