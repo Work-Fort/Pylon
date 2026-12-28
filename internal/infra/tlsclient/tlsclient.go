@@ -42,3 +42,26 @@ func NewHTTPClientWithCACert(timeout time.Duration, caCertPath string) (*http.Cl
 	}
 	return client, nil
 }
+
+// NewMTLSClient is NewHTTPClientWithCACert for a server that wants a client
+// certificate. It reads the certificate for every new connection, so that a
+// renewed one is picked up.
+func NewMTLSClient(timeout time.Duration, certPath, keyPath, caCertPath string) (*http.Client, error) {
+	client, err := NewHTTPClientWithCACert(timeout, caCertPath)
+	if err != nil {
+		return nil, err
+	}
+	tr, ok := client.Transport.(*http.Transport)
+	if !ok {
+		tr = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		client.Transport = tr
+	}
+	tr.TLSClientConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("load client certificate: %w", err)
+		}
+		return &pair, nil
+	}
+	return client, nil
+}

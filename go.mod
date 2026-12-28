@@ -3,7 +3,7 @@ module github.com/Work-Fort/Pylon
 go 1.26.0
 
 require (
-	github.com/Work-Fort/Proto v0.117.1-0.20261228044226-c7fd465d6f20
+	github.com/Work-Fort/Proto v0.119.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17

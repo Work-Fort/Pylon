@@ -33,6 +33,8 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
 | `--release-feed-url` | | `https://` URL of the published release and security feed. Read once a day, and only while an operator has update notices on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never checks. |
+| `--telemetry-url` | | `https://` URL that gets a usage report once a week, only while an operator has usage telemetry on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never sends one. |
+| `--release-bundle-version` | | Version of the official WorkFort release bundle, for usage reports. Only that bundle sets it. |
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
 | `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |
 | `--local-app-public-port` | `--local-app-port` | Port at which browsers reach `--local-app-port`, if something forwards it. |
@@ -53,8 +55,11 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files, only for HTTPS and TLS `terminate` routes stored before routes had a `certificate` field. They can be updated without adding one as long as their host stays the same. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
-| `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive. |
+| `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive, and `usage:read` for usage telemetry. |
 | `--hive-ca-cert` | | CA bundle for Hive, added to the system roots. |
+| `--sharkfin-url`, `--flow-url` | | `https://` URLs of Sharkfin and Flow. Pylon asks them, and Hive, for usage ranges, only while an operator has usage telemetry on. Empty: reports leave those ranges out. |
+| `--sharkfin-cert`, `--sharkfin-key`, `--flow-cert`, `--flow-key` | | PEM client certificates and keys presented to them; required with the URL. Grant the identity `usage:read` for the whole fort in Sharkfin and Flow, and in Hive for `--hive-url`. |
+| `--sharkfin-ca-cert`, `--flow-ca-cert` | | CA bundles for them, added to the system roots. |
 | `--nexus-urls` | | Comma-separated Nexus `https://` URLs, one per node. Pylon lists their VMs at the start, every minute and after each event, and registers the VMs' endpoints (see Endpoints). |
 | `--nexus-cert`, `--nexus-key` | | PEM client certificate and key presented to Nexus (read for every new connection); required with `--nexus-urls`. Nexus must allow the identity `GET /v1/vms`. |
 | `--nexus-ca-cert` | | CA bundle for Nexus, added to the system roots. |

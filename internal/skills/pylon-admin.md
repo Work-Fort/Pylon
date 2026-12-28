@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
 ---
 
 # Pylon Management API
@@ -125,6 +125,21 @@ Off by default, and independent of usage telemetry.
 While on, Pylon reads the feed of `--release-feed-url` at once and then daily, without saying anything about the fort.
 Without that flag it never checks, and `last_checked_at` stays missing. `security_advisory_url` is there only if an
 advisory affects the running version. Turning the notices off cancels a running check; while off, Pylon sends nothing.
+
+### Usage telemetry (`operator`)
+
+Off by default. Turn it on only when a person who runs the fort asked for that and saw the preview.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/telemetry` | | `200 {"settings":{...}}`: `enabled`, `consent_version`, `consented_at`, `preview` (the report as it would be sent now; an example if `preview_is_example`), `last_sent_at`, `last_sent_report`, `available_consent_version`, without the empty ones |
+| `PATCH /api/admin/telemetry` | `{"enabled":true,"consent_version":1}` | same, after the change. `consent_version` must be `available_consent_version`; `400` changes nothing |
+| `PATCH /api/admin/telemetry` | `{"enabled":false}` | same. Deletes the install ID, the consent and what was last sent |
+
+While on, Pylon posts one report a week to `--telemetry-url`, the first a week after the consent. It has ranges of agents,
+chat senders and work item activity, versions, the names of connected WorkFort services and a random install ID, and no
+other names, messages or exact counts. A range is missing if Pylon couldn't get it: check `--hive-url`, `--sharkfin-url`,
+`--flow-url` and the `usage:read` grant in each service. While off, Pylon asks no service and sends nothing.
 
 ## 4. Fort theme
 

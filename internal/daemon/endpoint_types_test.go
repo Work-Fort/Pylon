@@ -46,6 +46,8 @@ var typedEndpoints = map[string]bodies{
 
 	"GET /api/admin/settings":         {nil, &pylonv1.Settings{}},
 	"PATCH /api/admin/settings":       {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
+	"GET /api/admin/telemetry":        {nil, &pylonv1.GetTelemetrySettingsResponse{}},
+	"PATCH /api/admin/telemetry":      {&pylonv1.PatchTelemetrySettingsRequest{}, &pylonv1.PatchTelemetrySettingsResponse{}},
 	"GET /api/admin/update-notices":   {nil, &pylonv1.GetUpdateNoticesResponse{}},
 	"PATCH /api/admin/update-notices": {&pylonv1.PatchUpdateNoticesRequest{}, &pylonv1.PatchUpdateNoticesResponse{}},
 

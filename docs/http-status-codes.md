@@ -629,6 +629,47 @@ are most important first, and Pylon shows the first that affects its version. Wi
 `fixed_in`, every later one. Pylon skips an advisory whose `url` isn't `https` or whose
 versions aren't semantic versions, and ignores unknown keys.
 
+### Usage telemetry
+
+`GET` and `PATCH /api/admin/telemetry` (`workfort.pylon.v1`, `telemetry.proto`) are for
+operators. Telemetry is off until an operator turns it on, and independent of the
+update notices.
+
+| `PATCH` body | Effect |
+|--------------|--------|
+| `{"enabled": true, "consent_version": N}` while off | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
+| the same while on | Nothing if `N` is the stored version. If it is a newer `available_consent_version`: keeps `install_id`, sets a new `consented_at` and discards a report that waits for another try |
+| `{"enabled": false}` | Turns telemetry off, and deletes the install ID, the consent and what was last sent |
+| `{}` | Nothing |
+
+Anything else is refused with `400` and changes nothing: `enabled: true` with a missing,
+zero or other `consent_version`, and a `consent_version` without `enabled: true`.
+
+While telemetry is off, Pylon asks no other service, sends nothing, not even a DNS
+lookup, and `preview` is a made-up example (`preview_is_example`). While it is on,
+`preview` is the report as it would be sent now, so `GET` and `PATCH` ask Hive, Sharkfin
+and Flow, for up to 5 seconds. Turning it off returns after all of that has ended.
+
+The report has only ranges, versions, the names of connected WorkFort services and the
+random `install_id`. Pylon leaves out what it can't get, for example because a service
+isn't configured, refuses or fails; it never writes zero instead. It needs these flags:
+
+| Flag | For |
+|------|-----|
+| `--telemetry-url` | `https` URL that gets the report. Empty by default, and then Pylon never sends one, also with telemetry on |
+| `--hive-url` with its certificates | `configured_agents` |
+| `--sharkfin-url`, `--sharkfin-cert`, `--sharkfin-key`, `--sharkfin-ca-cert` | `chat_people_sending`, `chat_agents_sending` |
+| `--flow-url`, `--flow-cert`, `--flow-key`, `--flow-ca-cert` | `flow_items_created`, `flow_items_worked_on`, `flow_step_changes` |
+| `--release-bundle-version` | `bundle_version`. Only the official release bundle sets it |
+
+Pylon's identity needs `usage:read` for the whole fort in Hive, Sharkfin and Flow.
+
+The first report goes out a week after `consented_at`, and then one every week, with a
+`POST` of the same JSON as `preview`. A `2xx` answer means received; redirects aren't
+followed. Pylon tries a failed one again after 1 minute, and then after twice as long
+each time, up to 6 hours. It never sends a second report in the same ISO week, also
+after a restart.
+
 ## Listeners and authentication
 
 | Listener | Enabled by | Authentication |
@@ -650,7 +691,7 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, `/api/admin/telemetry`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
 | `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -714,7 +755,7 @@ HTTPS route `409` with the `RouteError` code `listener_conflict`.
 ## Management API
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
-(`service_admin.proto`, `settings.proto`, `update_notices.proto`,
+(`service_admin.proto`, `settings.proto`, `update_notices.proto`, `telemetry.proto`,
 `policy_admin.proto`, `endpoint_admin.proto`), except the theme, which Pylon stores as it is. An answer
 leaves out empty fields: a missing string is `""`, a missing boolean `false`, a
 missing number `0` and a missing list `[]`. Only the probe result writes them. A
@@ -731,6 +772,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
 | `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; see [Update notices](#update-notices) |
+| `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 changes nothing; see [Usage telemetry](#usage-telemetry) |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |

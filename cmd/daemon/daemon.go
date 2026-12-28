@@ -36,8 +36,11 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/releasefeed"
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
+	"github.com/Work-Fort/Pylon/internal/infra/usage"
 	"github.com/Work-Fort/Pylon/internal/localauth"
 	"github.com/Work-Fort/Pylon/internal/routes"
+	"github.com/Work-Fort/Pylon/internal/telemetry"
 	"github.com/Work-Fort/Pylon/internal/updates"
 )
 
@@ -58,6 +61,8 @@ type runOptions struct {
 	probeTimeout  string
 	metricsAddr   string
 	releaseFeed   string
+	telemetryURL  string
+	bundleVersion string
 
 	localAuth       bool
 	dbPath          string
@@ -92,6 +97,8 @@ type runOptions struct {
 	combineCert     string
 	combineKey      string
 	combineCACert   string
+	sharkfin        usage.Config
+	flow            usage.Config
 
 	localAppPort       int
 	localAppPublicPort int
@@ -179,6 +186,8 @@ func NewCmd() *cobra.Command {
 			}
 			fromViper(&opts.metricsAddr, "metrics-addr")
 			fromViper(&opts.releaseFeed, "release-feed-url")
+			fromViper(&opts.telemetryURL, "telemetry-url")
+			fromViper(&opts.bundleVersion, "release-bundle-version")
 			fromViper(&opts.dbPath, "db-path", "db")
 			fromViper(&opts.bootstrapAdmin, "bootstrap-admin")
 			fromViper(&opts.mtlsAddr, "mtls-addr")
@@ -209,6 +218,14 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.combineCert, "combine-cert")
 			fromViper(&opts.combineKey, "combine-key")
 			fromViper(&opts.combineCACert, "combine-ca-cert")
+			fromViper(&opts.sharkfin.URL, "sharkfin-url")
+			fromViper(&opts.sharkfin.CertFile, "sharkfin-cert")
+			fromViper(&opts.sharkfin.KeyFile, "sharkfin-key")
+			fromViper(&opts.sharkfin.CACertFile, "sharkfin-ca-cert")
+			fromViper(&opts.flow.URL, "flow-url")
+			fromViper(&opts.flow.CertFile, "flow-cert")
+			fromViper(&opts.flow.KeyFile, "flow-key")
+			fromViper(&opts.flow.CACertFile, "flow-ca-cert")
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
@@ -254,6 +271,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
 	cmd.Flags().StringVar(&opts.releaseFeed, "release-feed-url", "", "https:// URL of the published release and security feed, read once a day and only while an operator has update notices on (empty: Pylon never checks)")
+	cmd.Flags().StringVar(&opts.telemetryURL, "telemetry-url", "", "https:// URL that gets a usage report once a week, only while an operator has usage telemetry on (empty: Pylon never sends one)")
+	cmd.Flags().StringVar(&opts.bundleVersion, "release-bundle-version", "", "Version of the official WorkFort release bundle that Pylon is part of, set by that bundle only, for usage reports")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
@@ -275,6 +294,15 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineCACert, "combine-ca-cert", "", "Optional PEM CA certificate bundle for Combine")
+	for _, s := range []struct {
+		flag, name string
+		cfg        *usage.Config
+	}{{"sharkfin", "Sharkfin", &opts.sharkfin}, {"flow", "Flow", &opts.flow}} {
+		cmd.Flags().StringVar(&s.cfg.URL, s.flag+"-url", "", s.name+" https:// URL, asked for usage ranges only while an operator has usage telemetry on (empty: reports leave them out)")
+		cmd.Flags().StringVar(&s.cfg.CertFile, s.flag+"-cert", "", "PEM client certificate presented to "+s.name+" (required with --"+s.flag+"-url)")
+		cmd.Flags().StringVar(&s.cfg.KeyFile, s.flag+"-key", "", "PEM client key presented to "+s.name+" (required with --"+s.flag+"-url)")
+		cmd.Flags().StringVar(&s.cfg.CACertFile, s.flag+"-ca-cert", "", "Optional PEM CA certificate bundle for "+s.name)
+	}
 
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().IntVar(&opts.localAppPort, "local-app-port", 0, "With --local-auth: port that serves apps on ticket routes at http://<label>.localhost, using the Combine key of local-init --app-gateway; listens on --bind, and also on ::1 if that is 127.0.0.1 (0 disables)")
@@ -869,6 +897,44 @@ func newReleaseFeed(opts runOptions) (domain.ReleaseFeed, error) {
 	return feed, nil
 }
 
+// telemetryConfig returns where usage telemetry gets its ranges and sends its
+// reports, without the store and the services. It sends nothing.
+func telemetryConfig(opts runOptions) (telemetry.Config, error) {
+	cfg := telemetry.Config{Version: opts.version, BundleVersion: opts.bundleVersion}
+	if opts.bundleVersion != "" && !domain.ValidReleaseVersion(opts.bundleVersion) {
+		return cfg, errors.New("--release-bundle-version must be 1 to 64 ASCII letters, digits, dots and dashes, such as v1.2.3")
+	}
+	if opts.telemetryURL != "" {
+		receiver, err := telemetryreceiver.New(opts.telemetryURL)
+		if err != nil {
+			return cfg, fmt.Errorf("--telemetry-url: %w", err)
+		}
+		cfg.Sender = receiver
+	}
+	if opts.hiveURL != "" {
+		c, err := usage.NewHive(usage.Config{URL: opts.hiveURL, CertFile: opts.hiveCert, KeyFile: opts.hiveKey, CACertFile: opts.hiveCACert})
+		if err != nil {
+			return cfg, fmt.Errorf("--hive-url: %w", err)
+		}
+		cfg.Agents = c
+	}
+	if opts.sharkfin.URL != "" {
+		c, err := usage.NewSharkfin(opts.sharkfin)
+		if err != nil {
+			return cfg, fmt.Errorf("--sharkfin-url: %w", err)
+		}
+		cfg.Chat = c
+	}
+	if opts.flow.URL != "" {
+		c, err := usage.NewFlow(opts.flow)
+		if err != nil {
+			return cfg, fmt.Errorf("--flow-url: %w", err)
+		}
+		cfg.Work = c
+	}
+	return cfg, nil
+}
+
 func run(opts runOptions) error {
 	log.Info("starting pylon daemon", "version", opts.version)
 
@@ -909,6 +975,11 @@ func run(opts runOptions) error {
 	}
 
 	feed, err := newReleaseFeed(opts)
+	if err != nil {
+		return err
+	}
+
+	telemetryCfg, err := telemetryConfig(opts)
 	if err != nil {
 		return err
 	}
@@ -1081,6 +1152,14 @@ func run(opts runOptions) error {
 	}
 	defer notices.Close() // before the store
 	admin.UpdateNotices = notices
+
+	telemetryCfg.Store, telemetryCfg.Services = store, registry.Services
+	usageTelemetry := telemetry.New(telemetryCfg)
+	if err := usageTelemetry.Start(daemonCtx); err != nil {
+		return fmt.Errorf("usage telemetry: %w", err)
+	}
+	defer usageTelemetry.Close() // before the store
+	admin.Telemetry = usageTelemetry
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,

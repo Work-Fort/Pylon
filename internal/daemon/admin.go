@@ -50,6 +50,10 @@ type Admin struct {
 	// security problems. Set it before serving. Optional.
 	UpdateNotices UpdateNotices
 
+	// Telemetry enables the API of the opt-in usage telemetry. Set it before
+	// serving. Optional.
+	Telemetry Telemetry
+
 	// settingsMu serialises changes of the settings. They wait for the route
 	// registry, which may wait for writeMu, so they can't hold that one.
 	settingsMu sync.Mutex
