@@ -46,7 +46,7 @@ func TestRegistry_NotificationSoundsPassThroughAndOfflinePreservation(t *testing
 	}
 
 	online = false
-	reg.Poll(context.Background())
+	pollUntilOffline(reg)
 	got := onlyService(t, reg)
 	if got.Connected || !reflect.DeepEqual(got.NotificationSounds, want) {
 		t.Fatalf("offline entry = %+v, want preserved notification_sounds %v", got, want)

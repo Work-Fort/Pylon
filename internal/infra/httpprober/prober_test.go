@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -135,6 +138,62 @@ func TestProbe_HTTPSWithCACert(t *testing.T) {
 	res := pWithCA.Probe(context.Background(), srv.URL)
 	if !res.Connected || !res.UI || res.Manifest.Name != "sharkfin" {
 		t.Fatalf("unexpected probe result with custom CA: %+v", res)
+	}
+}
+
+func TestProbe_HardFailureOnlyForTLSIdentity(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"name":"svc"}`)) })
+	quiet := log.New(io.Discard, "", 0)
+	srv := httptest.NewUnstartedServer(ok)
+	srv.Config.ErrorLog = quiet // rejected handshakes
+	srv.StartTLS()
+	defer srv.Close()
+	plain := httptest.NewServer(ok)
+	defer plain.Close()
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unavailable.Close()
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer slow.Close()
+	defer close(release)
+
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(caPath, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	trusting, err := httpprober.NewWithCACert(5*time.Second, caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name            string
+		prober          domain.Prober
+		url             string
+		connected, hard bool
+	}{
+		{"trusted", trusting, srv.URL, true, false},
+		{"untrusted CA", httpprober.New(5 * time.Second), srv.URL, false, true},
+		// The test certificate is for example.com and the loopback addresses.
+		{"wrong hostname", trusting, "https://localhost:" + port, false, true},
+		{"refused", trusting, "http://127.0.0.1:1", false, false},
+		{"timeout", httpprober.New(50 * time.Millisecond), slow.URL, false, false},
+		{"unhealthy custom path", trusting, unavailable.URL + "/v1/health", false, false},
+		{"not TLS", trusting, strings.Replace(plain.URL, "http:", "https:", 1), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := tc.prober.Probe(t.Context(), tc.url)
+			if res.Connected != tc.connected || res.HardFailure != tc.hard {
+				t.Errorf("connected=%v hard=%v (%s), want %v/%v", res.Connected, res.HardFailure, res.Error, tc.connected, tc.hard)
+			}
+		})
 	}
 }
 

@@ -59,7 +59,7 @@ registration order, served from cache (no probe per request).
 | `route` | string | Scope route; manifest, else registered route, else `/<name>`. For a hosted service always `/<route ID>`. |
 | `base_url` | string | The **advertised** URL clients should call (the registered `url`, never the internal probe URL). For a hosted service, the URL of a Pylon route to it: scheme, host, port unless it is the default, and path prefix unless it is `/`. |
 | `ui` | bool | `true` when `/ui/health` answered `200` (service ships a UI); `false` for `267` or custom health paths. |
-| `connected` | bool | The last probe reached the service and got an accepted answer. |
+| `connected` | bool | Pylon's probes reach the service and get an accepted answer. Turns `false` only after 3 failed probes in a row; see the notes. |
 | `setup_mode` | bool | Service reports it still needs first-time setup. |
 | `admin_only` | bool | Only admins should see the service in navigation. |
 | `display` | string | Navigation placement, default `nav`. |
@@ -87,6 +87,15 @@ Notes:
 - `name` and `route` of a hosted service stay the same while the same route serves it, whatever its manifest says. Two
   projects can both host a `dashboard`: tell them apart by `name`, and show `label`. One with the `name` or `route` of a
   fort-wide service is left out.
+- A connected service keeps `connected: true` and its `ui` value through 1 or 2 failed probes in a row (timeout, refused
+  connection, bad status on a custom health path). The third turns both `false`: 20-30s at the default `poll_interval`.
+  So a call to a service listed as connected can still fail; handle that error. One successful probe resets the count
+  and lists the service as connected again.
+- There is no such grace when the server's TLS certificate fails verification (wrong host name, unknown CA, expired):
+  `connected` and `ui` turn `false` on the first failure. Nor for a service that never connected, or after its `url`,
+  `probe_url`, `health_path` or `name` changed or it was removed or disabled: it starts over with no cached state.
+- The metrics `pylon_service_up` and `pylon_probe_errors_total` and the `services.connected` count in `/v1/health` have
+  no grace: they show the first failed probe, so they can disagree with `connected` here.
 - When a service goes down, Pylon keeps serving the **last good manifest** fields with `connected: false`, so names
   and routes stay stable.
 - `commands_path` comes from the manifest, else from the registered fallback; any value failing validation is dropped

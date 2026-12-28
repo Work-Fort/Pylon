@@ -26,6 +26,9 @@ type ProbeResult struct {
 	Manifest  HealthManifest
 	Connected bool
 	UI        bool
+	// HardFailure marks a failed probe that is not a passing outage, such as a
+	// server that failed TLS verification. It disconnects the service at once.
+	HardFailure bool
 
 	// ProbeURL is the resolved URL actually probed.
 	ProbeURL string

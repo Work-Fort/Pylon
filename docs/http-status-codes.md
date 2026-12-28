@@ -29,6 +29,13 @@ on any other, Pylon logs one warning that they are ignored.
 | Other  | Unexpected state                 | `connected: false, ui: false` |
 | N/A    | Unreachable / timeout            | `connected: false, ui: false` |
 
+`GET /api/services` lists a connected service as `connected: false, ui: false`
+only after 3 failed probes in a row; until then it keeps its last `connected`
+and `ui`. A server that fails TLS certificate verification is listed that way
+at once, and so is a service that never connected or whose `url`, `probe_url`,
+`health_path` or `name` changed. One successful probe lists it as connected
+again.
+
 Both 200 and 267 responses must include a JSON body with the health
 manifest:
 
@@ -510,7 +517,7 @@ bound.
 
 | Metric | Type | Meaning |
 |--------|------|---------|
-| `pylon_service_up{service}` | gauge | 1 when the last probe of the service connected, else 0. Removed services disappear. |
+| `pylon_service_up{service}` | gauge | 1 when the last probe of the service connected, else 0, also while `GET /api/services` still lists it as connected. Removed services disappear. |
 | `pylon_probe_duration_seconds` | histogram | Duration of each background probe (polls and `?wait=true` writes; not `POST /api/admin/services/probe`) |
 | `pylon_probe_errors_total{service}` | counter | Probes that failed: unreachable, unexpected status or invalid manifest |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | Unix time the last full poll completed; 0 before the first |

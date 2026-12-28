@@ -30,7 +30,8 @@ Answer `GET /ui/health` without authentication:
 | `267` | Up, headless: no UI (`ui: false`). |
 | anything else | Reached but unhealthy: `connected: true` with a probe error; counted as a probe error in metrics. |
 
-A transport error or timeout means `connected: false`.
+A transport error or timeout is a failed probe. A connected service is listed with `connected: false` after 3 of them in a
+row, or at once if its TLS certificate fails verification; one that never connected is `connected: false` from the start.
 
 The body is a `workfort.common.v1.ServiceManifest` in ProtoJSON, defined in `github.com/Work-Fort/Proto`
 (`gen/go/workfort/common/v1`). Unknown fields are ignored; the body is capped at 1 MiB. Use the Proto package's
@@ -74,14 +75,15 @@ A manifest that does not decode gives `connected: true` with an `invalid manifes
 ## 3. Stability
 
 If a later probe returns no manifest (service down, bad body), Pylon keeps advertising the last manifest it got,
-with `connected` reflecting the latest probe. Changing `url`, `probe_url` or `health_path` of a registration discards
-the cached manifest.
+also while `connected` is `false`. Changing `url`, `probe_url`, `health_path` or `name` of a registration discards
+the cached manifest and connection state.
 
 ## 4. Custom health paths
 
 For services without a UI manifest (registered with a `health_path` not ending in `/ui/health`):
 
-- `200` or `218` (degraded) means up; any other status is a probe error with `connected: false`.
+- `200` or `218` (degraded) means up; any other status is a failed probe, which counts towards the 3 in a row that
+  give `connected: false`.
 - `ui` is always `false`.
 - A manifest in the body is optional and decoded best-effort; it counts only if it has a `name`.
 - Fallback `name`, `label`, `route`, `display` and `commands_path` from the registration fill the gaps.

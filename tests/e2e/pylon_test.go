@@ -493,9 +493,12 @@ func TestServices_CustomHealthPath(t *testing.T) {
 		t.Fatalf("healthy /v1/health: got conn=%v ui=%v name=%q base=%q", conn, ui, name, baseURL)
 	}
 
+	// Listed as disconnected only after three failed polls in a row.
 	healthy.Store(false)
-	time.Sleep(2 * time.Second)
-	conn, ui, _, _ = fetch()
+	for deadline := time.Now().Add(15 * time.Second); conn && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+		conn, ui, _, _ = fetch()
+	}
 	if conn || ui {
 		t.Fatalf("unhealthy 503 /v1/health: got conn=%v ui=%v, want false/false", conn, ui)
 	}
@@ -569,11 +572,12 @@ func TestServices_PreservesManifestOnDisconnect(t *testing.T) {
 		t.Fatalf("online check failed: conn=%v ui=%v name=%q display=%q ver=%q hash=%q ws=%v", connected, ui, name, display, version, uiHash, wsPaths)
 	}
 
-	// Shut down the fake service and wait for the next poll cycle.
+	// Shut down the fake service and wait for three failed polls in a row.
 	fakeSvc.Close()
-	time.Sleep(2 * time.Second)
-
-	name, label, route, display, version, uiHash, wsPaths, connected, ui = query()
+	for deadline := time.Now().Add(15 * time.Second); connected && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+		name, label, route, display, version, uiHash, wsPaths, connected, ui = query()
+	}
 	if connected || ui {
 		t.Fatalf("offline check expected connected=false ui=false, got connected=%v ui=%v", connected, ui)
 	}

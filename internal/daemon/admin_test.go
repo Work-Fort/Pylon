@@ -377,7 +377,7 @@ func TestRegistry_LiveReloadKeepsManifestsByID(t *testing.T) {
 	if got := reg.Services(); len(got) != 1 || got[0].Label != "Beta" {
 		t.Fatalf("immediately after reload = %+v, want only b", got)
 	}
-	reg.Poll(context.Background())
+	pollUntilOffline(reg)
 	got := reg.Services()
 	if len(got) != 2 || got[0].Name != "c" || got[1].Label != "Beta" || got[1].Connected {
 		t.Fatalf("after poll = %+v, want c then cached b", got)
