@@ -63,8 +63,9 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--nexus-urls` | | Comma-separated Nexus `https://` URLs, one per node. Pylon lists their VMs at the start, every minute and after each event, and registers the VMs' endpoints (see Endpoints). |
 | `--nexus-cert`, `--nexus-key` | | PEM client certificate and key presented to Nexus (read for every new connection); required with `--nexus-urls`. Nexus must allow the identity `GET /v1/vms`. |
 | `--nexus-ca-cert` | | CA bundle for Nexus, added to the system roots. |
-| `--nexus-identities` | | Comma-separated names in Nexus's client certificates, read as for `--mtls-san-suffix`. Only they may write endpoints with source `nexus` and send events, and only on the mTLS listener. A startup option on purpose: the API can't widen it. |
-| `--nexus-webhook-secret-file` | | File with the signing secret (`whsec_...`) of Nexus's webhook subscription, read for every event. Without it Pylon takes no events and relies on the listing. Needs `--nexus-identities`. |
+| `--nexus-identities` | | Comma-separated names in Nexus's client certificates, read as for `--mtls-san-suffix`. They may write endpoints with source `nexus` and send events, only on the mTLS listener. A startup option on purpose: the API can't widen it. |
+| `--nexus-webhook-secret-file` | | File with the signing secret (`whsec_...`) of Nexus's webhook subscription, read for every event. Without it Pylon takes no events and relies on the listing. Needs `--nexus-identities`, or a name with the source `nexus` in `--endpoint-sources`. |
+| `--endpoint-sources` | | Comma-separated `<name>=<source>` pairs, such as `service-starport=starport` (`PYLON_ENDPOINT_SOURCES`). The client certificate with that name, read as for `--mtls-san-suffix`, may write the endpoints of that one source, only on the mTLS listener, and needs no role for it. Several names may share a source. Pylon doesn't start with a malformed pair, a name listed twice or also in `--nexus-identities`, or the source `operator`, which only the `operator` role gives. `nexus` works as in `--nexus-identities`. A startup option for the same reason. |
 | `--combine-url` | | Combine `https://` URL, without `/api`. Combine decides who may open an app and serves the files of static bundles on `ticket` routes, and keeps their app state if it is switched on there. Required for the `app_domain` setting. |
 | `--combine-cert`, `--combine-key` | | PEM client certificate and key presented to Combine (read for every new connection); required with `--combine-url`. Grant the identity `bundle:read` and `bundle:act-for-user` in Combine. |
 | `--combine-ca-cert` | | CA bundle for Combine, added to the system roots. |
@@ -198,7 +199,7 @@ Nobody, not even a `super_admin`, can put an HTTP or HTTPS route on the host of 
 
 ## Endpoints
 
-`/v1/endpoints` implements `pylon.v1` endpoint.proto: the running services that routes may name, each for one project. An entry belongs to its `source`, and only that source creates, updates and deletes it: operators for `operator`, and the certificates of `--nexus-identities` for `nexus`. Members of a project see its entries; to others they are 404 `not_found`.
+`/v1/endpoints` implements `pylon.v1` endpoint.proto: the running services that routes may name, each for one project. An entry belongs to its `source`, and only that source creates, updates and deletes it: operators for `operator`, the certificates of `--nexus-identities` for `nexus`, and those of `--endpoint-sources` for the source given there. A source sees and changes only its own entries, unless its certificate also has a role or project. Members of a project see its entries; to others they are 404 `not_found`.
 
 | Call | Who | Notes |
 |---|---|---|

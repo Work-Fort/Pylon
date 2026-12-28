@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,13 @@ func TestFlagValidation(t *testing.T) {
 		{"--bootstrap-admin without a name", nil, []string{issuer, client, "--bootstrap-admin=someone,group:"}, `invalid bootstrap-admin entry "group:"`},
 		{"--bootstrap-admin without a subject", nil, []string{issuer, client, "--bootstrap-admin=sub:"}, `invalid bootstrap-admin entry "sub:"`},
 
+		{"valid --endpoint-sources", nil, []string{issuer, client, "--nexus-identities=nexus-a", "--endpoint-sources=service-starport=starport, ci = builds"}, accepted},
+		{"malformed --endpoint-sources", nil, []string{issuer, client, "--endpoint-sources=service-starport"}, `--endpoint-sources: "service-starport" is not <name>=<source>`},
+		{"endpoint sources from the environment",
+			map[string]string{"PYLON_ENDPOINT_SOURCES": "ci=operator"}, []string{issuer, client}, "belongs to the holders of the operator role"},
+		{"--endpoint-sources beats the environment",
+			map[string]string{"PYLON_ENDPOINT_SOURCES": "ci=operator"}, []string{issuer, client, "--endpoint-sources=ci=builds"}, accepted},
+
 		{"malformed --port", nil, []string{"--port=http"}, `invalid argument "http" for "--port" flag`},
 		{"unknown flag", nil, []string{"--nope"}, "unknown flag: --nope"},
 	}
@@ -104,6 +112,81 @@ func TestFlagValidation(t *testing.T) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestEndpointSources(t *testing.T) {
+	long := strings.Repeat("a", 64)
+	for _, tt := range []struct {
+		name, nexus, sources string
+		want                 map[string]string
+		wantErr              string
+	}{
+		{name: "none", want: map[string]string{}},
+		{name: "blank", sources: "  ", want: map[string]string{}},
+		{name: "only Nexus", nexus: "nexus-a, nexus-b,nexus-a", want: map[string]string{"nexus-a": "nexus", "nexus-b": "nexus"}},
+		{name: "one", sources: "service-starport=starport", want: map[string]string{"service-starport": "starport"}},
+		{name: "several, trimmed", nexus: "nexus-a", sources: " service-starport = starport ,\tci=builds_2, cd=builds_2,nexus-b=nexus",
+			want: map[string]string{"nexus-a": "nexus", "service-starport": "starport", "ci": "builds_2", "cd": "builds_2", "nexus-b": "nexus"}},
+		{name: "longest source", sources: "ci=" + long, want: map[string]string{"ci": long}},
+
+		{name: "no =", sources: "ci", wantErr: "is not <name>=<source>"},
+		{name: "no name", sources: " =starport", wantErr: "is not <name>=<source>"},
+		{name: "no source", sources: "ci= ", wantErr: "is not <name>=<source>"},
+		{name: "empty entry", sources: "ci=builds,,cd=builds", wantErr: "is not <name>=<source>"},
+		{name: "trailing comma", sources: "ci=builds,", wantErr: "is not <name>=<source>"},
+		{name: "space in the name", sources: "c i=builds", wantErr: "must not contain spaces"},
+		{name: "tab in the name", sources: "c\ti=builds", wantErr: "must not contain spaces"},
+		{name: "wildcard", sources: "*=builds", wantErr: "must not contain spaces or '*'"},
+		{name: "wildcard in the name", sources: "ci-*=builds", wantErr: "must not contain spaces or '*'"},
+		{name: "uppercase source", sources: "ci=Builds", wantErr: `the source "Builds" must be`},
+		{name: "source starts with a dash", sources: "ci=-builds", wantErr: `the source "-builds" must be`},
+		{name: "second =", sources: "ci=a=b", wantErr: `the source "a=b" must be`},
+		{name: "wildcard source", sources: "ci=*", wantErr: `the source "*" must be`},
+		{name: "source too long", sources: "ci=" + long + "a", wantErr: "must be 1 to 64"},
+		{name: "operator", sources: "ci=operator", wantErr: `can't have the source "operator"`},
+		{name: "listed twice", sources: "ci=builds, ci=starport", wantErr: `"ci" is listed twice`},
+		{name: "same pair twice", sources: "ci=builds,ci=builds", wantErr: `"ci" is listed twice`},
+		{name: "also Nexus", nexus: "nexus-a", sources: "nexus-a=starport", wantErr: `"nexus-a" is also in --nexus-identities`},
+		{name: "also Nexus, same source", nexus: "nexus-a", sources: "nexus-a=nexus", wantErr: `"nexus-a" is also in --nexus-identities`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := endpointSources(runOptions{nexusIdentities: tt.nexus, endpointSources: tt.sources})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || !maps.Equal(got, tt.want) {
+				t.Errorf("sources = %v (error %v), want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// Events need a certificate that stands for Nexus, whichever option says so.
+func TestWebhookSecretNeedsNexusIdentity(t *testing.T) {
+	const refused = "--nexus-webhook-secret-file needs"
+	for _, tt := range []struct {
+		nexus, sources string
+		refused        bool
+	}{
+		{"", "", true},
+		{"", "service-starport=starport", true},
+		{"nexus-a", "", false},
+		{"", "service-starport=starport,nexus-a=nexus", false},
+	} {
+		// Without a certificate for Nexus, the follower always fails later.
+		opts := runOptions{nexusURLs: "https://nexus.example", nexusSecretFile: "secret", nexusIdentities: tt.nexus, endpointSources: tt.sources}
+		sources, err := endpointSources(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = newFollower(opts, sources, nil)
+		if err == nil || strings.Contains(err.Error(), refused) != tt.refused {
+			t.Errorf("%q, %q: error = %v, want refused = %v", tt.nexus, tt.sources, err, tt.refused)
+		}
 	}
 }
 

@@ -781,6 +781,21 @@ before that suffix (`ci.agents.example.com` is `ci`); without it, the
 certificate common name. A certificate with no usable identity gets `401`
 (without `WWW-Authenticate`).
 
+`--endpoint-sources` (`PYLON_ENDPOINT_SOURCES`, config key `endpoint-sources`) lets
+certificates write endpoints without a role. It takes comma-separated `<name>=<source>`
+pairs, such as `service-starport=starport`, where the name is the identity above. On
+the mutual TLS listener, that caller may create, read, change and delete the
+`/v1/endpoints` entries of its own source, and nothing else by this option:
+
+- Creating an entry of another source, also `nexus` or `operator`, gets `403`. So does
+  changing one that the caller can see through a project; others are `404`.
+- `POST /v1/webhooks/nexus` gets `403`, unless the source is `nexus`.
+- Routes, settings and policy still need their project or role.
+
+The source `operator` is refused: only the `operator` role gives it. Pylon doesn't
+start with that, a malformed pair, or a name that is listed twice or is also in
+`--nexus-identities`, whose names have the source `nexus`.
+
 ## Roles
 
 | Role | Allows | Held by |

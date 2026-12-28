@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/log"
 	"github.com/spf13/cobra"
@@ -93,6 +95,7 @@ type runOptions struct {
 	nexusCACert     string
 	nexusIdentities string
 	nexusSecretFile string
+	endpointSources string
 	combineURL      string
 	combineCert     string
 	combineKey      string
@@ -214,6 +217,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.nexusCACert, "nexus-ca-cert")
 			fromViper(&opts.nexusIdentities, "nexus-identities")
 			fromViper(&opts.nexusSecretFile, "nexus-webhook-secret-file")
+			fromViper(&opts.endpointSources, "endpoint-sources")
 			fromViper(&opts.combineURL, "combine-url")
 			fromViper(&opts.combineCert, "combine-cert")
 			fromViper(&opts.combineKey, "combine-key")
@@ -288,8 +292,9 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.nexusCert, "nexus-cert", "", "PEM client certificate presented to Nexus (required with --nexus-urls)")
 	cmd.Flags().StringVar(&opts.nexusKey, "nexus-key", "", "PEM client key presented to Nexus (required with --nexus-urls)")
 	cmd.Flags().StringVar(&opts.nexusCACert, "nexus-ca-cert", "", "Optional PEM CA certificate bundle for Nexus")
-	cmd.Flags().StringVar(&opts.nexusIdentities, "nexus-identities", "", "Comma-separated names in the client certificates of Nexus, the only callers that may write endpoints with source nexus and send VM events, on the mTLS listener")
+	cmd.Flags().StringVar(&opts.nexusIdentities, "nexus-identities", "", "Comma-separated names in the client certificates of Nexus, which may write endpoints with source nexus and send VM events, on the mTLS listener")
 	cmd.Flags().StringVar(&opts.nexusSecretFile, "nexus-webhook-secret-file", "", "File with the signing secret (whsec_...) of Nexus's webhook subscription to POST /v1/webhooks/nexus (empty: no events, only the periodic listing)")
+	cmd.Flags().StringVar(&opts.endpointSources, "endpoint-sources", "", "Comma-separated <name>=<source> pairs, e.g. service-starport=starport: the client certificate with that name may write the endpoints of that source, and no others, on the mTLS listener; the source operator is refused")
 	cmd.Flags().StringVar(&opts.combineURL, "combine-url", "", "Combine https:// URL, which decides who may open an app, serves the files of apps on ticket routes and keeps their app state (required with the app_domain setting)")
 	cmd.Flags().StringVar(&opts.combineCert, "combine-cert", "", "PEM client certificate presented to Combine (required with --combine-url)")
 	cmd.Flags().StringVar(&opts.combineKey, "combine-key", "", "PEM client key presented to Combine (required with --combine-url)")
@@ -634,18 +639,45 @@ func projectAccess(ctx context.Context, opts runOptions, admins []domain.Princip
 	return nil, nil
 }
 
-// nexusSources says which client certificates stand for Nexus.
-func nexusSources(opts runOptions) map[string]string {
+// endpointSources says which source each client certificate stands for, by the
+// name in the certificate: those of --nexus-identities and --endpoint-sources.
+func endpointSources(opts runOptions) (map[string]string, error) {
 	sources := map[string]string{}
 	for _, name := range config.ParseCSV(opts.nexusIdentities) {
 		sources[name] = domain.SourceNexus
 	}
-	return sources
+	if strings.TrimSpace(opts.endpointSources) == "" {
+		return sources, nil
+	}
+	mapped := map[string]bool{}
+	// Not ParseCSV, which skips empty entries.
+	for entry := range strings.SplitSeq(opts.endpointSources, ",") {
+		name, source, ok := strings.Cut(entry, "=")
+		name, source = strings.TrimSpace(name), strings.TrimSpace(source)
+		_, isNexus := sources[name]
+		switch {
+		case !ok || name == "" || source == "":
+			return nil, fmt.Errorf("--endpoint-sources: %q is not <name>=<source>", entry)
+		case strings.Contains(name, "*") || strings.ContainsFunc(name, unicode.IsSpace):
+			return nil, fmt.Errorf("--endpoint-sources: the name %q must not contain spaces or '*'", name)
+		case !domain.ValidSource(source):
+			return nil, fmt.Errorf("--endpoint-sources: the source %q must be 1 to 64 lowercase letters, digits, '_' or '-', and start with a letter or digit", source)
+		case source == domain.SourceOperator:
+			return nil, fmt.Errorf("--endpoint-sources: %q can't have the source %q, which belongs to the holders of the operator role", name, source)
+		case mapped[name]:
+			return nil, fmt.Errorf("--endpoint-sources: %q is listed twice", name)
+		case isNexus:
+			return nil, fmt.Errorf("--endpoint-sources: %q is also in --nexus-identities", name)
+		}
+		mapped[name] = true
+		sources[name] = source
+	}
+	return sources, nil
 }
 
 // newFollower returns what keeps reg in step with the VMs of Nexus, or nil
-// without --nexus-urls.
-func newFollower(opts runOptions, reg *routes.Registry) (*nexus.Follower, error) {
+// without --nexus-urls. sources are those of endpointSources.
+func newFollower(opts runOptions, sources map[string]string, reg *routes.Registry) (*nexus.Follower, error) {
 	urls := config.ParseCSV(opts.nexusURLs)
 	if len(urls) == 0 {
 		if opts.nexusCert+opts.nexusKey+opts.nexusCACert+opts.nexusSecretFile != "" {
@@ -653,8 +685,8 @@ func newFollower(opts runOptions, reg *routes.Registry) (*nexus.Follower, error)
 		}
 		return nil, nil
 	}
-	if opts.nexusSecretFile != "" && len(nexusSources(opts)) == 0 {
-		return nil, errors.New("--nexus-webhook-secret-file needs --nexus-identities: events are accepted only from Nexus's certificate")
+	if opts.nexusSecretFile != "" && !slices.Contains(slices.Collect(maps.Values(sources)), domain.SourceNexus) {
+		return nil, errors.New("--nexus-webhook-secret-file needs --nexus-identities, or a name with the source nexus in --endpoint-sources: events are accepted only from Nexus's certificate")
 	}
 	f, err := nexus.New(nexus.Config{
 		URLs: urls, CertFile: opts.nexusCert, KeyFile: opts.nexusKey, CACertFile: opts.nexusCACert,
@@ -962,6 +994,10 @@ func run(opts runOptions) error {
 		}
 		bootstrap = append(bootstrap, ref)
 	}
+	sources, err := endpointSources(opts)
+	if err != nil {
+		return err
+	}
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
 
@@ -1141,7 +1177,7 @@ func run(opts runOptions) error {
 		}()
 	}
 	admin.Reconfigure, admin.LockRoutes = routeRegistry.Reconfigure, routeRegistry.Locked
-	follower, err := newFollower(opts, routeRegistry)
+	follower, err := newFollower(opts, sources, routeRegistry)
 	if err != nil {
 		return err
 	}
@@ -1179,7 +1215,7 @@ func run(opts runOptions) error {
 		DB:        store,
 		Routes:    routeRegistry,
 		Projects:  projects,
-		Sources:   nexusSources(opts),
+		Sources:   sources,
 	}
 	if follower != nil {
 		if opts.nexusSecretFile != "" {

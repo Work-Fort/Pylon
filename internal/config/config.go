@@ -148,6 +148,7 @@ var defaults = map[string]any{
 	"nexus-ca-cert":             "",
 	"nexus-identities":          "",
 	"nexus-webhook-secret-file": "",
+	"endpoint-sources":          "",
 	"combine-url":               "",
 	"combine-cert":              "",
 	"combine-key":               "",
