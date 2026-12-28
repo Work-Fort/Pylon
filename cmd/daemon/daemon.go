@@ -270,8 +270,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.pollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.probeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")
-	cmd.Flags().StringVar(&opts.releaseFeed, "release-feed-url", "", "https:// URL of the published release and security feed, read once a day and only while an operator has update notices on (empty: Pylon never checks)")
-	cmd.Flags().StringVar(&opts.telemetryURL, "telemetry-url", "", "https:// URL that gets a usage report once a week, only while an operator has usage telemetry on (empty: Pylon never sends one)")
+	cmd.Flags().StringVar(&opts.releaseFeed, "release-feed-url", "", "https:// URL of the published release and security feed, read once a day and only while an operator has update notices on for this URL (empty: Pylon never checks, and has no API to turn them on)")
+	cmd.Flags().StringVar(&opts.telemetryURL, "telemetry-url", "", "https:// URL that gets a usage report once a week, only while an operator has usage telemetry on for this URL (empty: Pylon never sends one, and has no API to turn it on)")
 	cmd.Flags().StringVar(&opts.bundleVersion, "release-bundle-version", "", "Version of the official WorkFort release bundle that Pylon is part of, set by that bundle only, for usage reports")
 	cmd.Flags().StringVar(&opts.routeAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.routePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
@@ -909,7 +909,7 @@ func telemetryConfig(opts runOptions) (telemetry.Config, error) {
 		if err != nil {
 			return cfg, fmt.Errorf("--telemetry-url: %w", err)
 		}
-		cfg.Sender = receiver
+		cfg.Sender, cfg.ReceiverURL = receiver, opts.telemetryURL
 	}
 	if opts.hiveURL != "" {
 		c, err := usage.NewHive(usage.Config{URL: opts.hiveURL, CertFile: opts.hiveCert, KeyFile: opts.hiveKey, CACertFile: opts.hiveCACert})
@@ -1146,12 +1146,16 @@ func run(opts runOptions) error {
 		return err
 	}
 
-	notices := updates.New(store, feed, opts.version)
+	// Both start also without their URL, which turns off what is still on. Only
+	// their API needs one.
+	notices := updates.New(store, feed, opts.releaseFeed, opts.version)
 	if err := notices.Start(daemonCtx); err != nil {
 		return fmt.Errorf("update notices: %w", err)
 	}
 	defer notices.Close() // before the store
-	admin.UpdateNotices = notices
+	if opts.releaseFeed != "" {
+		admin.UpdateNotices = notices
+	}
 
 	telemetryCfg.Store, telemetryCfg.Services = store, registry.Services
 	usageTelemetry := telemetry.New(telemetryCfg)
@@ -1159,7 +1163,9 @@ func run(opts runOptions) error {
 		return fmt.Errorf("usage telemetry: %w", err)
 	}
 	defer usageTelemetry.Close() // before the store
-	admin.Telemetry = usageTelemetry
+	if opts.telemetryURL != "" {
+		admin.Telemetry = usageTelemetry
+	}
 
 	serverConfig := pylonDaemon.ServerConfig{
 		Bind:      opts.bind,

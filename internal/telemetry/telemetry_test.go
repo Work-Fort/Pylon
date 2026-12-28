@@ -25,6 +25,9 @@ import (
 
 var uuid4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
+// receiverURL is where fakeFort takes reports.
+const receiverURL = "https://telemetry.example.com/v1/reports"
+
 // memStore keeps telemetry in memory, because SQLite can't run in a bubble.
 type memStore struct {
 	mu                sync.Mutex
@@ -157,8 +160,18 @@ func newFort() *fakeFort {
 
 func start(t *testing.T, store domain.TelemetryStore, f *fakeFort) *Telemetry {
 	t.Helper()
-	tel := New(Config{Store: store, Agents: f, Chat: f, Work: f, Sender: f, Version: "v1.2.3",
-		Services: func() []domain.ServiceEntry { return f.services }})
+	return startFor(t, store, f, receiverURL)
+}
+
+// startFor starts with the receiver at url, or without one if that is empty.
+func startFor(t *testing.T, store domain.TelemetryStore, f *fakeFort, url string) *Telemetry {
+	t.Helper()
+	cfg := Config{Store: store, Agents: f, Chat: f, Work: f, Version: "v1.2.3",
+		Services: func() []domain.ServiceEntry { return f.services }}
+	if url != "" {
+		cfg.Sender, cfg.ReceiverURL = f, url
+	}
+	tel := New(cfg)
 	if err := tel.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -224,12 +237,12 @@ func TestConsentContract(t *testing.T) {
 			if tc.Before.Enabled {
 				at := time.Now().UTC().Add(-time.Hour)
 				store.cur = domain.Telemetry{
-					Consent: domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: tc.Before.Version, At: at},
+					Consent: domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: tc.Before.Version, At: at, ReceiverURL: receiverURL},
 					Sent:    domain.TelemetrySent{At: at, ISOWeek: isoWeek(at), Report: []byte(`{}`)},
 				}
 			}
 			before := store.cur
-			tel := New(Config{Store: store, Services: func() []domain.ServiceEntry { return nil }, Version: "v1.2.3"})
+			tel := New(Config{Store: store, Services: func() []domain.ServiceEntry { return nil }, Version: "v1.2.3", Sender: newFort(), ReceiverURL: receiverURL})
 			tel.available = tc.Before.Available
 			if err := tel.Start(t.Context()); err != nil {
 				t.Fatal(err)
@@ -350,17 +363,114 @@ func TestWeeklyReports(t *testing.T) {
 	})
 }
 
+// Without a receiver, there is nothing to agree to.
 func TestNoReceiver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, store := newFort(), &memStore{}
-		tel := New(Config{Store: store, Agents: f, Version: "v1.2.3", Services: func() []domain.ServiceEntry { return nil }})
-		if err := tel.Start(t.Context()); err != nil {
-			t.Fatal(err)
+		tel := startFor(t, store, f, "")
+		on, version := true, uint32(1)
+		if _, err := tel.Patch(t.Context(), &on, &version); !errors.Is(err, domain.ErrTelemetryConsent) {
+			t.Errorf("agreed without a receiver: %v", err)
 		}
-		patch(t, tel, true, 1)
 		time.Sleep(4 * week)
-		if f.questions() != 1 || store.stored().Sent.Report != nil { // for the answer of patch
-			t.Errorf("%d questions, stored %+v", f.questions(), store.stored())
+		if f.questions() != 0 || len(f.sent()) != 0 || store.stored().Enabled() {
+			t.Errorf("%d questions, sent %v, stored %+v", f.questions(), f.sent(), store.stored())
+		}
+	})
+}
+
+// A consent is only for the receiver it was given for.
+func TestAnotherReceiverNeedsANewConsent(t *testing.T) {
+	const other = "https://other.example.com/v1/reports"
+	for name, tc := range map[string]struct {
+		stored string   // the receiver of the stored consent
+		starts []string // the receivers of the starts after that
+	}{
+		"stored by v0.54.0":       {"", []string{receiverURL}},
+		"stored by v0.54.0, none": {"", []string{""}},
+		"removed":                 {receiverURL, []string{""}},
+		"removed and restored":    {receiverURL, []string{"", receiverURL}},
+		"changed":                 {receiverURL, []string{other}},
+		"changed and back":        {receiverURL, []string{other, receiverURL}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				at := time.Now().UTC().Add(-2 * week) // so a report is overdue
+				f, store := newFort(), &memStore{cur: domain.Telemetry{
+					Consent: domain.TelemetryConsent{InstallID: "x", Version: 1, At: at, ReceiverURL: tc.stored},
+					Sent:    domain.TelemetrySent{At: at.Add(week), ISOWeek: isoWeek(at.Add(week)), Report: []byte(`{}`)},
+				}}
+				var tel *Telemetry
+				for _, url := range tc.starts {
+					tel = startFor(t, store, f, url)
+					if cur := store.stored(); cur.Enabled() || cur.Sent.Report != nil {
+						t.Errorf("after a start with %q: %+v", url, cur)
+					}
+					time.Sleep(4 * week)
+					if s := get(t, tel); s.Enabled || !s.PreviewIsExample {
+						t.Errorf("settings with %q: %v", url, s)
+					}
+					tel.Close()
+				}
+				if f.questions() != 0 || len(f.sent()) != 0 {
+					t.Fatalf("without a consent: %d questions, sent %v", f.questions(), f.sent())
+				}
+				last := tc.starts[len(tc.starts)-1]
+				if last == "" {
+					return
+				}
+				tel = startFor(t, store, f, last)
+				defer tel.Close()
+				if id := patch(t, tel, true, 1).Preview.InstallId; id == "x" || store.stored().Consent.ReceiverURL != last {
+					t.Errorf("agreed again: %+v", store.stored())
+				}
+				time.Sleep(week)
+				synctest.Wait()
+				if len(f.sent()) != 1 {
+					t.Errorf("sent %v after a new consent", f.sent())
+				}
+			})
+		})
+	}
+}
+
+// Pylon must not run on a consent that it couldn't delete.
+func TestConsentThatCannotBeDeleted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, store := newFort(), &memStore{deleteErr: errors.New("disk full")}
+		store.cur.Consent = domain.TelemetryConsent{InstallID: "x", Version: 1, At: time.Now().Add(-2 * week)}
+		tel := New(Config{Store: store, Sender: f, ReceiverURL: receiverURL, Services: func() []domain.ServiceEntry { return nil }})
+		if err := tel.Start(t.Context()); !errors.Is(err, store.deleteErr) {
+			t.Errorf("error = %v", err)
+		}
+		time.Sleep(4 * week)
+		if len(f.sent()) != 0 {
+			t.Errorf("sent %v", f.sent())
+		}
+	})
+}
+
+// A receiver that is down is no other receiver, also across a restart.
+func TestOutageKeepsTheConsent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, store := newFort(), &memStore{}
+		f.onSend = func(context.Context) error { return errors.New("down") }
+		tel := start(t, store, f)
+		patch(t, tel, true, 1)
+		want := store.stored().Consent
+		time.Sleep(week + time.Hour)
+		tel.Close()
+		tel = start(t, store, f)
+		defer tel.Close()
+		time.Sleep(time.Hour)
+		if got := store.stored().Consent; got != want {
+			t.Fatalf("consent %+v, want %+v", got, want)
+		}
+		f.set(func(f *fakeFort) { f.onSend = nil })
+		time.Sleep(maxRetry)
+		synctest.Wait()
+		if cur := store.stored(); cur.Consent != want || cur.Sent.Report == nil {
+			t.Errorf("after the outage: %+v", cur)
 		}
 	})
 }
@@ -534,7 +644,7 @@ func TestNewerConsentDiscardsTheReport(t *testing.T) {
 func TestUnknownConsentIsPaused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFort()
-		store := &memStore{cur: domain.Telemetry{Consent: domain.TelemetryConsent{InstallID: "x", Version: 2, At: time.Now()}}}
+		store := &memStore{cur: domain.Telemetry{Consent: domain.TelemetryConsent{InstallID: "x", Version: 2, At: time.Now(), ReceiverURL: receiverURL}}}
 		tel := start(t, store, f)
 		on, one := true, uint32(1)
 		if _, err := tel.Patch(t.Context(), &on, &one); !errors.Is(err, domain.ErrTelemetryConsent) {
@@ -611,7 +721,7 @@ func TestRestart(t *testing.T) {
 	}
 	put := func(at time.Time) func(domain.TelemetryStore) {
 		return func(s domain.TelemetryStore) {
-			c := domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: 1, At: at}
+			c := domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: 1, At: at, ReceiverURL: receiverURL}
 			if err := s.PutTelemetryConsent(t.Context(), c); err != nil {
 				t.Fatal(err)
 			}

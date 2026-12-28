@@ -32,8 +32,8 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--poll-interval` | `10s` | Service polling interval (seed only). |
 | `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
-| `--release-feed-url` | | `https://` URL of the published release and security feed. Read once a day, and only while an operator has update notices on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never checks. |
-| `--telemetry-url` | | `https://` URL that gets a usage report once a week, only while an operator has usage telemetry on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never sends one. |
+| `--release-feed-url` | | `https://` URL of the published release and security feed. Read once a day, and only while an operator has update notices on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never checks, and `/api/admin/update-notices` answers `404`. Starting without it or with another URL turns the notices off until an operator turns them on again. |
+| `--telemetry-url` | | `https://` URL that gets a usage report once a week, only while an operator has usage telemetry on (`pylon skills show pylon-admin`, section 3). Empty: Pylon never sends one, and `/api/admin/telemetry` answers `404`. Starting without it or with another URL deletes the consent, so an operator has to agree again. |
 | `--release-bundle-version` | | Version of the official WorkFort release bundle, for usage reports. Only that bundle sets it. |
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
 | `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |

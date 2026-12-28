@@ -43,8 +43,10 @@ type Config struct {
 	Agents domain.AgentUsage
 	Chat   domain.ChatUsage
 	Work   domain.WorkUsage
-	// Sender is optional: without it, nothing is ever sent.
-	Sender domain.TelemetrySender
+	// Sender delivers the reports to ReceiverURL. Without that URL, Start ends
+	// any consent and none can be given. The two must be set together.
+	Sender      domain.TelemetrySender
+	ReceiverURL string
 	// Version is Pylon's own. One that isn't a release version becomes "dev".
 	Version string
 	// BundleVersion is that of the official release bundle that Pylon is part
@@ -78,13 +80,22 @@ func New(cfg Config) *Telemetry {
 	return &Telemetry{cfg: cfg, available: newestConsent}
 }
 
-// Start begins reporting if telemetry is on, until ctx ends or Close.
+// Start begins reporting if telemetry is on, until ctx ends or Close. A consent
+// for another receiver than the configured one is deleted first, with all that
+// was stored under it, so that an admin has to agree again.
 func (t *Telemetry) Start(ctx context.Context) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cur, err := t.cfg.Store.GetTelemetry(ctx)
 	if err != nil {
 		return err
+	}
+	if cur.Enabled() && (t.cfg.ReceiverURL == "" || cur.Consent.ReceiverURL != t.cfg.ReceiverURL) {
+		if err := t.cfg.Store.DeleteTelemetry(ctx); err != nil {
+			return err
+		}
+		cur = domain.Telemetry{}
+		log.Warn("turned usage telemetry off, because --telemetry-url isn't the address that an admin agreed to")
 	}
 	t.base, t.cancel = context.WithCancel(ctx)
 	t.begin(cur.Consent)
@@ -113,10 +124,6 @@ func (t *Telemetry) begin(c domain.TelemetryConsent) {
 	a := &activity{}
 	a.ctx, a.cancel = context.WithCancel(t.base)
 	t.active = a
-	if t.cfg.Sender == nil {
-		log.Warn("usage telemetry is on, but Pylon sends nothing without --telemetry-url")
-		return
-	}
 	a.work.Go(func() { t.loop(a.ctx) })
 }
 
@@ -168,10 +175,12 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32) 
 		apply = func() error { return t.cfg.Store.DeleteTelemetry(ctx) }
 	case cur.Enabled() && *version == cur.Consent.Version:
 		return nil
+	case t.cfg.ReceiverURL == "":
+		return fmt.Errorf("%w: there is no receiver to agree to", domain.ErrTelemetryConsent)
 	case *version != t.available || *version < cur.Consent.Version:
 		return fmt.Errorf("%w: consent_version %d can't be agreed to; the available one is %d", domain.ErrTelemetryConsent, *version, t.available)
 	default:
-		next = domain.TelemetryConsent{InstallID: cur.Consent.InstallID, Version: *version, At: time.Now().UTC()}
+		next = domain.TelemetryConsent{InstallID: cur.Consent.InstallID, Version: *version, At: time.Now().UTC(), ReceiverURL: t.cfg.ReceiverURL}
 		if next.InstallID == "" {
 			id, err := uuid.NewRandom()
 			if err != nil {

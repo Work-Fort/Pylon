@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS update_notices (
 	checked_at     TEXT NOT NULL DEFAULT '', -- this and below: the last completed check
 	for_version    TEXT NOT NULL DEFAULT '', -- the Pylon release it was made for
 	latest_version TEXT NOT NULL DEFAULT '',
-	advisory_url   TEXT NOT NULL DEFAULT ''
+	advisory_url   TEXT NOT NULL DEFAULT '',
+	feed_url       TEXT NOT NULL DEFAULT ''  -- the feed they were turned on for; see upgrade
 );
 -- Usage telemetry is on while there is a row; turning it off deletes that.
 CREATE TABLE IF NOT EXISTS telemetry (
@@ -69,7 +70,8 @@ CREATE TABLE IF NOT EXISTS telemetry (
 	consented_at       TEXT NOT NULL,
 	last_sent_at       TEXT NOT NULL DEFAULT '', -- this and below: empty until a report was sent
 	last_sent_iso_week TEXT NOT NULL DEFAULT '',
-	last_sent_report   TEXT NOT NULL DEFAULT ''  -- the body, byte for byte
+	last_sent_report   TEXT NOT NULL DEFAULT '', -- the body, byte for byte
+	receiver_url       TEXT NOT NULL DEFAULT ''  -- the only address the consent is for; see upgrade
 );
 CREATE TABLE IF NOT EXISTS policy_grants (
 	id             TEXT PRIMARY KEY,
@@ -330,6 +332,9 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		{"route_endpoints", "disabled", `ALTER TABLE route_endpoints ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`},
 		{"route_endpoints", "revision", `ALTER TABLE route_endpoints ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`},
 		{"route_endpoints", "updated_at", `ALTER TABLE route_endpoints ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`},
+		// '' matches no configured URL, so what was turned on before is turned off.
+		{"update_notices", "feed_url", `ALTER TABLE update_notices ADD COLUMN feed_url TEXT NOT NULL DEFAULT ''`},
+		{"telemetry", "receiver_url", `ALTER TABLE telemetry ADD COLUMN receiver_url TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
 		if err := tx.QueryRowContext(ctx,

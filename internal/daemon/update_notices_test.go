@@ -40,7 +40,7 @@ func newUpdateNoticesFixture(t *testing.T) (adminFixture, stubFeed) {
 		t.Fatal(err)
 	}
 	feed := stubFeed{asked: make(chan struct{}, 10)}
-	notices := updates.New(store, feed, "v1.0.0")
+	notices := updates.New(store, feed, "https://example.com/feed.json", "v1.0.0")
 	if err := notices.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

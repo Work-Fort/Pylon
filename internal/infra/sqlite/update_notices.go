@@ -13,8 +13,8 @@ func (s *Store) GetUpdateNotices(ctx context.Context) (domain.UpdateNotices, err
 	var out domain.UpdateNotices
 	var checked string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT enabled, checked_at, for_version, latest_version, advisory_url FROM update_notices WHERE id = 1`).
-		Scan(&out.Enabled, &checked, &out.ForVersion, &out.LatestVersion, &out.AdvisoryURL)
+		`SELECT enabled, feed_url, checked_at, for_version, latest_version, advisory_url FROM update_notices WHERE id = 1`).
+		Scan(&out.Enabled, &out.FeedURL, &checked, &out.ForVersion, &out.LatestVersion, &out.AdvisoryURL)
 	if isNoRows(err) {
 		return domain.UpdateNotices{}, nil
 	}
@@ -25,11 +25,30 @@ func (s *Store) GetUpdateNotices(ctx context.Context) (domain.UpdateNotices, err
 	return out, nil
 }
 
-// SetUpdateNoticesEnabled turns the update notices on or off.
-func (s *Store) SetUpdateNoticesEnabled(ctx context.Context, enabled bool) error {
+// EnableUpdateNotices turns the update notices on for the feed at feedURL.
+func (s *Store) EnableUpdateNotices(ctx context.Context, feedURL string) error {
+	// Another feed starts over, so nothing found in the old one stays.
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO update_notices (id, enabled) VALUES (1, ?)
-		 ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled`, enabled)
+		`INSERT INTO update_notices (id, enabled, feed_url) VALUES (1, 1, ?)
+		 ON CONFLICT (id) DO UPDATE SET
+			checked_at     = CASE WHEN feed_url = excluded.feed_url THEN checked_at ELSE '' END,
+			for_version    = CASE WHEN feed_url = excluded.feed_url THEN for_version ELSE '' END,
+			latest_version = CASE WHEN feed_url = excluded.feed_url THEN latest_version ELSE '' END,
+			advisory_url   = CASE WHEN feed_url = excluded.feed_url THEN advisory_url ELSE '' END,
+			enabled = 1, feed_url = excluded.feed_url`, feedURL)
+	return err
+}
+
+// DisableUpdateNotices turns the update notices off and keeps the rest.
+func (s *Store) DisableUpdateNotices(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE update_notices SET enabled = 0`)
+	return err
+}
+
+// ResetUpdateNotices turns the update notices off and forgets the rest.
+func (s *Store) ResetUpdateNotices(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE update_notices SET enabled = 0, feed_url = '', checked_at = '', for_version = '', latest_version = '', advisory_url = ''`)
 	return err
 }
 

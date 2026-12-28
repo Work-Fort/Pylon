@@ -29,6 +29,9 @@ type TelemetryConsent struct {
 	// Version is that of the consent text. It fixes what may be sent.
 	Version uint32
 	At      time.Time
+	// ReceiverURL is where the reports go. The consent is only for this address.
+	// It is empty in what Pylon v0.54.0 stored.
+	ReceiverURL string
 }
 
 // TelemetrySent is the last report that the receiver took.
