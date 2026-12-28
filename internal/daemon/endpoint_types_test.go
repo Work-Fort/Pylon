@@ -44,8 +44,10 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/admin/endpoints":  {nil, &pylonv1.ListAdminEndpointsResponse{}},
 	"POST /api/admin/endpoints": {&pylonv1.AdminEndpoint{}, &pylonv1.AdminEndpoint{}},
 
-	"GET /api/admin/settings":   {nil, &pylonv1.Settings{}},
-	"PATCH /api/admin/settings": {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
+	"GET /api/admin/settings":         {nil, &pylonv1.Settings{}},
+	"PATCH /api/admin/settings":       {&pylonv1.PatchSettingsRequest{}, &pylonv1.Settings{}},
+	"GET /api/admin/update-notices":   {nil, &pylonv1.GetUpdateNoticesResponse{}},
+	"PATCH /api/admin/update-notices": {&pylonv1.PatchUpdateNoticesRequest{}, &pylonv1.PatchUpdateNoticesResponse{}},
 
 	"GET /api/admin/ceremony-origins":         {nil, &pylonv1.ListCeremonyOriginsResponse{}},
 	"POST /api/admin/ceremony-origins":        {&pylonv1.CreateCeremonyOriginRequest{}, &pylonv1.CreateCeremonyOriginResponse{}},

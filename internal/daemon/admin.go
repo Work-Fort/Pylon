@@ -46,6 +46,10 @@ type Admin struct {
 	// routes.
 	LockRoutes func(func() error) error
 
+	// UpdateNotices enables the API of the notices about new releases and
+	// security problems. Set it before serving. Optional.
+	UpdateNotices UpdateNotices
+
 	// settingsMu serialises changes of the settings. They wait for the route
 	// registry, which may wait for writeMu, so they can't hold that one.
 	settingsMu sync.Mutex

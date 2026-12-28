@@ -114,6 +114,7 @@ var defaults = map[string]any{
 	"poll-interval":             DefaultPollInterval,
 	"probe-timeout":             DefaultProbeTimeout,
 	"metrics-addr":              "",
+	"release-feed-url":          "",
 	"db-path":                   "",
 	"db":                        "",
 	"bootstrap-admin":           "",

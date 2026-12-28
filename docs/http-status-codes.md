@@ -588,6 +588,47 @@ changed while enabled routes are on its address (`409`, with their IDs): disable
 delete them first. A `--local-auth` install doesn't need `public_url`, and none of the
 limits for an empty one apply there.
 
+### Update notices
+
+`GET` and `PATCH /api/admin/update-notices` (`workfort.pylon.v1`,
+`update_notices.proto`) are for operators. The notices are off until an operator
+sets `update_notices_enabled`. They are independent of usage telemetry: neither
+switch needs or changes the other.
+
+| Field | Meaning |
+|-------|---------|
+| `update_notices_enabled` | Missing: off. The only field that `PATCH` takes; `{}` changes nothing |
+| `last_checked_at` | When the last check completed. Missing: never by this version of Pylon |
+| `latest_available_version` | Newest published version, whether or not it is newer than this one |
+| `security_advisory_url` | `https` URL of an advisory that affects this version of Pylon. Missing: the last check found none. Always missing in development builds, whose version can't be compared |
+
+While the notices are on, Pylon reads the feed at `--release-feed-url`
+(`PYLON_RELEASE_FEED_URL`) at once and then every 24 hours. It tries a failed check
+again after 1 minute, and then after twice as long each time, up to 6 hours. A failed
+check changes no field. Turning the notices off cancels a running check, and keeps
+what the last one found. While they are off, Pylon sends nothing, not even a DNS
+lookup. The flag is empty by default, and then Pylon never checks, also with the
+notices on.
+
+A check is a plain `GET` that says nothing about the fort or its version; Pylon
+compares versions itself. The feed must be `https`, also after redirects, and at most
+1 MiB:
+
+```json
+{
+  "latest_version": "v1.2.3",
+  "advisories": [
+    {"url": "https://example.com/advisories/1", "introduced_in": "v1.1.0", "fixed_in": "v1.2.1"}
+  ]
+}
+```
+
+`latest_version` is required: 1 to 64 ASCII letters, digits, `.` and `-`. Advisories
+are most important first, and Pylon shows the first that affects its version. Without
+`introduced_in`, an advisory affects every version before `fixed_in`; without
+`fixed_in`, every later one. Pylon skips an advisory whose `url` isn't `https` or whose
+versions aren't semantic versions, and ignores unknown keys.
+
 ## Listeners and authentication
 
 | Listener | Enabled by | Authentication |
@@ -609,7 +650,7 @@ certificate common name. A certificate with no usable identity gets `401`
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
+| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
 | `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -673,8 +714,8 @@ HTTPS route `409` with the `RouteError` code `listener_conflict`.
 ## Management API
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
-(`service_admin.proto`, `settings.proto`, `policy_admin.proto`,
-`endpoint_admin.proto`), except the theme, which Pylon stores as it is. An answer
+(`service_admin.proto`, `settings.proto`, `update_notices.proto`,
+`policy_admin.proto`, `endpoint_admin.proto`), except the theme, which Pylon stores as it is. An answer
 leaves out empty fields: a missing string is `""`, a missing boolean `false`, a
 missing number `0` and a missing list `[]`. Only the probe result writes them. A
 request with a key that Pylon doesn't know is refused with `400`.
@@ -689,6 +730,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
+| `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; see [Update notices](#update-notices) |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |

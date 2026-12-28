@@ -134,6 +134,7 @@ type Store interface {
 	ServiceStore
 	SettingsStore
 	ThemeStore
+	UpdateNoticeStore
 	PolicyStore
 	CeremonyOriginStore
 	LocalStore
