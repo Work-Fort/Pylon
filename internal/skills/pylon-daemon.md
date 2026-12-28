@@ -137,6 +137,7 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 - `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
   before any. A failed call is `warning` (degraded, not `503`) until a later one succeeds. The check itself never calls Combine.
 - Empty fields are left out: no `connected` in `services` means `0`.
+- `services.connected` counts the services whose last probe connected, without the 3-probe grace of `GET /api/services`.
 - `services` is informational: registered services being down **never** affects Pylon's own status.
 
 Use `/v1/health` for container healthchecks and readiness; accept `200` and `218` as live.
@@ -146,14 +147,14 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `pylon_build_info` | gauge | `version` | Always 1. |
-| `pylon_service_up` | gauge | `service` | Last probe connected (1) or not (0). |
+| `pylon_service_up` | gauge | `service` | Last probe connected (1) or not (0). Raw: 0 from the first failed probe, while `GET /api/services` keeps `connected: true` until the third in a row. |
 | `pylon_database_up` | gauge | | Database answered a ping (1) or not (0). |
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
 | `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
 | `pylon_route_certificate_expiry_seconds` | gauge | `route_id`, `project_id` | Seconds left until the certificate of an enabled route expires, not a Unix time: compare it with a duration, for example `< 86400` for less than a day. Negative once it has expired. Routes without a certificate have no series. Only with `--route-secret-file`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
-| `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). |
+| `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). Counts every failure, also those `GET /api/services` doesn't show. |
 
 Go runtime (`go_*`) and process (`process_*`) collectors are included. `service` is the advertised name, else the
 registration ID.

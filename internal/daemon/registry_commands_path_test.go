@@ -37,7 +37,7 @@ func TestRegistry_CommandsPathPassThroughAndOfflinePreservation(t *testing.T) {
 	}
 
 	online = false
-	reg.Poll(context.Background())
+	pollUntilOffline(reg)
 	got := onlyService(t, reg)
 	if got.Connected || got.CommandsPath != "/api/commands" {
 		t.Fatalf("offline entry = %+v, want preserved commands_path", got)

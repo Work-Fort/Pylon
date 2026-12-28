@@ -21,6 +21,14 @@ func (f *fakeProber) Probe(_ context.Context, baseURL string) domain.ProbeResult
 	return domain.ProbeResult{}
 }
 
+// pollUntilOffline polls as often as it takes to list a connected service that
+// stopped answering as disconnected.
+func pollUntilOffline(reg *daemon.Registry) {
+	for range 3 {
+		reg.Poll(context.Background())
+	}
+}
+
 func TestRegistry_Poll(t *testing.T) {
 	prober := &fakeProber{results: map[string]domain.ProbeResult{
 		"http://svc-a:3000": {
@@ -229,9 +237,9 @@ func TestRegistry_PreservesLastKnownManifestAcrossDisconnect(t *testing.T) {
 		t.Fatalf("poll 1 version/ui_hash = %q/%q", got.Version, got.UIHash)
 	}
 
-	// Poll 2: offline — Connected/UI flip false, manifest fields preserved.
+	// Offline for three polls: Connected/UI flip false, manifest fields preserved.
 	state = "offline"
-	reg.Poll(context.Background())
+	pollUntilOffline(reg)
 	got = reg.Services()[0]
 	if got.Connected || got.UI {
 		t.Fatalf("poll 2 expected Connected=false UI=false, got %+v", got)

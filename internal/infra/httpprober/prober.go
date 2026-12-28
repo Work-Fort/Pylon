@@ -3,6 +3,9 @@ package httpprober
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -80,7 +83,7 @@ func (p *Prober) Probe(ctx context.Context, targetURL string) domain.ProbeResult
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return domain.ProbeResult{ProbeURL: probeURL, Error: err.Error()}
+		return domain.ProbeResult{ProbeURL: probeURL, Error: err.Error(), HardFailure: isTLSIdentityError(err)}
 	}
 	defer resp.Body.Close()
 
@@ -117,6 +120,23 @@ func (p *Prober) Probe(ctx context.Context, targetURL string) domain.ProbeResult
 		ProbeURL:    probeURL,
 		StatusCode:  resp.StatusCode,
 	}
+}
+
+// isTLSIdentityError reports whether err means that the server's certificate
+// failed verification, as opposed to the server not being reachable.
+func isTLSIdentityError(err error) bool {
+	return isError[*tls.CertificateVerificationError](err) ||
+		isError[x509.HostnameError](err) ||
+		isError[x509.CertificateInvalidError](err) ||
+		isError[x509.UnknownAuthorityError](err) ||
+		isError[x509.SystemRootsError](err) ||
+		isError[x509.UnhandledCriticalExtension](err) ||
+		isError[x509.ConstraintViolationError](err)
+}
+
+func isError[T error](err error) bool {
+	var target T
+	return errors.As(err, &target)
 }
 
 func probeCustomHealth(probeURL string, resp *http.Response) domain.ProbeResult {

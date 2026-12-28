@@ -47,7 +47,7 @@ func TestRegistry_CapabilitiesPassThroughCopiedAndKeptOffline(t *testing.T) {
 	check("after mutating a returned entry", true)
 
 	prober.results[url] = domain.ProbeResult{}
-	reg.Poll(t.Context())
+	pollUntilOffline(reg)
 	e = check("offline", false)
 	corrupt(e.Capabilities, e.CapabilityBasePaths)
 	reg.Poll(t.Context())

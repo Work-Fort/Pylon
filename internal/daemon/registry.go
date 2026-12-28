@@ -16,6 +16,16 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
+// maxTransientFailures is how many probes in a row must fail before a connected
+// service is listed as disconnected.
+const maxTransientFailures = 3
+
+// probeState is what the last probes of a target found, before any smoothing.
+type probeState struct {
+	connected bool // the last probe connected
+	failures  int  // consecutive failed probes
+}
+
 // Registry holds the cached service list and runs the fan-out poller. Targets,
 // poll interval and probe timeout can all be changed while it runs.
 type Registry struct {
@@ -33,6 +43,7 @@ type Registry struct {
 	targets      []domain.ServiceTarget
 	entries      map[string]domain.ServiceEntry   // by target ID
 	lastManifest map[string]domain.HealthManifest // by target ID
+	probed       map[string]probeState            // by target ID
 	interval     time.Duration
 	probeTimeout time.Duration
 
@@ -62,10 +73,12 @@ type PollStatus struct {
 	ProbeTimeout time.Duration
 }
 
-// ServiceStatus is the probe state of one service.
+// ServiceStatus is the result of the last probe of one service.
 type ServiceStatus struct {
 	// Name is the advertised service name, else the target ID; unique.
-	Name      string
+	Name string
+	// Connected is whether the last probe connected. Unlike
+	// ServiceEntry.Connected, it is false from the first failed probe.
 	Connected bool
 }
 
@@ -78,6 +91,7 @@ func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry
 		reset:        make(chan struct{}, 1),
 		entries:      map[string]domain.ServiceEntry{},
 		lastManifest: map[string]domain.HealthManifest{},
+		probed:       map[string]probeState{},
 		now:          time.Now,
 	}
 	r.SetTargets(targets)
@@ -85,8 +99,9 @@ func NewRegistry(prober domain.Prober, targets []domain.ServiceTarget) *Registry
 }
 
 // SetTargets replaces the target list. Cached state is kept for every target
-// that remains; a target whose probe address changed loses its cached manifest,
-// and removed targets disappear immediately. A kept entry is updated when the
+// that remains the same service; a target whose probe address, URL, project or
+// name changed starts over as never probed, and removed targets disappear
+// immediately. A kept entry is updated when the
 // target's fallback CommandsPath changed so it never serves a stale value.
 func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 	next := make([]domain.ServiceTarget, len(targets))
@@ -106,10 +121,14 @@ func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 	}
 	entries := make(map[string]domain.ServiceEntry, len(next))
 	manifests := make(map[string]domain.HealthManifest, len(next))
+	probed := make(map[string]probeState, len(next))
 	for _, t := range next {
 		old, ok := previous[t.ID]
-		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL || old.ProjectID != t.ProjectID {
+		if !ok || probeAddress(old) != probeAddress(t) || old.URL != t.URL || old.ProjectID != t.ProjectID || old.Name != t.Name {
 			continue
+		}
+		if s, ok := r.probed[t.ID]; ok {
+			probed[t.ID] = s
 		}
 		m, hasManifest := r.lastManifest[t.ID]
 		if hasManifest {
@@ -122,7 +141,7 @@ func (r *Registry) SetTargets(targets []domain.ServiceTarget) {
 			entries[t.ID] = e
 		}
 	}
-	r.targets, r.entries, r.lastManifest = next, entries, manifests
+	r.targets, r.entries, r.lastManifest, r.probed = next, entries, manifests, probed
 }
 
 // SetPollInterval changes how often the running loop polls.
@@ -174,7 +193,7 @@ func (r *Registry) PollStatus() PollStatus {
 	}
 }
 
-// ServiceStatuses returns the probe state of every probed service, in target
+// ServiceStatuses returns the last probe result of every probed service, in target
 // order. A name used by several services is made unique with the target ID.
 func (r *Registry) ServiceStatuses() []ServiceStatus {
 	r.mu.RLock()
@@ -192,7 +211,7 @@ func (r *Registry) ServiceStatuses() []ServiceStatus {
 			name += "#" + t.ID
 		}
 		seen[name] = true
-		out = append(out, ServiceStatus{Name: name, Connected: e.Connected})
+		out = append(out, ServiceStatus{Name: name, Connected: r.probed[t.ID].connected})
 	}
 	return out
 }
@@ -347,8 +366,7 @@ func (r *Registry) Poll(ctx context.Context) {
 		if now, ok := current[t.ID]; !ok || now != t {
 			continue
 		}
-		e := r.entry(t, results[i])
-		r.entries[t.ID] = e
+		e := r.record(t, results[i])
 		probes = append(probes, observed{serviceLabel(t, e), durations[i], results[i]})
 	}
 
@@ -387,12 +405,31 @@ func (r *Registry) PollTarget(ctx context.Context, target domain.ServiceTarget) 
 		if now != target {
 			return false
 		}
-		e := r.entry(target, res)
-		r.entries[target.ID] = e
+		e := r.record(target, res)
 		probes = append(probes, observed{serviceLabel(target, e), d, res})
 		return true
 	}
 	return false
+}
+
+// record caches the probe result pr of t and returns the advertised entry. A
+// connected service stays listed as it was until maxTransientFailures probes in
+// a row failed, unless the failure is a hard one. The caller holds r.mu.
+func (r *Registry) record(t domain.ServiceTarget, pr domain.ProbeResult) domain.ServiceEntry {
+	state := probeState{connected: pr.Connected}
+	if !pr.Connected {
+		state.failures = r.probed[t.ID].failures + 1
+		prev := r.entries[t.ID]
+		// Without a connection there is no UI either.
+		pr.UI = false
+		if prev.Connected && !pr.HardFailure && state.failures < maxTransientFailures {
+			pr.Connected, pr.UI = true, prev.UI
+		}
+	}
+	r.probed[t.ID] = state
+	e := r.entry(t, pr)
+	r.entries[t.ID] = e
+	return e
 }
 
 // entry builds the advertised entry for t. The caller holds r.mu.
