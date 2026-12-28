@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -102,7 +103,7 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 
 func (h *routeAPI) create(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	var req pylonv1.CreateRouteRequest
-	if !readProto(w, r, &req) {
+	if !readRoute(w, r, &req) {
 		return
 	}
 	route, err := h.reg.Create(r.Context(), req.GetRoute(), c)
@@ -139,7 +140,7 @@ func (h *routeAPI) list(w http.ResponseWriter, r *http.Request, c routes.Caller)
 
 func (h *routeAPI) update(w http.ResponseWriter, r *http.Request, c routes.Caller) {
 	var req pylonv1.UpdateRouteRequest
-	if !readProto(w, r, &req) {
+	if !readRoute(w, r, &req) {
 		return
 	}
 	var disabled *bool
@@ -237,13 +238,77 @@ func readProto(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
 	return true
 }
 
+// readRoute is readProto for a request with a route. It also refuses a
+// tls_ca_source name that Pylon doesn't know. Decoding drops unknown names, and
+// the route would then trust the system's CAs instead of the ones asked for.
+func readRoute(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
+	body, msg := readBody(w, r)
+	if msg == "" {
+		msg = unmarshalProto(body, m)
+	}
+	if msg != "" {
+		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: msg})
+		return false
+	}
+	if !knownCASource(body) {
+		writeRouteErr(w, &routes.Error{Code: routes.CodeInvalidRoute, Message: "Unknown tls_ca_source.",
+			Field: "route.upstream.service_endpoint.tls_ca_source"})
+		return false
+	}
+	return true
+}
+
+// knownCASource reports whether body, a valid request with a route, names no
+// unknown tls_ca_source. Unknown numbers survive decoding, so the registry
+// refuses those.
+func knownCASource(body []byte) bool {
+	// ProtoJSON takes both spellings of a field, but not both at once.
+	type endpoint struct {
+		Source      any `json:"tls_ca_source"`
+		SourceCamel any `json:"tlsCaSource"`
+	}
+	type upstream struct {
+		Endpoint      endpoint `json:"service_endpoint"`
+		EndpointCamel endpoint `json:"serviceEndpoint"`
+	}
+	var req struct {
+		Route struct {
+			Upstream upstream `json:"upstream"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return false
+	}
+	u := req.Route.Upstream
+	for _, v := range []any{u.Endpoint.Source, u.Endpoint.SourceCamel, u.EndpointCamel.Source, u.EndpointCamel.SourceCamel} {
+		if name, ok := v.(string); ok {
+			if _, known := pylonv1.UpstreamCASource_value[name]; !known {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // decodeProto reads the request body into m. If it can't, it returns what to
 // tell the caller.
 func decodeProto(w http.ResponseWriter, r *http.Request, m proto.Message) string {
+	body, msg := readBody(w, r)
+	if msg != "" {
+		return msg
+	}
+	return unmarshalProto(body, m)
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) (body []byte, msg string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRouteBody))
 	if err != nil {
-		return "The request could not be read."
+		return nil, "The request could not be read."
 	}
+	return body, ""
+}
+
+func unmarshalProto(body []byte, m proto.Message) string {
 	if err := wire.Unmarshal(body, m); err != nil {
 		return "The request is not valid JSON for this call."
 	}

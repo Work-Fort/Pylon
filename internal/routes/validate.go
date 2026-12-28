@@ -204,6 +204,9 @@ func validate(r *pylonv1.Route, operatorCert bool) *Error {
 		if !protocolsCompatible(p, EndpointProtocol(r)) {
 			return invalid("route.upstream.service_endpoint.protocol", "The service protocol doesn't fit a %s listener.", protoName(p))
 		}
+		if err := validateUpstreamTLS(r); err != nil {
+			return err
+		}
 	default:
 		return invalid("route.upstream", "upstream needs a static_bundle or a service_endpoint.")
 	}

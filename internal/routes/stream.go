@@ -131,7 +131,7 @@ func (l *streamListener) handle(c net.Conn) {
 		return
 	}
 	defer run.conns.remove(client)
-	up, err := dialUpstream(run.target)
+	up, err := dialUpstream(run.target, run.upstreamTLS)
 	if err != nil {
 		log.Warn("route upstream unreachable", "route", run.target.route.GetId(), "err", err)
 		client.Close() //nolint:errcheck // nowhere to send it
@@ -148,8 +148,9 @@ func (l *streamListener) handle(c net.Conn) {
 
 // dialUpstream connects to a stream route's endpoint. Pylon speaks tls to
 // it only when the endpoint asks for tls and Pylon doesn't pass the
-// client's own tls stream through.
-func dialUpstream(t target) (net.Conn, error) {
+// client's own tls stream through. pinned, if not nil, says how to check the
+// endpoint's certificate; without tls there would be nothing to check.
+func dialUpstream(t target, pinned *tls.Config) (net.Conn, error) {
 	d := &net.Dialer{Timeout: dialTimeout}
 	l := t.route.GetListener()
 	passthrough := l.GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS && l.GetTlsMode() == pylonv1.TlsMode_TLS_MODE_PASSTHROUGH
@@ -158,7 +159,14 @@ func dialUpstream(t target) (net.Conn, error) {
 	upTLS := t.route.GetUpstream().GetServiceEndpoint().GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_TLS ||
 		t.endpoint.Scheme == "tls"
 	if upTLS && !passthrough {
-		return tls.DialWithDialer(d, "tcp", t.endpoint.Host, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: t.endpoint.Hostname()})
+		cfg := pinned
+		if cfg == nil {
+			cfg = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: t.endpoint.Hostname()}
+		}
+		return tls.DialWithDialer(d, "tcp", t.endpoint.Host, cfg)
+	}
+	if pinned != nil {
+		return nil, errors.New("the route pins the service's certificate, but the hop has no tls")
 	}
 	return d.Dial("tcp", t.endpoint.Host)
 }

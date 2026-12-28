@@ -39,6 +39,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
+	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
 	"github.com/Work-Fort/Pylon/internal/localauth"
 	"github.com/Work-Fort/Pylon/internal/routes"
@@ -84,6 +85,7 @@ type runOptions struct {
 	routeCertDir    string
 	routeSecretFile string
 	routeACMECACert string
+	routeUpstreamCA string
 	routeChallenges string
 	hiveURL         string
 	hiveCert        string
@@ -206,6 +208,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.routeCertDir, "route-cert-dir")
 			fromViper(&opts.routeSecretFile, "route-secret-file")
 			fromViper(&opts.routeACMECACert, "route-acme-ca-cert")
+			fromViper(&opts.routeUpstreamCA, "route-upstream-ca-cert")
 			fromViper(&opts.routeChallenges, "route-challenge-addrs")
 			fromViper(&opts.hiveURL, "hive-url")
 			fromViper(&opts.hiveCert, "hive-cert")
@@ -282,6 +285,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.routeCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")
 	cmd.Flags().StringVar(&opts.routeSecretFile, "route-secret-file", "", "File with the secrets for getting route certificates, as lines of encryption_key=<32 bytes in base64> and internal_eab_hmac=<base64url> (empty: Pylon gets no certificates)")
 	cmd.Flags().StringVar(&opts.routeACMECACert, "route-acme-ca-cert", "", "Optional PEM CA certificate bundle for the ACME servers, besides the system's")
+	cmd.Flags().StringVar(&opts.routeUpstreamCA, "route-upstream-ca-cert", "", "PEM CA certificate bundle for the services of routes with tls_ca_source internal, never mixed with the system's (empty: such routes are refused)")
 	cmd.Flags().StringVar(&opts.routeChallenges, "route-challenge-addrs", "", "Comma-separated ip:port addresses, loopback or in --route-private-addrs, where Pylon always answers the tls-alpn-01 challenge of the internal CA, normally port 443")
 	cmd.Flags().StringVar(&opts.bundleDir, "bundle-dir", "", "Directory of static bundles for routes, as <project_id>/<app_id>/<digest>.tar (empty refuses static bundle routes, except ticket routes, which use --combine-url)")
 	cmd.Flags().StringVar(&opts.hiveURL, "hive-url", "", "Hive https:// URL for the team directory, which says who may use and manage a project's routes (empty: only operators manage routes and nobody passes authenticated ones, except the --local-auth user)")
@@ -1157,6 +1161,11 @@ func run(opts runOptions) error {
 	if issuer != nil {
 		routeConfig.Issued = issuer
 		metrics.ObserveCertificates(issuer)
+	}
+	if opts.routeUpstreamCA != "" {
+		if routeConfig.InternalUpstreamCAs, err = tlsclient.LoadCACertPool(opts.routeUpstreamCA); err != nil {
+			return fmt.Errorf("--route-upstream-ca-cert: %w", err)
+		}
 	}
 	routeRegistry := routes.New(routeConfig)
 	if err := routeRegistry.Load(daemonCtx); err != nil {

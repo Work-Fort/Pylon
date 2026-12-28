@@ -113,7 +113,7 @@ func TestProxyStripsClientAddressHeaders(t *testing.T) {
 	defer up.Close()
 	u, _ := http.NewRequest("GET", up.URL, nil)
 	p := newPlane(nil, nil, nil, nil, nil)
-	h := p.routeHandler(target{route: mkRoute("r", pHTTP, 80, "a.test", "/", access(pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN, "pol")), endpoint: u.URL})
+	h := p.routeHandler(target{route: mkRoute("r", pHTTP, 80, "a.test", "/", access(pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN, "pol")), endpoint: u.URL}, nil)
 	req := httptest.NewRequest("GET", "http://a.test/", nil)
 	req.Header.Set("X-Real-IP", "1.2.3.4")
 	req.Header.Set("Forwarded", "for=1.2.3.4")
@@ -176,7 +176,7 @@ func TestRoutesDropClientIdentityHeaders(t *testing.T) {
 			route.Access = &pylonv1.Access{Mode: mode}
 			for name, req := range requests {
 				t.Run(protoName(protocol)+"/"+mode.String()+"/"+name, func(t *testing.T) {
-					srv := httptest.NewUnstartedServer(p.routeHandler(target{route: route, endpoint: upstream}))
+					srv := httptest.NewUnstartedServer(p.routeHandler(target{route: route, endpoint: upstream}, nil))
 					dial := net.Dial
 					if protocol == pHTTPS {
 						srv.StartTLS()
