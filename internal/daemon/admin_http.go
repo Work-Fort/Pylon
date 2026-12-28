@@ -36,6 +36,10 @@ func (a *Admin) register(mux *http.ServeMux) {
 		mux.HandleFunc("GET /api/admin/update-notices", operator(a.getUpdateNotices))
 		mux.HandleFunc("PATCH /api/admin/update-notices", operator(a.patchUpdateNotices))
 	}
+	if a.Telemetry != nil {
+		mux.HandleFunc("GET /api/admin/telemetry", operator(a.getTelemetry))
+		mux.HandleFunc("PATCH /api/admin/telemetry", operator(a.patchTelemetry))
+	}
 
 	a.registerCeremonyOrigins(mux)
 
@@ -93,6 +97,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin),
 		errors.Is(err, domain.ErrCeremonyHost), errors.Is(err, errPublicURLNeeded):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrTelemetryConsent):
+		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		log.Error("management request failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")

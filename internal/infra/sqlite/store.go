@@ -61,6 +61,16 @@ CREATE TABLE IF NOT EXISTS update_notices (
 	latest_version TEXT NOT NULL DEFAULT '',
 	advisory_url   TEXT NOT NULL DEFAULT ''
 );
+-- Usage telemetry is on while there is a row; turning it off deletes that.
+CREATE TABLE IF NOT EXISTS telemetry (
+	id                 INTEGER PRIMARY KEY CHECK (id = 1),
+	install_id         TEXT NOT NULL CHECK (install_id <> ''),
+	consent_version    INTEGER NOT NULL CHECK (consent_version > 0),
+	consented_at       TEXT NOT NULL,
+	last_sent_at       TEXT NOT NULL DEFAULT '', -- this and below: empty until a report was sent
+	last_sent_iso_week TEXT NOT NULL DEFAULT '',
+	last_sent_report   TEXT NOT NULL DEFAULT ''  -- the body, byte for byte
+);
 CREATE TABLE IF NOT EXISTS policy_grants (
 	id             TEXT PRIMARY KEY,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),

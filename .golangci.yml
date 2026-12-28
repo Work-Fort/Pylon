@@ -65,6 +65,16 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not
                 depend on the releasefeed adapter. Accept domain.ReleaseFeed as
                 a parameter instead of constructing a concrete feed.
+            - pkg: github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver
+              desc: >
+                Production code outside internal/infra/ and cmd/ must not
+                depend on the telemetryreceiver adapter. Accept
+                domain.TelemetrySender as a parameter instead.
+            - pkg: github.com/Work-Fort/Pylon/internal/infra/usage
+              desc: >
+                Production code outside internal/infra/ and cmd/ must not
+                depend on the usage adapter. Accept domain.AgentUsage,
+                domain.ChatUsage or domain.WorkUsage as a parameter instead.
             - pkg: github.com/Work-Fort/Pylon/internal/infra/sqlite
               desc: >
                 Production code outside internal/infra/ and cmd/ must not
@@ -102,6 +112,14 @@ linters:
           msg: >
             Use domain.ReleaseFeed as the function parameter/return type — not
             the concrete *releasefeed.Feed.
+        - pattern: 'telemetryreceiver\.Receiver'
+          msg: >
+            Use domain.TelemetrySender as the function parameter/return type —
+            not the concrete *telemetryreceiver.Receiver.
+        - pattern: 'usage\.(Hive|Sharkfin|Flow)$'
+          msg: >
+            Use domain.AgentUsage, domain.ChatUsage or domain.WorkUsage as the
+            function parameter/return type — not the concrete client.
         - pattern: 'sqlite\.Store'
           msg: >
             Use domain.Store as the function parameter/return type — not
