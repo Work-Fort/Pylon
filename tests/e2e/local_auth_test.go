@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -157,6 +159,24 @@ func TestLocalAuth_SignIn(t *testing.T) {
 	}
 	call(t, http.DefaultClient, "", "GET", base+"/api/services", "", http.StatusUnauthorized)
 	postForm(t, doc.TokenEndpoint, exchange, http.StatusBadRequest) // the code works once
+
+	// The local user may use every project, but without Hive nobody holds a role.
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer backend.Close()
+	me := tokens["access_token"].(string)
+	call(t, http.DefaultClient, me, "POST", base+"/api/admin/endpoints", `{"id":"ep_1","project_id":"prj_1","url":"`+backend.URL+`"}`, http.StatusCreated)
+	listen := freeAddr(t)
+	_, port, _ := net.SplitHostPort(listen)
+	for _, r := range []struct {
+		host, role string
+		want       int
+	}{{"any.test", "", http.StatusOK}, {"role.test", `,"required_role_id":"rl_ops"`, http.StatusForbidden}} {
+		call(t, http.DefaultClient, me, "POST", base+"/v1/routes", `{"route":{"project_id":"prj_1","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+
+			`,"match":{"host":"`+r.host+`"}},"upstream":{"service_endpoint":{"endpoint_id":"ep_1"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"`+r.role+`}}}`, http.StatusCreated)
+		if code, _ := get(t, listen, r.host, me); code != r.want {
+			t.Errorf("%s: %d, want %d", r.host, code, r.want)
+		}
+	}
 
 	// Services reach the daemon under its container name: keys only.
 	for path, want := range map[string]int{

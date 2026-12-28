@@ -562,7 +562,7 @@ connected. It uses the same contract as Flow and Hive:
 |-------|------|--------|
 | `database` | The registry database answers a query within 2s | `error` (`"ping failed"`; the detail is logged) |
 | `prober` | The last full poll of all services completed within 2 × poll interval + probe timeout (3 × poll interval when the probe timeout is 0), or the first poll is still within that window | `warning`: the poll loop is stalled |
-| `hive_directory` (only with `--hive-url`) | The last sync of Hive's team directory succeeded, and is less than 24 hours old | `warning`: the sync is failing, but the last copy still counts. `error`: no sync has succeeded yet, or the copy is stale (24 hours), so nobody has project access through Hive |
+| `hive_directory` (only with `--hive-url`) | The last sync of Hive's team directory succeeded, and is less than 24 hours old | `warning`: the sync is failing, but the last copy still counts (for the roles that routes require, only for 15 minutes). `error`: no sync has succeeded yet, or the copy is stale (24 hours), so nobody has project access through Hive |
 | `combine` (only with `--combine-url`) | The most recent call to Combine succeeded, or there was none yet (`"not called yet"`) | `warning`: the most recent call failed. Not an `error`: Combine only serves launched apps, and the result stays until the next call |
 
 Pylon syncs with Hive every 30 seconds. `/v1/health` is `503` from the start

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package hive keeps a copy of Hive's team directory, which says who belongs
-// to the team that owns a project.
+// to the team that owns a project, and which roles people hold.
 package hive
 
 import (
@@ -33,7 +33,11 @@ const (
 	maxBody        = 16 << 20
 	syncInterval   = 30 * time.Second
 	// staleAfter is how long the copy counts after Hive last confirmed it.
+	// It applies to project membership.
 	staleAfter = 24 * time.Hour
+	// roleStaleAfter is the same for roles. It is shorter, so that a revoked
+	// role doesn't outlive a long Hive outage, but survives a restart of Hive.
+	roleStaleAfter = 15 * time.Minute
 	// maxClockSkew is how far in the future the last check may lie, so that a
 	// stepped clock can't extend access.
 	maxClockSkew = time.Minute
@@ -57,12 +61,15 @@ type snapshot struct {
 	etag string
 	// projects maps a project ID to the effective members of its owning team.
 	projects map[string]map[member]bool
+	// userRoles maps a person's OIDC subject to the IDs of the roles they hold.
+	userRoles map[string]map[string]bool
 	// unknownKinds holds the member kinds this version doesn't know.
 	unknownKinds map[string]bool
 }
 
 // Directory is the synced copy of Hive's teams. It allows nobody until the
-// first successful sync, and again once the copy is stale.
+// first successful sync, and again once the copy is stale, which it is sooner
+// for roles than for projects.
 type Directory struct {
 	cfg Config
 	url string
@@ -79,7 +86,10 @@ type Directory struct {
 	loggedKinds map[string]bool
 }
 
-var _ domain.ProjectAccess = (*Directory)(nil)
+var (
+	_ domain.ProjectAccess = (*Directory)(nil)
+	_ domain.RoleAccess    = (*Directory)(nil)
+)
 
 // New validates cfg. Certificates are read for every sync, so rotated ones
 // are picked up and a missing one only fails that sync.
@@ -102,23 +112,37 @@ func (d *Directory) AllowsProject(c domain.Claims, projectID string) bool {
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.fresh() && d.snap.projects[projectID][member{kind, id}]
+	return d.fresh(staleAfter) && d.snap.projects[projectID][member{kind, id}]
 }
 
-// fresh reports whether there is a copy that still counts. The caller holds mu.
-func (d *Directory) fresh() bool {
+// HoldsRole implements domain.RoleAccess from the synced copy, without asking
+// Hive. Only people hold roles, and only the exact ID counts: a child role
+// doesn't stand for its parent.
+func (d *Directory) HoldsRole(_ context.Context, c domain.Claims, roleID string) bool {
+	kind, id, ok := c.TeamMember()
+	if !ok || kind != domain.MemberUser || roleID == "" {
+		return false
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.fresh(roleStaleAfter) && d.snap.userRoles[id][roleID]
+}
+
+// fresh reports whether there is a copy that Hive confirmed less than maxAge
+// ago. The caller holds mu.
+func (d *Directory) fresh(maxAge time.Duration) bool {
 	if d.snap == nil {
 		return false
 	}
 	age := d.now().Sub(d.checkedAt)
-	return age < staleAfter && age >= -maxClockSkew
+	return age < maxAge && age >= -maxClockSkew
 }
 
 // SyncStatus reports how the sync is doing, without contacting Hive.
 func (d *Directory) SyncStatus() domain.SyncStatus {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return domain.SyncStatus{LastSync: d.checkedAt, Fresh: d.fresh(), Failure: d.failure, Failures: d.failures}
+	return domain.SyncStatus{LastSync: d.checkedAt, Fresh: d.fresh(staleAfter), Failure: d.failure, Failures: d.failures}
 }
 
 // Run syncs until ctx is done.
@@ -134,7 +158,7 @@ func (d *Directory) Run(ctx context.Context) {
 			log.Info("Hive team sync recovered")
 			failing = false
 		case err != nil && (!failing || time.Since(lastWarn) >= warnEvery):
-			log.Warn("Hive team sync is failing; project access stops when the last copy is stale", "err", err, "stale_after", staleAfter)
+			log.Warn("Hive team sync is failing; role and project access stop when the last copy is stale", "err", err, "roles_stale_after", roleStaleAfter, "stale_after", staleAfter)
 			failing, lastWarn = true, time.Now()
 		}
 		select {
@@ -275,7 +299,7 @@ func parse(body []byte) (*snapshot, error) {
 	if doc.TeamCount == nil && len(doc.GetTeams()) == 0 && !hasTeams(body) {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
-	s := &snapshot{etag: doc.GetEtag(), projects: map[string]map[member]bool{}, unknownKinds: map[string]bool{}}
+	s := &snapshot{etag: doc.GetEtag(), projects: map[string]map[member]bool{}, userRoles: map[string]map[string]bool{}, unknownKinds: map[string]bool{}}
 	for i, t := range doc.GetTeams() {
 		members := make(map[member]bool, len(t.GetMembers()))
 		for j, m := range t.GetMembers() {
@@ -287,6 +311,18 @@ func parse(body []byte) (*snapshot, error) {
 				return nil, fmt.Errorf("malformed hive response: teams[%d].members[%d]: missing principal", i, j)
 			}
 			members[member{m.GetKind(), m.GetPrincipal()}] = true
+			if m.GetKind() != domain.MemberUser {
+				continue // only people hold roles
+			}
+			for k, role := range m.GetRoleIds() {
+				if role == "" {
+					return nil, fmt.Errorf("malformed hive response: teams[%d].members[%d].role_ids[%d]: empty", i, j, k)
+				}
+				if s.userRoles[m.GetPrincipal()] == nil {
+					s.userRoles[m.GetPrincipal()] = map[string]bool{}
+				}
+				s.userRoles[m.GetPrincipal()][role] = true
+			}
 		}
 		for j, p := range t.GetProjects() {
 			id := p.GetId()

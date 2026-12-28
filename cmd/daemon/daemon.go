@@ -1154,9 +1154,13 @@ func run(opts runOptions) error {
 		Certificates:   routes.CertDir(opts.routeCertDir),
 		ChallengeAddrs: challenges,
 
-		// No Roles: Hive can't say yet which roles a person holds, so nobody
-		// passes a route that requires one.
 		EndpointsChanged: admin.EndpointsChanged,
+	}
+	// Without Hive, Roles stays nil: nobody passes a route that requires one,
+	// also not the --local-auth user.
+	teams, _ := projects.(*hive.Directory)
+	if teams != nil {
+		routeConfig.Roles = teams
 	}
 	if issuer != nil {
 		routeConfig.Issued = issuer
@@ -1232,7 +1236,7 @@ func run(opts runOptions) error {
 		}
 		go follower.Run(daemonCtx)
 	}
-	if teams, ok := projects.(*hive.Directory); ok {
+	if teams != nil {
 		serverConfig.Teams = teams
 		metrics.ObserveTeamSync(teams)
 	}
