@@ -43,6 +43,21 @@ func NewHTTPClientWithCACert(timeout time.Duration, caCertPath string) (*http.Cl
 	return client, nil
 }
 
+// LoadCACertPool returns a pool of only the PEM certificates in caCertPath. It
+// never holds the system roots, so no public CA can vouch for what the pool
+// verifies.
+func LoadCACertPool(caCertPath string) (*x509.CertPool, error) {
+	pemBytes, err := os.ReadFile(caCertPath)
+	if err != nil {
+		return nil, fmt.Errorf("read CA cert %q: %w", caCertPath, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, fmt.Errorf("no valid PEM certificates found in %q", caCertPath)
+	}
+	return pool, nil
+}
+
 // NewMTLSClient is NewHTTPClientWithCACert for a server that wants a client
 // certificate. It reads the certificate for every new connection, so that a
 // renewed one is picked up.

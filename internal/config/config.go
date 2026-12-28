@@ -138,6 +138,7 @@ var defaults = map[string]any{
 	"app-origin-domain":         "",
 	"games-domain":              "", // deprecated alias of app-origin-domain
 	"route-private-addrs":       "",
+	"route-upstream-ca-cert":    "",
 	"hive-url":                  "",
 	"hive-cert":                 "",
 	"hive-key":                  "",

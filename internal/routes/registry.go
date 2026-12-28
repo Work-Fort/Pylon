@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -93,6 +94,9 @@ type Config struct {
 	// Issued has the certificates of all other https and tls terminate routes.
 	// Nil leaves them pending.
 	Issued IssuedCertificates
+	// InternalUpstreamCAs verify the services of routes with tls_ca_source
+	// internal, and nothing else. Nil refuses such routes, and fails stored ones.
+	InternalUpstreamCAs *x509.CertPool
 	// ChallengeAddrs are the addresses, as ip:port, where Pylon always answers
 	// the tls-alpn-01 challenges of CAs, whether a route listens there or not.
 	ChallengeAddrs []string
@@ -102,7 +106,8 @@ type Config struct {
 // do nothing.
 type Caller struct {
 	// Operator may manage the routes and endpoints of every project. Only
-	// operators manage tcp, udp and tls routes and open new listeners.
+	// operators manage tcp, udp and tls routes and those that pin the TLS
+	// identity of their service, and open new listeners.
 	Operator bool
 	// Project reports whether the caller may manage a project's routes and
 	// list its endpoints. Nil means none.
@@ -134,6 +139,7 @@ func New(cfg Config) *Registry {
 		cfg.Tickets.projects = cfg.Projects
 	}
 	p := newPlane(cfg.Validator, cfg.Projects, cfg.Roles, cfg.Bundles, cfg.Tickets)
+	p.internalUpstreamCAs = cfg.InternalUpstreamCAs
 	if cfg.Issued != nil {
 		p.challenge, p.challengeAddrs = cfg.Issued.Challenge, cfg.ChallengeAddrs
 	}
@@ -322,6 +328,9 @@ func (g *Registry) Update(ctx context.Context, id string, in *pylonv1.Route, bas
 	if err := protocolAllowed(cur, c); err != nil {
 		return nil, err
 	}
+	if err := pinAllowed(cur, nil, c); err != nil {
+		return nil, err
+	}
 	if baseRevision != cur.GetRevision() {
 		return nil, &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("The route is at revision %d.", cur.GetRevision()), Field: "base_revision"}
 	}
@@ -366,6 +375,9 @@ func (g *Registry) Delete(ctx context.Context, id string, c Caller) error {
 		return err
 	}
 	if err := protocolAllowed(cur, c); err != nil {
+		return err
+	}
+	if err := pinAllowed(cur, nil, c); err != nil {
 		return err
 	}
 	err = g.store.DeleteRoute(ctx, id)
@@ -451,6 +463,9 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	if err := protocolAllowed(r, c); err != nil {
 		return err
 	}
+	if err := pinAllowed(cur, r, c); err != nil {
+		return err
+	}
 	if err := g.checkCeremony(ctx, r); err != nil {
 		return err
 	}
@@ -496,8 +511,12 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 
 // checkOthers checks r against the other stored routes: that its listener is
 // open, unless the caller may open one, and that it can share it and its host.
-// It also checks that the route may forward the Authorization header.
+// It also checks that the route may forward the Authorization header, and that
+// Pylon has the CAs it asks for.
 func (g *Registry) checkOthers(ctx context.Context, r *pylonv1.Route, c Caller) error {
+	if err := g.plane.checkInternalCA(r); err != nil {
+		return err
+	}
 	if err := g.checkForwarding(ctx, r); err != nil {
 		return err
 	}
@@ -617,6 +636,16 @@ func (g *Registry) reload(ctx context.Context) error {
 			t.cert = cert
 		}
 		if rerr := ReservedConflict(r, g.reserved); rerr != nil {
+			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
+			continue
+		}
+		// Pylon may have lost its internal CAs since the route was stored. A hop
+		// without tls, or with other CAs, is never used instead.
+		rerr := validateUpstreamTLS(r)
+		if rerr == nil {
+			rerr = g.plane.checkInternalCA(r)
+		}
+		if rerr != nil {
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: rerr.Message}
 			continue
 		}

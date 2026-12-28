@@ -189,6 +189,36 @@ curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/v1/routes/$RO
 
 Status codes and the exact headers are in `docs/http-status-codes.md`.
 
+### Routes that pin the service's TLS identity (`operator`)
+
+Two fields of `upstream.service_endpoint` in `/v1/routes` say which certificate Pylon accepts from the service. They need
+an explicit `protocol`: `ROUTE_PROTOCOL_HTTPS` behind HTTP and HTTPS routes, `ROUTE_PROTOCOL_TLS` behind TCP and TLS
+routes, and never `passthrough` (`422` otherwise).
+
+- `tls_server_name`: the name the certificate must have, such as `ledger-7f3a.upstream.example`. Use one that only this
+  installation of the service has.
+- `tls_ca_source`: `UPSTREAM_CA_SOURCE_INTERNAL` trusts only the CAs in `--route-upstream-ca-cert`, and needs a
+  `tls_server_name`. The certificate must have that exact DNS name, not a wildcard.
+
+```json
+"service_endpoint": {"endpoint_id": "ep_ledger", "protocol": "ROUTE_PROTOCOL_HTTPS",
+  "tls_server_name": "ledger-7f3a.upstream.example", "tls_ca_source": "UPSTREAM_CA_SOURCE_INTERNAL"}
+```
+
+Only operators create, change, disable or delete a route with a `tls_server_name` or the internal CAs (`403` for the
+project's members), and only a `super_admin` if it has `open` access. An update replaces the whole upstream, so leaving
+the fields out removes them. Moving the endpoint keeps them: the service at the new address must prove the same name.
+
+An older Pylon ignores both fields, so read the route back before sending traffic to it:
+
+```sh
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/v1/routes/$ROUTE_ID \
+  | jq '.route.upstream.service_endpoint | {tls_server_name, tls_ca_source}'
+```
+
+A route that is `failed` because Pylon has no internal CAs needs `--route-upstream-ca-cert` and a restart. With `502`,
+the log says why the certificate was refused.
+
 ## 4. Fort theme
 
 An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interprets it.

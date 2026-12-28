@@ -312,6 +312,39 @@ endpoint's certificate, stay the same.
 An older Pylon ignores both fields. Before sending traffic, check that
 `GET /v1/routes/{id}` returns them; a field that is `false` is left out.
 
+### Pinning the service's TLS identity
+
+Where Pylon opens TLS to the service, two fields of `service_endpoint` say which
+certificate it accepts. They belong to the route, so moving the endpoint
+(`PATCH /v1/endpoints/{id}`) never changes them.
+
+- `tls_server_name`: the DNS name that the certificate must have. Pylon also sends it as
+  the SNI name. Without it, the name is the host in the endpoint's address.
+- `tls_ca_source`: `UPSTREAM_CA_SOURCE_INTERNAL` trusts only the CAs in
+  `--route-upstream-ca-cert`, and needs a `tls_server_name`. The certificate must then have
+  that exact name as a DNS name: a wildcard that matches it isn't enough. Unset and
+  `UPSTREAM_CA_SOURCE_SYSTEM` trust only the system's CAs.
+
+| Status | `RouteError` code | When creating, changing, enabling or deleting the route |
+|--------|-------------------|---------|
+| 422 | `invalid_route` | `tls_ca_source` is unknown, or `INTERNAL` without a `tls_server_name` |
+| 422 | `invalid_route` | Either field is set, `SYSTEM` included, but Pylon doesn't open TLS to the service: `service_endpoint.protocol` must be `https` behind `http` and `https` listeners, and `tls` behind `tcp` and `tls` ones. Never with `tls_mode` `passthrough` |
+| 422 | `invalid_route` | `tls_server_name` isn't a lowercase host name with at least two labels, or is an IP address, or has a wildcard, underscore, port or trailing dot |
+| 422 | `invalid_route` | `INTERNAL`, but Pylon runs without `--route-upstream-ca-cert` |
+| 403 | `forbidden` | The caller isn't an operator, and the stored or the new route has a `tls_server_name` or `INTERNAL`. Every update counts, also one that only renames or disables the route, and so does deleting it. A caller who may not see the route gets `404` |
+| 403 | `open_access_denied` | The caller isn't a super admin, and the stored or the new route also has `open` access |
+
+A certificate that doesn't pass gets `502` on `http` and `https` routes, and closes the
+connection on `tcp` and `tls` ones. Pylon never tries other CAs or plain text. If it
+restarts without `--route-upstream-ca-cert`, routes with `INTERNAL` become `failed` and
+aren't served. Pinned `http` and `https` routes connect directly to the endpoint, whatever
+`HTTPS_PROXY` says, and share no connections with other routes. When the endpoint moves,
+connections to the old address close once their requests are done.
+
+An older Pylon ignores both fields and checks less than you asked for. Before sending
+traffic, check that `GET /v1/routes/{id}` returns them from every Pylon that serves the
+route; unset fields are left out.
+
 ## Opening apps on ticket routes: browser → Pylon
 
 A route with access mode `ticket` has its own origin, `https://<label>.<domain>`,

@@ -222,13 +222,19 @@ func newCA(t *testing.T) testCA {
 
 func (ca testCA) issue(t *testing.T, usage x509.ExtKeyUsage, sans ...string) (certPEM, keyPEM []byte) {
 	t.Helper()
+	return ca.issueTo(t, "", usage, sans...)
+}
+
+// issueTo is issue with a common name.
+func (ca testCA) issueTo(t *testing.T, commonName string, usage x509.ExtKeyUsage, sans ...string) (certPEM, keyPEM []byte) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		NotBefore:    time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: commonName},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		DNSNames: sans, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 	}

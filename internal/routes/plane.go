@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	stdlog "log"
@@ -39,6 +40,10 @@ type running struct {
 	live   *live    // http routes
 	served served   // http routes
 	conns  *connSet // tcp, tls and udp routes
+	// upstreamTLS is set on routes that pin the TLS identity of their service,
+	// and transport on the http routes among them.
+	upstreamTLS *tls.Config
+	transport   *http.Transport
 }
 
 // retire stops the route: raw socket connections close at once, HTTP
@@ -46,7 +51,16 @@ type running struct {
 func (r *running) retire(p *plane) {
 	if r.live != nil {
 		r.live.retire()
-		p.drain(r.live.drain)
+		if r.transport != nil {
+			r.transport.CloseIdleConnections()
+		}
+		p.drain(func(ctx context.Context) {
+			r.live.drain(ctx)
+			if r.transport != nil {
+				// Those of the requests that were still in progress.
+				r.transport.CloseIdleConnections()
+			}
+		})
 	}
 	if r.conns != nil {
 		r.conns.retire()
@@ -138,6 +152,9 @@ type plane struct {
 	// challengeAddrs also without one.
 	challenge      challengeSource
 	challengeAddrs []string
+	// internalUpstreamCAs verify the services of routes with tls_ca_source
+	// internal, and nothing else. Nil: no such route is served.
+	internalUpstreamCAs *x509.CertPool
 
 	mu        sync.Mutex
 	listeners map[string]routeListener // "kind/address:port"
@@ -287,12 +304,15 @@ func (p *plane) apply(targets []target) map[string]string {
 }
 
 func (p *plane) newRunning(t target) *running {
-	run := &running{target: t}
+	run := &running{target: t, upstreamTLS: p.upstreamTLS(t.route)}
 	if !isHTTP(t.route.GetListener().GetProtocol()) {
 		run.conns = newConnSet(t.networks)
 		return run
 	}
-	l, h := newLive(), p.routeHandler(t)
+	if run.upstreamTLS != nil {
+		run.transport = pinnedTransport(run.upstreamTLS)
+	}
+	l, h := newLive(), p.routeHandler(t, run.transport)
 	run.live = l
 	run.served = served{route: t.route, cert: t.cert, handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) { l.serve(h, w, r) })}
@@ -483,7 +503,9 @@ func proxyURL(t target) *url.URL {
 	return &u
 }
 
-func (p *plane) routeHandler(t target) http.Handler {
+// routeHandler serves t. Requests to its service go through pinned, or through
+// http.DefaultTransport if that is nil.
+func (p *plane) routeHandler(t target, pinned *http.Transport) http.Handler {
 	var next http.Handler
 	switch {
 	case t.unavailable:
@@ -496,7 +518,7 @@ func (p *plane) routeHandler(t target) http.Handler {
 		if t.route.GetUpstream().GetServiceEndpoint().GetPreserveHost() {
 			host = p.authority(t.route)
 		}
-		next = &httputil.ReverseProxy{
+		proxy := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(u)
 				dropClientHeaders(pr.Out.Header)
@@ -518,6 +540,10 @@ func (p *plane) routeHandler(t target) http.Handler {
 				http.Error(w, "upstream unreachable", http.StatusBadGateway)
 			},
 		}
+		if pinned != nil {
+			proxy.Transport = pinned
+		}
+		next = proxy
 		if forwards {
 			next = oneAuthorization(next)
 		}
