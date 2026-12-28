@@ -14,16 +14,23 @@ import (
 // UpdateNotices are the notices about new releases and security problems.
 type UpdateNotices interface {
 	Get(ctx context.Context) (domain.UpdateNotices, error)
-	// SetEnabled returns the notices after the change. Once it has turned them
-	// off, no check is running or will start.
-	SetEnabled(ctx context.Context, enabled bool) (domain.UpdateNotices, error)
+	// Destination returns the configured feed, which doesn't change while Pylon
+	// runs.
+	Destination() domain.Destination
+	// Patch returns the notices after the change. For an invalid request it
+	// returns domain.ErrDestinationRevision, and for a stale revision
+	// domain.ErrDestinationChanged. Neither changes or sends anything. Once it has
+	// turned the notices off, no check is running or will start.
+	Patch(ctx context.Context, enabled *bool, expectedRevision *string) (domain.UpdateNotices, error)
 }
 
-func protoUpdateNotices(n domain.UpdateNotices) *pylonv1.UpdateNoticeSettings {
+func protoUpdateNotices(n domain.UpdateNotices, d domain.Destination) *pylonv1.UpdateNoticeSettings {
 	out := &pylonv1.UpdateNoticeSettings{
 		UpdateNoticesEnabled:   n.Enabled,
 		LatestAvailableVersion: optional(n.LatestVersion),
 		SecurityAdvisoryUrl:    optional(n.AdvisoryURL),
+		DestinationOrigin:      d.Origin,
+		DestinationRevision:    d.Revision,
 	}
 	if !n.CheckedAt.IsZero() {
 		out.LastCheckedAt = timestamppb.New(n.CheckedAt)
@@ -37,7 +44,7 @@ func (a *Admin) getUpdateNotices(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeProto(w, http.StatusOK, &pylonv1.GetUpdateNoticesResponse{Settings: protoUpdateNotices(n)})
+	writeProto(w, http.StatusOK, &pylonv1.GetUpdateNoticesResponse{Settings: protoUpdateNotices(n, a.UpdateNotices.Destination())})
 }
 
 func (a *Admin) patchUpdateNotices(w http.ResponseWriter, r *http.Request) {
@@ -45,16 +52,10 @@ func (a *Admin) patchUpdateNotices(w http.ResponseWriter, r *http.Request) {
 	if !readAdminProto(w, r, &in) {
 		return
 	}
-	var n domain.UpdateNotices
-	var err error
-	if in.UpdateNoticesEnabled == nil {
-		n, err = a.UpdateNotices.Get(r.Context())
-	} else {
-		n, err = a.UpdateNotices.SetEnabled(r.Context(), in.GetUpdateNoticesEnabled())
-	}
+	n, err := a.UpdateNotices.Patch(r.Context(), in.UpdateNoticesEnabled, in.ExpectedDestinationRevision)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
-	writeProto(w, http.StatusOK, &pylonv1.PatchUpdateNoticesResponse{Settings: protoUpdateNotices(n)})
+	writeProto(w, http.StatusOK, &pylonv1.PatchUpdateNoticesResponse{Settings: protoUpdateNotices(n, a.UpdateNotices.Destination())})
 }

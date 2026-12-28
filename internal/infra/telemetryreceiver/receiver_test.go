@@ -48,17 +48,18 @@ func TestSend(t *testing.T) {
 	if err := r.Send(t.Context(), []byte(report)); err != nil {
 		t.Error(err)
 	}
-	for _, status = range []int{http.StatusTemporaryRedirect, http.StatusBadRequest, http.StatusBadGateway} {
+	for _, status = range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
+		http.StatusBadRequest, http.StatusBadGateway} {
 		if err := r.Send(t.Context(), []byte(report)); failure.Class(err) != failure.Status(status) {
 			t.Errorf("status %d: %v", status, err)
 		}
 	}
-	if requests != 4 {
-		t.Errorf("%d requests, want 4: a redirect was followed", requests)
+	if requests != 8 {
+		t.Errorf("%d requests, want 8: a redirect was followed", requests)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := r.Send(ctx, []byte(report)); !errors.Is(err, context.Canceled) || requests != 4 {
+	if err := r.Send(ctx, []byte(report)); !errors.Is(err, context.Canceled) || requests != 8 {
 		t.Errorf("canceled: %v", err)
 	}
 }

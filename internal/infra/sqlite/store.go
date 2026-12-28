@@ -73,6 +73,12 @@ CREATE TABLE IF NOT EXISTS telemetry (
 	last_sent_report   TEXT NOT NULL DEFAULT '', -- the body, byte for byte
 	receiver_url       TEXT NOT NULL DEFAULT ''  -- the only address the consent is for; see upgrade
 );
+-- The configured destinations of the two features above, on or off. No row: none is configured.
+CREATE TABLE IF NOT EXISTS destinations (
+	feature  TEXT PRIMARY KEY CHECK (feature IN ('telemetry', 'update_notices')),
+	url      TEXT NOT NULL CHECK (url <> ''),
+	revision TEXT NOT NULL CHECK (revision <> '') -- random, and new whenever url changes
+);
 CREATE TABLE IF NOT EXISTS policy_grants (
 	id             TEXT PRIMARY KEY,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),

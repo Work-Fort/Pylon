@@ -3,10 +3,12 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/daemon"
@@ -46,7 +48,7 @@ func newTelemetryFixture(t *testing.T) (adminFixture, *countingAgents) {
 	}
 	registry, agents := daemon.NewRegistry(&fakeProber{}, nil), &countingAgents{}
 	tel := telemetry.New(telemetry.Config{Store: store, Services: registry.Services, Agents: agents, Version: "v1.0.0",
-		Sender: noReceiver{}, ReceiverURL: "https://telemetry.example.com/v1/reports"})
+		Sender: noReceiver{}, ReceiverURL: "https://Telemetry.example.com:8443/v1/reports?key=secret"})
 	if err := tel.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -86,21 +88,31 @@ func TestTelemetry_ReadAndPatch(t *testing.T) {
 		t.Helper()
 		return f.call(t, "op", method, telemetryPath, body, http.StatusOK)["settings"].(map[string]any)
 	}
-	refuse := func(bodies ...string) {
+	off := call("GET", "")
+	revision, _ := off["destination_revision"].(string)
+	// REV in a body is the current revision.
+	fill := func(body string) string { return strings.ReplaceAll(body, "REV", revision) }
+	refuse := func(status int, bodies ...string) {
 		t.Helper()
 		for _, body := range bodies {
-			if got := f.call(t, "op", "PATCH", telemetryPath, body, http.StatusBadRequest); got["error"] == nil {
+			if got := f.call(t, "op", "PATCH", telemetryPath, fill(body), status); got["error"] == nil {
 				t.Errorf("PATCH %s: %v, want an AdminError", body, got)
 			}
 		}
 	}
-	off := call("GET", "")
 	preview := off["preview"].(map[string]any)
-	if len(off) != 3 || off["preview_is_example"] != true || off["available_consent_version"] != 1.0 || preview["install_id"] != nil {
+	if len(off) != 5 || revision == "" || off["destination_origin"] != "https://telemetry.example.com:8443" || off["preview_is_example"] != true || off["available_consent_version"] != 1.0 || preview["install_id"] != nil {
 		t.Errorf("off: %v", off)
 	}
-	refuse("", "[]", `{"enabled":"yes"}`, `{"enabled":true}`, `{"enabled":true,"consent_version":0}`, `{"enabled":true,"consent_version":2}`,
-		`{"enabled":false,"consent_version":1}`, `{"consent_version":1}`, `{"consent_version":0}`, `{"enabled":true,"consent_version":1,"install_id":"x"}`)
+	refuse(http.StatusBadRequest, "", "[]", `{"enabled":"yes"}`, `{"enabled":true,"expected_destination_revision":"REV"}`,
+		`{"enabled":true,"consent_version":0,"expected_destination_revision":"REV"}`, `{"enabled":true,"consent_version":2,"expected_destination_revision":"REV"}`,
+		`{"enabled":false,"consent_version":1}`, `{"consent_version":1}`, `{"consent_version":0}`,
+		`{"enabled":true,"consent_version":1,"expected_destination_revision":"REV","install_id":"x"}`,
+		`{"enabled":true,"consent_version":1}`, `{"enabled":true,"consent_version":1,"expected_destination_revision":""}`,
+		`{"enabled":true,"consent_version":1,"expected_destination_revision":null}`,
+		`{"enabled":true,"consent_version":2,"expected_destination_revision":"stale"}`,
+		`{"enabled":false,"expected_destination_revision":"REV"}`, `{"expected_destination_revision":"REV"}`)
+	refuse(http.StatusConflict, `{"enabled":true,"consent_version":1,"expected_destination_revision":"stale"}`)
 	for _, body := range []string{"{}", `{"enabled":false}`} {
 		if got := call("PATCH", body); !reflect.DeepEqual(got, off) {
 			t.Errorf("PATCH %s while off = %v", body, got)
@@ -110,14 +122,26 @@ func TestTelemetry_ReadAndPatch(t *testing.T) {
 		t.Fatal("asked a service while off")
 	}
 
-	on := call("PATCH", `{"enabled":true,"consent_version":1}`)
+	const agree = `{"enabled":true,"consent_version":1,"expected_destination_revision":"REV"}`
+	on := call("PATCH", fill(agree))
 	preview = on["preview"].(map[string]any)
 	if on["enabled"] != true || on["consent_version"] != 1.0 || on["consented_at"] == nil || on["preview_is_example"] != nil || on["last_sent_at"] != nil ||
 		preview["install_id"] == nil || preview["pylon_version"] != "v1.0.0" || preview["configured_agents"] != "SMALL_COUNT_BUCKET_ONE_TO_FIVE" || preview["chat_people_sending"] != nil {
 		t.Errorf("on: %v", on)
 	}
-	refuse(`{"enabled":true}`, `{"enabled":true,"consent_version":2}`, `{"enabled":false,"consent_version":1}`)
-	if got := call("PATCH", `{"enabled":true,"consent_version":1}`); !reflect.DeepEqual(got, on) {
+	for _, report := range []string{"preview", "last_sent_report"} {
+		r, _ := on[report].(map[string]any)
+		if r["destination_origin"] != nil || r["destination_revision"] != nil {
+			t.Errorf("%s names the destination: %v", report, r)
+		}
+	}
+	if raw, err := json.Marshal(on); err != nil || strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "/v1/reports") {
+		t.Errorf("the settings have more than the origin: %s, %v", raw, err)
+	}
+	refuse(http.StatusBadRequest, `{"enabled":true}`, `{"enabled":true,"consent_version":2,"expected_destination_revision":"REV"}`, `{"enabled":false,"consent_version":1}`,
+		`{"enabled":true,"consent_version":1}`)
+	refuse(http.StatusConflict, `{"enabled":true,"consent_version":1,"expected_destination_revision":"stale"}`)
+	if got := call("PATCH", fill(agree)); !reflect.DeepEqual(got, on) {
 		t.Errorf("agreeing again: %v, want %v", got, on)
 	}
 	if got := call("PATCH", `{"enabled":false}`); !reflect.DeepEqual(got, off) {

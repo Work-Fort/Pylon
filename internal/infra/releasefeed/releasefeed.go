@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -46,12 +45,9 @@ var _ domain.ReleaseFeed = (*Feed)(nil)
 
 // New returns the feed at rawURL, which must be https. It sends nothing.
 func New(rawURL string) (*Feed, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return nil, errors.New("must be an absolute https URL")
-	}
-	if u.User != nil {
-		return nil, errors.New("must not contain credentials")
+	origin, err := domain.ParseHTTPSOrigin(rawURL)
+	if err != nil {
+		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DisableKeepAlives = true // no connection is left between checks
@@ -59,18 +55,22 @@ func New(rawURL string) (*Feed, error) {
 	return &Feed{url: rawURL, client: &http.Client{
 		Timeout:       timeout,
 		Transport:     tr,
-		CheckRedirect: checkRedirect,
+		CheckRedirect: checkRedirect(origin),
 	}}, nil
 }
 
-func checkRedirect(req *http.Request, via []*http.Request) error {
-	if req.URL.Scheme != "https" {
-		return errors.New("refused a redirect to an address that isn't https")
+// checkRedirect follows only to origin, which is what an operator saw before
+// turning the notices on.
+func checkRedirect(origin string) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if to, err := domain.HTTPSOrigin(req.URL); err != nil || to != origin {
+			return errors.New("refused a redirect to another origin or with credentials")
+		}
+		if len(via) > maxFeedRedirects {
+			return errors.New("too many redirects")
+		}
+		return nil
 	}
-	if len(via) > maxFeedRedirects {
-		return errors.New("too many redirects")
-	}
-	return nil
 }
 
 // Releases reads the feed. The request has only the headers that Go gives

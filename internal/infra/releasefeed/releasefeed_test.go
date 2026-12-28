@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,16 +82,83 @@ func TestBadAnswers(t *testing.T) {
 	}
 }
 
-func TestFollowsHTTPSRedirect(t *testing.T) {
+func TestFollowsRedirectsToTheSameOrigin(t *testing.T) {
+	var host string
 	f := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/moved" {
-			http.Redirect(w, r, "/moved", http.StatusFound)
-			return
+		switch r.URL.Path {
+		case "/feed.json":
+			http.Redirect(w, r, "/moved?x=1", http.StatusFound)
+		case "/moved":
+			http.Redirect(w, r, "HTTPS://"+host+"/again", http.StatusPermanentRedirect)
+		default:
+			w.Write([]byte(`{"latest_version":"v1.0.0"}`))
 		}
-		w.Write([]byte(`{"latest_version":"v1.0.0"}`))
 	})
+	host = strings.TrimPrefix(f.url, "https://")
+	host, _, _ = strings.Cut(host, "/")
 	if rel, err := f.Releases(t.Context()); err != nil || rel.LatestVersion != "v1.0.0" {
 		t.Errorf("got %+v, %v", rel, err)
+	}
+}
+
+func TestRefusesRedirectsElsewhere(t *testing.T) {
+	var reached atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.Write([]byte(`{"latest_version":"v6.6.6"}`))
+	}))
+	defer other.Close()
+	var asked atomic.Int32
+	for name, target := range map[string]func(self string) string{
+		"other port": func(string) string { return other.URL + "/feed.json" },
+		// The test server has a certificate for both of its names.
+		"other host":  func(self string) string { return strings.Replace(self, "127.0.0.1", "example.com", 1) },
+		"credentials": func(self string) string { return strings.Replace(self, "https://", "https://u:p@", 1) },
+		"http":        func(self string) string { return strings.Replace(self, "https://", "http://", 1) },
+	} {
+		asked.Store(0)
+		var f *Feed
+		f = serve(t, func(w http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
+			if r.URL.Path == "/feed.json" {
+				http.Redirect(w, r, target(strings.TrimSuffix(f.url, "/feed.json"))+"/moved", http.StatusFound)
+				return
+			}
+			w.Write([]byte(`{"latest_version":"v6.6.6"}`))
+		})
+		if rel, err := f.Releases(t.Context()); err == nil || !strings.Contains(err.Error(), "refused a redirect") || asked.Load() != 1 {
+			t.Errorf("%s: got %+v, %v after %d requests", name, rel, err, asked.Load())
+		}
+	}
+	if reached.Load() != 0 {
+		t.Errorf("%d requests to another origin", reached.Load())
+	}
+}
+
+func TestRedirectOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		feed, to string
+		ok       bool
+	}{
+		{"https://example.com/feed", "https://example.com:443/x", true},
+		{"https://EXAMPLE.com:443/feed", "https://example.com/x?y=1", true},
+		{"https://example.com:8443/feed", "https://Example.com:8443/", true},
+		{"https://example.com:8443/feed", "https://example.com/", false},
+		{"https://example.com/feed", "https://example.com:8443/", false},
+		{"https://example.com/feed", "https://example.com.evil.example/", false},
+		{"https://example.com/feed", "https://www.example.com/", false},
+		{"https://example.com/feed", "http://example.com:443/", false},
+		{"https://example.com/feed", "https://example.com@evil.example/", false},
+		{"https://example.com/feed", "https://user@example.com/", false},
+	} {
+		f, err := New(tc.feed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, tc.to, nil)
+		if err := f.client.CheckRedirect(req, make([]*http.Request, 1)); (err == nil) != tc.ok {
+			t.Errorf("%s to %s: %v, want allowed = %v", tc.feed, tc.to, err, tc.ok)
+		}
 	}
 }
 

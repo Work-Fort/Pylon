@@ -600,11 +600,13 @@ the notices off and forgets what the last check found. The notices are on only f
 URL that was configured when an operator turned them on: if Pylon starts with another
 one, it does the same, and an operator has to turn them on again. That is also so if
 the old URL comes back, and once after the upgrade from v0.54.0 or older, which didn't
-store the URL. A feed that can't be reached changes nothing.
+store the URL. A feed that can't be reached changes nothing. See also
+[Destination](#destination).
 
 | Field | Meaning |
 |-------|---------|
-| `update_notices_enabled` | Missing: off. The only field that `PATCH` takes; `{}` changes nothing |
+| `update_notices_enabled` | Missing: off. `PATCH` takes only this and, to turn the notices on, `expected_destination_revision`; `{}` changes nothing |
+| `destination_origin`, `destination_revision` | The feed that is configured; see [Destination](#destination) |
 | `last_checked_at` | When the last check completed. Missing: never by this version of Pylon |
 | `latest_available_version` | Newest published version, whether or not it is newer than this one |
 | `security_advisory_url` | `https` URL of an advisory that affects this version of Pylon. Missing: the last check found none. Always missing in development builds, whose version can't be compared |
@@ -617,8 +619,9 @@ what the last one found. While they are off, Pylon sends nothing, not even a DNS
 lookup. The flag is empty by default, and then Pylon never checks.
 
 A check is a plain `GET` that says nothing about the fort or its version; Pylon
-compares versions itself. The feed must be `https`, also after redirects, and at most
-1 MiB:
+compares versions itself. Pylon follows up to 5 redirects, but only within
+`destination_origin`: a redirect to another scheme, host or port, or with credentials,
+is a failed check. The feed must be at most 1 MiB:
 
 ```json
 {
@@ -635,6 +638,37 @@ are most important first, and Pylon shows the first that affects its version. Wi
 `fixed_in`, every later one. Pylon skips an advisory whose `url` isn't `https` or whose
 versions aren't semantic versions, and ignores unknown keys.
 
+### Destination
+
+Update notices and usage telemetry are each turned on for one destination, which the
+flags `--release-feed-url` and `--telemetry-url` configure. Both settings show it:
+
+| Field | Meaning |
+|-------|---------|
+| `destination_origin` | `https://host` or `https://host:port`, with a lowercase host and without the default port 443. Never the path, query string or credentials of the URL |
+| `destination_revision` | Opaque and random. Stands for the whole URL and for the time it was configured |
+
+Pylon compares the whole URL at its start, also the path and query string. With the
+same one, it keeps the revision and the opt-in, also if the destination can't be
+reached. With another one, or without one, it turns the feature off, and the next URL
+gets a new revision. That is also so if an earlier URL comes back. The two features
+have separate revisions.
+
+To turn a feature on, `PATCH` must repeat the revision that the operator saw, as
+`expected_destination_revision`:
+
+| `PATCH` | Answer |
+|---------|--------|
+| Turns on (also if it is on already), with the current revision | `200` |
+| Turns on, without a revision or with an empty one, as clients do that don't know the field | `400` |
+| Turns on, with another revision | `409`: the destination changed since the settings were loaded |
+| Turns off, or `{}`, without a revision | `200`, also from a page that is out of date |
+| Turns off or changes nothing, with a revision, even an empty one | `400` |
+
+`400` and `409` change nothing and send nothing. A request that is invalid and also has
+an old revision gets `400`. After a `409`, load the settings again, show the new origin,
+and wait for the operator to confirm it; never retry by itself.
+
 ### Usage telemetry
 
 `GET` and `PATCH /api/admin/telemetry` (`workfort.pylon.v1`, `telemetry.proto`) are for
@@ -646,17 +680,20 @@ install ID, the consent and what was last sent. The consent is only for the URL 
 configured when an operator gave it: if Pylon starts with another one, it does the same,
 and sends nothing until an operator agrees again. That is also so if the old URL comes
 back, and once after the upgrade from v0.54.0, which didn't store the URL. A receiver
-that can't be reached changes nothing.
+that can't be reached changes nothing. The settings show the receiver's
+`destination_origin` and `destination_revision`, which are never in a report; see
+[Destination](#destination).
 
 | `PATCH` body | Effect |
 |--------------|--------|
-| `{"enabled": true, "consent_version": N}` while off | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
+| `{"enabled": true, "consent_version": N, "expected_destination_revision": "..."}` while off | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
 | the same while on | Nothing if `N` is the stored version. If it is a newer `available_consent_version`: keeps `install_id`, sets a new `consented_at` and discards a report that waits for another try |
 | `{"enabled": false}` | Turns telemetry off, and deletes the install ID, the consent and what was last sent |
 | `{}` | Nothing |
 
 Anything else is refused with `400` and changes nothing: `enabled: true` with a missing,
-zero or other `consent_version`, and a `consent_version` without `enabled: true`.
+zero or other `consent_version`, and a `consent_version` without `enabled: true`. The
+revision is refused with `400` or `409` as in [Destination](#destination).
 
 While telemetry is off, Pylon asks no other service, sends nothing, not even a DNS
 lookup, and `preview` is a made-up example (`preview_is_example`). While it is on,
@@ -784,8 +821,8 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
 | `GET /api/admin/settings` | 200 `Settings` |
 | `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
-| `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; 404 without `--release-feed-url`; see [Update notices](#update-notices) |
-| `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 changes nothing; 404 without `--telemetry-url`; see [Usage telemetry](#usage-telemetry) |
+| `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; 400 for an invalid request and 409 for an old `expected_destination_revision`, which change nothing; 404 without `--release-feed-url`; see [Update notices](#update-notices) |
+| `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 for an invalid request and 409 for an old `expected_destination_revision`, which change nothing; 404 without `--telemetry-url`; see [Usage telemetry](#usage-telemetry) |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |

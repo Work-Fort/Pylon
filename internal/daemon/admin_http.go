@@ -95,9 +95,10 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin),
-		errors.Is(err, domain.ErrCeremonyHost), errors.Is(err, errPublicURLNeeded):
+		errors.Is(err, domain.ErrCeremonyHost), errors.Is(err, errPublicURLNeeded),
+		errors.Is(err, domain.ErrDestinationChanged):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, domain.ErrTelemetryConsent):
+	case errors.Is(err, domain.ErrTelemetryConsent), errors.Is(err, domain.ErrDestinationRevision):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		log.Error("management request failed", "err", err)

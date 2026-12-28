@@ -58,6 +58,7 @@ type Config struct {
 type Telemetry struct {
 	cfg       Config
 	available uint32
+	dest      domain.Destination // of cfg.ReceiverURL; set by Start
 
 	mu     sync.Mutex // serialises changes, and guards the fields below
 	base   context.Context
@@ -82,20 +83,29 @@ func New(cfg Config) *Telemetry {
 
 // Start begins reporting if telemetry is on, until ctx ends or Close. A consent
 // for another receiver than the configured one is deleted first, with all that
-// was stored under it, so that an admin has to agree again.
+// was stored under it, so that an admin has to agree again. Start must return
+// before any other method is called.
 func (t *Telemetry) Start(ctx context.Context) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	cur, err := t.cfg.Store.GetTelemetry(ctx)
+	if t.cfg.ReceiverURL != "" {
+		origin, err := domain.ParseHTTPSOrigin(t.cfg.ReceiverURL)
+		if err != nil {
+			return fmt.Errorf("telemetry receiver: %w", err)
+		}
+		t.dest.Origin = origin
+	}
+	revision, ended, err := t.cfg.Store.BindTelemetry(ctx, t.cfg.ReceiverURL)
 	if err != nil {
 		return err
 	}
-	if cur.Enabled() && (t.cfg.ReceiverURL == "" || cur.Consent.ReceiverURL != t.cfg.ReceiverURL) {
-		if err := t.cfg.Store.DeleteTelemetry(ctx); err != nil {
-			return err
-		}
-		cur = domain.Telemetry{}
+	if ended {
 		log.Warn("turned usage telemetry off, because --telemetry-url isn't the address that an admin agreed to")
+	}
+	t.dest.Revision = revision
+	cur, err := t.cfg.Store.GetTelemetry(ctx)
+	if err != nil {
+		return err
 	}
 	t.base, t.cancel = context.WithCancel(ctx)
 	t.begin(cur.Consent)
@@ -138,24 +148,28 @@ func (t *Telemetry) halt() {
 }
 
 // Patch applies a change of the settings, where nil means absent, and returns
-// the settings after it. An error that is domain.ErrTelemetryConsent changed
-// nothing.
-func (t *Telemetry) Patch(ctx context.Context, enabled *bool, version *uint32) (*pylonv1.TelemetrySettings, error) {
+// the settings after it. An error that is domain.ErrTelemetryConsent,
+// domain.ErrDestinationRevision or domain.ErrDestinationChanged changed nothing.
+func (t *Telemetry) Patch(ctx context.Context, enabled *bool, version *uint32, revision *string) (*pylonv1.TelemetrySettings, error) {
 	// A caller that goes away must not leave the work out of step with the store.
-	if err := t.change(context.WithoutCancel(ctx), enabled, version); err != nil {
+	if err := t.change(context.WithoutCancel(ctx), enabled, version, revision); err != nil {
 		return nil, err
 	}
 	return t.Get(ctx)
 }
 
-func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32) error {
+func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32, revision *string) error {
 	on := enabled != nil && *enabled
 	switch {
 	case !on && version != nil:
 		return fmt.Errorf("%w: consent_version is only for enabled true", domain.ErrTelemetryConsent)
 	case on && (version == nil || *version == 0):
 		return fmt.Errorf("%w: enabled true needs the consent_version that the admin agreed to", domain.ErrTelemetryConsent)
-	case enabled == nil:
+	}
+	if err := domain.CheckExpectedRevision(on, revision); err != nil {
+		return err
+	}
+	if enabled == nil {
 		return nil
 	}
 
@@ -165,6 +179,17 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32) 
 	if err != nil {
 		return err
 	}
+	if on {
+		stored := cur.Enabled() && *version == cur.Consent.Version
+		switch {
+		case t.cfg.ReceiverURL == "":
+			return fmt.Errorf("%w: there is no receiver to agree to", domain.ErrTelemetryConsent)
+		case !stored && (*version != t.available || *version < cur.Consent.Version):
+			return fmt.Errorf("%w: consent_version %d can't be agreed to; the available one is %d", domain.ErrTelemetryConsent, *version, t.available)
+		case *revision != t.dest.Revision: // last, as an invalid request is never a conflict
+			return domain.ErrDestinationChanged
+		}
+	}
 	var apply func() error
 	next := domain.TelemetryConsent{}
 	switch {
@@ -173,12 +198,8 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32) 
 			return nil
 		}
 		apply = func() error { return t.cfg.Store.DeleteTelemetry(ctx) }
-	case cur.Enabled() && *version == cur.Consent.Version:
+	case cur.Enabled() && *version == cur.Consent.Version && cur.Consent.ReceiverURL == t.cfg.ReceiverURL:
 		return nil
-	case t.cfg.ReceiverURL == "":
-		return fmt.Errorf("%w: there is no receiver to agree to", domain.ErrTelemetryConsent)
-	case *version != t.available || *version < cur.Consent.Version:
-		return fmt.Errorf("%w: consent_version %d can't be agreed to; the available one is %d", domain.ErrTelemetryConsent, *version, t.available)
 	default:
 		next = domain.TelemetryConsent{InstallID: cur.Consent.InstallID, Version: *version, At: time.Now().UTC(), ReceiverURL: t.cfg.ReceiverURL}
 		if next.InstallID == "" {
@@ -188,7 +209,7 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32) 
 			}
 			next.InstallID = id.String()
 		}
-		apply = func() error { return t.cfg.Store.PutTelemetryConsent(ctx, next) }
+		apply = func() error { return t.cfg.Store.PutTelemetryConsent(ctx, next, *revision) }
 	}
 	// First, so that nothing of the old consent goes out after the change.
 	t.halt()
@@ -252,7 +273,11 @@ func (t *Telemetry) join(ctx context.Context) (domain.Telemetry, *activity, erro
 // settings returns the settings without the preview of a report that would be
 // sent.
 func (t *Telemetry) settings(cur domain.Telemetry) (*pylonv1.TelemetrySettings, error) {
-	out := &pylonv1.TelemetrySettings{AvailableConsentVersion: t.available}
+	out := &pylonv1.TelemetrySettings{
+		AvailableConsentVersion: t.available,
+		DestinationOrigin:       t.dest.Origin,
+		DestinationRevision:     t.dest.Revision,
+	}
 	if !cur.Enabled() {
 		out.Preview, out.PreviewIsExample = example(), true
 		return out, nil
@@ -312,8 +337,9 @@ func (t *Telemetry) dispatch(ctx context.Context, p **pending) (time.Duration, e
 	if err != nil {
 		return 0, err
 	}
-	if !cur.Enabled() {
-		// Only something else than Patch can cause this.
+	if !cur.Enabled() || cur.Consent.ReceiverURL != t.cfg.ReceiverURL {
+		// Only something else than Patch can cause this, such as another Pylon
+		// with the same database.
 		*p = nil
 		return maxWait, nil
 	}

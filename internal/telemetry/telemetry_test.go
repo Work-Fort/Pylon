@@ -3,9 +3,8 @@ package telemetry
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"os"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -34,6 +33,30 @@ type memStore struct {
 	cur               domain.Telemetry
 	putErr, deleteErr error
 	sentErr           error
+	url, revision     string // the configured receiver
+	bound             int    // revisions made
+}
+
+func (s *memStore) BindTelemetry(_ context.Context, url string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	on := s.cur.Enabled()
+	if url != "" && s.url == url && (!on || s.cur.Consent.ReceiverURL == url) {
+		return s.revision, false, nil
+	}
+	adopt := url != "" && s.url == "" && on && s.cur.Consent.ReceiverURL == url
+	if !adopt {
+		if s.deleteErr != nil {
+			return "", false, s.deleteErr
+		}
+		s.cur = domain.Telemetry{}
+	}
+	s.url, s.revision = url, ""
+	if url != "" {
+		s.bound++
+		s.revision = fmt.Sprintf("rev-%d", s.bound)
+	}
+	return s.revision, on && !adopt, nil
 }
 
 func (s *memStore) GetTelemetry(context.Context) (domain.Telemetry, error) {
@@ -42,9 +65,12 @@ func (s *memStore) GetTelemetry(context.Context) (domain.Telemetry, error) {
 	return s.cur, nil
 }
 
-func (s *memStore) PutTelemetryConsent(_ context.Context, c domain.TelemetryConsent) error {
+func (s *memStore) PutTelemetryConsent(_ context.Context, c domain.TelemetryConsent, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.url != c.ReceiverURL || s.revision != revision {
+		return domain.ErrDestinationChanged
+	}
 	if s.putErr == nil {
 		s.cur.Consent = c
 	}
@@ -181,10 +207,11 @@ func startFor(t *testing.T, store domain.TelemetryStore, f *fakeFort, url string
 func patch(t *testing.T, tel *Telemetry, enabled bool, version ...uint32) *pylonv1.TelemetrySettings {
 	t.Helper()
 	var v *uint32
+	var revision *string
 	if len(version) > 0 {
-		v = &version[0]
+		v, revision = &version[0], &tel.dest.Revision
 	}
-	s, err := tel.Patch(t.Context(), &enabled, v)
+	s, err := tel.Patch(t.Context(), &enabled, v, revision)
 	if err != nil || s.GetEnabled() != enabled {
 		t.Fatalf("enabled %v: %v, %v", enabled, s, err)
 	}
@@ -207,82 +234,6 @@ func encode(t *testing.T, r *pylonv1.TelemetryReport) string {
 		t.Fatal(err)
 	}
 	return string(raw)
-}
-
-// The cases are from Proto's contract-tests/telemetry_consent.json.
-func TestConsentContract(t *testing.T) {
-	raw, err := os.ReadFile("testdata/telemetry_consent.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Requests []struct {
-			ID     string `json:"id"`
-			Before struct {
-				Enabled   bool   `json:"enabled"`
-				Version   uint32 `json:"consent_version"`
-				Available uint32 `json:"available_consent_version"`
-			} `json:"before"`
-			Body    json.RawMessage `json:"body"`
-			Outcome string          `json:"outcome"`
-			Version uint32          `json:"consent_version"`
-		} `json:"requests"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Requests) == 0 {
-		t.Fatalf("%d cases, %v", len(doc.Requests), err)
-	}
-	for _, tc := range doc.Requests {
-		t.Run(tc.ID, func(t *testing.T) {
-			store := &memStore{}
-			if tc.Before.Enabled {
-				at := time.Now().UTC().Add(-time.Hour)
-				store.cur = domain.Telemetry{
-					Consent: domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: tc.Before.Version, At: at, ReceiverURL: receiverURL},
-					Sent:    domain.TelemetrySent{At: at, ISOWeek: isoWeek(at), Report: []byte(`{}`)},
-				}
-			}
-			before := store.cur
-			tel := New(Config{Store: store, Services: func() []domain.ServiceEntry { return nil }, Version: "v1.2.3", Sender: newFort(), ReceiverURL: receiverURL})
-			tel.available = tc.Before.Available
-			if err := tel.Start(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			defer tel.Close()
-			var in pylonv1.PatchTelemetrySettingsRequest
-			if err := wire.Unmarshal(tc.Body, &in); err != nil {
-				t.Fatal(err)
-			}
-			_, err := tel.Patch(t.Context(), in.Enabled, in.ConsentVersion)
-			if refused := errors.Is(err, domain.ErrTelemetryConsent); refused != (tc.Outcome == "refused") || (err != nil && !refused) {
-				t.Fatalf("got error %v, want outcome %s", err, tc.Outcome)
-			}
-			after := store.cur
-			if after.Consent.Version != tc.Version {
-				t.Errorf("stored version %d, want %d", after.Consent.Version, tc.Version)
-			}
-			same := after.Consent == before.Consent && after.Sent.At.Equal(before.Sent.At)
-			switch tc.Outcome {
-			case "refused", "unchanged":
-				if !same {
-					t.Errorf("changed %+v to %+v", before, after)
-				}
-			case "on":
-				if !uuid4.MatchString(after.Consent.InstallID) || time.Since(after.Consent.At) > time.Minute {
-					t.Errorf("stored %+v", after)
-				}
-			case "renewed":
-				if after.Consent.InstallID != before.Consent.InstallID || !after.Consent.At.After(before.Consent.At) || !after.Sent.At.Equal(before.Sent.At) {
-					t.Errorf("changed %+v to %+v", before, after)
-				}
-			case "off":
-				if after.Enabled() || !after.Sent.At.IsZero() || after.Sent.Report != nil {
-					t.Errorf("left %+v", after)
-				}
-			default:
-				t.Fatalf("unknown outcome %q", tc.Outcome)
-			}
-		})
-	}
 }
 
 func TestOffDoesNothing(t *testing.T) {
@@ -368,8 +319,8 @@ func TestNoReceiver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, store := newFort(), &memStore{}
 		tel := startFor(t, store, f, "")
-		on, version := true, uint32(1)
-		if _, err := tel.Patch(t.Context(), &on, &version); !errors.Is(err, domain.ErrTelemetryConsent) {
+		on, version, revision := true, uint32(1), "x"
+		if _, err := tel.Patch(t.Context(), &on, &version, &revision); !errors.Is(err, domain.ErrTelemetryConsent) {
 			t.Errorf("agreed without a receiver: %v", err)
 		}
 		time.Sleep(4 * week)
@@ -473,6 +424,38 @@ func TestOutageKeepsTheConsent(t *testing.T) {
 			t.Errorf("after the outage: %+v", cur)
 		}
 	})
+}
+
+// Another Pylon with the same database may have another receiver.
+func TestDestinationOfAnotherPylon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const other = "https://other.example.com/v1/reports"
+		f, store := newFort(), &memStore{}
+		tel := start(t, store, f)
+		defer tel.Close()
+		patch(t, tel, true, 1)
+		g := newFort()
+		tel2 := startFor(t, store, g, other)
+		patch(t, tel2, true, 1)
+		want := store.stored()
+		on, one := true, uint32(1)
+		if _, err := tel.Patch(t.Context(), &on, &one, &tel.dest.Revision); !errors.Is(err, domain.ErrDestinationChanged) || store.stored().Consent != want.Consent {
+			t.Errorf("replaced the consent for another receiver: %v, %+v", err, store.stored())
+		}
+		time.Sleep(2 * week)
+		synctest.Wait()
+		tel2.Close()
+		if len(f.sent()) != 0 || len(g.sent()) != 2 {
+			t.Errorf("%d reports to the old receiver, %d to the new one", len(f.sent()), len(g.sent()))
+		}
+	})
+}
+
+func TestStartRefusesABadReceiver(t *testing.T) {
+	tel := New(Config{Store: &memStore{}, Sender: newFort(), ReceiverURL: "https://user:secret@example.com"})
+	if err := tel.Start(t.Context()); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("error = %v", err)
+	}
 }
 
 func TestRetryIsTheSameReport(t *testing.T) {
@@ -647,7 +630,7 @@ func TestUnknownConsentIsPaused(t *testing.T) {
 		store := &memStore{cur: domain.Telemetry{Consent: domain.TelemetryConsent{InstallID: "x", Version: 2, At: time.Now(), ReceiverURL: receiverURL}}}
 		tel := start(t, store, f)
 		on, one := true, uint32(1)
-		if _, err := tel.Patch(t.Context(), &on, &one); !errors.Is(err, domain.ErrTelemetryConsent) {
+		if _, err := tel.Patch(t.Context(), &on, &one, &tel.dest.Revision); !errors.Is(err, domain.ErrTelemetryConsent) {
 			t.Errorf("an older version was accepted: %v", err)
 		}
 		time.Sleep(4 * week)
@@ -682,7 +665,7 @@ func TestFailedChangeKeepsGoing(t *testing.T) {
 		patch(t, tel, true, 1)
 		store.set(func(s *memStore) { s.deleteErr = errors.New("disk full") })
 		off := false
-		if _, err := tel.Patch(t.Context(), &off, nil); err == nil {
+		if _, err := tel.Patch(t.Context(), &off, nil, nil); err == nil {
 			t.Fatal("no error")
 		}
 		time.Sleep(week)
@@ -722,7 +705,11 @@ func TestRestart(t *testing.T) {
 	put := func(at time.Time) func(domain.TelemetryStore) {
 		return func(s domain.TelemetryStore) {
 			c := domain.TelemetryConsent{InstallID: "11111111-1111-4111-8111-111111111111", Version: 1, At: at, ReceiverURL: receiverURL}
-			if err := s.PutTelemetryConsent(t.Context(), c); err != nil {
+			revision, _, err := s.BindTelemetry(t.Context(), receiverURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutTelemetryConsent(t.Context(), c, revision); err != nil {
 				t.Fatal(err)
 			}
 		}

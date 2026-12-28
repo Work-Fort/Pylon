@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -31,12 +30,8 @@ var _ domain.TelemetrySender = (*Receiver)(nil)
 
 // New returns the receiver at rawURL, which must be https. It sends nothing.
 func New(rawURL string) (*Receiver, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return nil, errors.New("must be an absolute https URL")
-	}
-	if u.User != nil {
-		return nil, errors.New("must not contain credentials")
+	if _, err := domain.ParseHTTPSOrigin(rawURL); err != nil {
+		return nil, err
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DisableKeepAlives = true // no connection is left between reports
