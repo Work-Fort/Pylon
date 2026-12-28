@@ -111,11 +111,12 @@ func Conflict(r *pylonv1.Route, others []*pylonv1.Route) *Error {
 		}
 		// A ticket route's launch page and session cookie cover its whole
 		// host, and browsers send cookies to every port of a host, so nothing
-		// else may answer there, a tls route included.
-		if h := l.GetMatch().GetHost(); h != "" && h == ol.GetMatch().GetHost() && (isTicket(r) || isTicket(o)) {
+		// else may answer there, a tls route included. The same goes for an app
+		// that gets the Authorization header.
+		if h := l.GetMatch().GetHost(); h != "" && h == ol.GetMatch().GetHost() && (ownsHost(r) || ownsHost(o)) {
 			return &Error{
 				Code:    CodeListenerConflict,
-				Message: fmt.Sprintf("Another route already serves host %s, and a ticket route shares its host with no other route.", h),
+				Message: fmt.Sprintf("Another route already serves host %s, and a ticket route, or one that forwards the Authorization header, shares its host with no other route.", h),
 				Field:   "route.listener.match.host",
 			}
 		}

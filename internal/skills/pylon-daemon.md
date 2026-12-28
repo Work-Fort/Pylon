@@ -192,6 +192,8 @@ They can still rename, disable and delete these routes, change their access, and
 
 While `public_url` is empty, any route could be on Pylon's own address. So everyone but a `super_admin` gets 403 `forbidden` for adding or enabling any route, or changing its listener or upstream, except with `--local-auth`. Setting `public_url` is refused with 409 while enabled routes are on its address.
 
+A route with `access.forward_authorization` passes users' tokens on too, so the last point holds for its endpoint as well (`pylon skills show pylon-admin`, section 3).
+
 Nobody, not even a `super_admin`, can put an HTTP or HTTPS route on the host of a ceremony origin (409 `listener_conflict`; `pylon skills show pylon-admin`, section 6). The daemon doesn't start with an `--oidc-issuer` on such a host, or with `--local-app-port` while one is registered under `localhost`.
 
 ## Endpoints

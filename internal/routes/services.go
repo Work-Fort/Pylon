@@ -141,7 +141,8 @@ func leadsAlike(cur, r *pylonv1.Route) bool {
 }
 
 // checkServiceEndpoint refuses to let anyone but a super admin set the address
-// of an operators' endpoint that a route on the address of a service names.
+// of an operators' endpoint that a route on the address of a service, or one
+// that forwards the Authorization header, names: both get users' tokens.
 // Endpoints of other sources follow what the source runs. The caller holds mu.
 func (g *Registry) checkServiceEndpoint(ctx context.Context, e domain.Endpoint, c Caller) error {
 	if c.SuperAdmin || e.Source != "" && e.Source != domain.SourceOperator || e.Address() == "" {
@@ -156,9 +157,9 @@ func (g *Registry) checkServiceEndpoint(ctx context.Context, e domain.Endpoint, 
 		return err
 	}
 	if slices.ContainsFunc(all, func(r *pylonv1.Route) bool {
-		return r.GetUpstream().GetServiceEndpoint().GetEndpointId() == e.ID && g.onService(r, services)
+		return r.GetUpstream().GetServiceEndpoint().GetEndpointId() == e.ID && (forwardsAuthorization(r) || g.onService(r, services))
 	}) {
-		return errSuperAdmin("set the address of an endpoint that a route on the address of a service, the sign-in provider or Pylon itself leads to")
+		return errSuperAdmin("set the address of an endpoint that a route on the address of a service, the sign-in provider or Pylon itself, or one that forwards the Authorization header, leads to")
 	}
 	return nil
 }

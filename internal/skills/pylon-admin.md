@@ -43,7 +43,8 @@ Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `fal
 
 Clients send users' tokens to these addresses, so an `operator` gets `403` for adding or deleting a service, and for a
 `PUT` whose `name`, `url`, `probe_url` or `health_path` differs from the stored one. Repeat them exactly to change other
-fields. Routes on the address of a service are protected too (`pylon skills show pylon-daemon`, Routes).
+fields. Routes on the address of a service are protected too (`pylon skills show pylon-daemon`, Routes). A `url` or
+`probe_url` on the host of a route with `access.forward_authorization` gets `409`, also while that route is disabled.
 
 Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
 `health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).
@@ -92,6 +93,7 @@ and logs a warning at every start. Then:
 - `app_domain` can't be set (`400`). A stored one keeps working.
 - Only a `super_admin` can add or enable a route, or change its listener or upstream (`403`). Operators and project
   members can still rename, disable and delete routes, and stored routes keep working.
+- No route can have `access.forward_authorization` (`403`), and stored ones are `failed`.
 
 `409` when setting `public_url` means that enabled routes are on its address; the message lists their IDs. Disable or
 delete them, and set it again. Enabling one after that needs `super_admin`. Emptying `public_url` while `app_domain` is
@@ -164,6 +166,28 @@ answer as `expected_destination_revision`, also if the feature is on already:
   on must not have one.
 - `409`: the destination changed after the `GET`. Get the settings again and ask the person again about the new origin. Never
   retry by yourself with the new revision.
+
+### Routes that forward `Authorization` or keep the host (`super_admin`)
+
+Two fields of `/v1/routes`, both off by default, for an app that signs its callers in itself:
+
+- `access.forward_authorization`: passes the client's `Authorization` header on. Only a `super_admin` can set it, and only
+  on an HTTPS route with `open` access to a `service_endpoint`. The route needs a host that nothing else uses: no other
+  route, service, sign-in provider or ceremony origin, not Pylon's own, and not related to `app_domain`. The endpoint must
+  use `https` with a certificate that Pylon can verify, or be at `127.0.0.1` or `::1`. Only a `super_admin` can then move an
+  endpoint of source `operator`. If Nexus moves its endpoint to an unprotected address, the route answers `503`.
+- `upstream.service_endpoint.preserve_host`: sends the route's own host (and a port other than the default) as `Host` and
+  `X-Forwarded-Host`, on HTTP and HTTPS routes. Whoever may change the route may set it.
+
+Never send a WorkFort token to the host of such a route: the app gets it. An older Pylon ignores both fields, so read the
+route back before sending traffic to it:
+
+```sh
+curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/v1/routes/$ROUTE_ID \
+  | jq '.route | {forward: .access.forward_authorization, preserve: .upstream.service_endpoint.preserve_host}'
+```
+
+Status codes and the exact headers are in `docs/http-status-codes.md`.
 
 ## 4. Fort theme
 

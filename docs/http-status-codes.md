@@ -260,12 +260,57 @@ mode, it removes these headers the client sent:
 - every header and trailer whose name starts with `X-WorkFort-`, in any case. These
   names are kept for telling an upstream who the caller is. Pylon doesn't set any
   yet, so a request from a route carries none.
-- `Authorization`, `Forwarded` and `X-Real-IP`. Pylon sets `X-Forwarded-For`,
+- `Forwarded`, `X-Real-IP`, `Proxy-Authorization`, `Proxy-Authenticate` and every
+  header and trailer whose name starts with `X-Forwarded-`, also spelt with
+  underscores. Pylon sets `X-Forwarded-For` (the address that connected to it),
   `X-Forwarded-Host` and `X-Forwarded-Proto` itself.
+- `Authorization`, as a header unless the route
+  [forwards it](#forwarding-the-authorization-header), and as a trailer always.
 
-The same holds for WebSocket upgrades, and for `https` routes once Pylon serves
-them. `tcp`, `tls` and `udp` routes pass bytes on unread, so an upstream behind one
+`Accept`, the app's cookies and every `Set-Cookie` of an answer pass unchanged.
+
+The same holds for WebSocket upgrades and for `https` routes. `tcp`, `tls` and `udp` routes pass bytes on unread, so an upstream behind one
 must not trust `X-WorkFort-` headers.
+
+### Forwarding the Authorization header
+
+For an app that signs its callers in itself, `access.forward_authorization` passes
+the client's `Authorization` header on unchanged. It is off by default. To Pylon the
+token is opaque: never send a WorkFort credential to the host of such a route.
+
+| Status | `RouteError` code | When creating, changing or enabling the route |
+|--------|-------------------|---------|
+| 422 | `invalid_route` | The route isn't an `https` listener with `open` access and a `service_endpoint` |
+| 403 | `open_access_denied` | The caller isn't a super admin |
+| 403 | `forbidden` | `public_url` is empty, so Pylon can't keep the route off its own host (not with `--local-auth`) |
+| 409 | `listener_conflict` | Another route uses the host, on any port or path, or it is the host of `public_url`, the issuer, a service or a ceremony origin, or is `app_domain` or above or below it. Also for another route that comes later |
+| 403 | `upstream_not_allowed` | The hop to the endpoint isn't protected: it needs an `https://` endpoint or `service_endpoint.protocol` `https`, with a certificate that Pylon can verify, or the address `127.0.0.1` or `::1`. Names such as `localhost` don't count as loopback |
+
+Later changes can't get around this:
+
+- A new address for the endpoint gets `403 upstream_not_allowed` if the hop would be
+  unprotected. For an endpoint of source `operator`, only a super admin can set one
+  (`403 forbidden`).
+- If Nexus reports an unprotected address, the route answers `503` and forwards nothing
+  until the endpoint is protected again.
+- A service on the route's host gets `409`, and so does `public_url`. If `app_domain`
+  moves there or `public_url` is emptied, the route becomes `failed` and isn't served.
+
+A request with more than one `Authorization` header gets `400` and never reaches the
+service.
+
+### Preserving the host
+
+By default the service sees its own address as `Host`. With
+`service_endpoint.preserve_host`, on `http` and `https` routes only (`422
+invalid_route` otherwise), it gets the route's `match.host` as `Host` and
+`X-Forwarded-Host`, with the listener's port unless that is 80 for `http` or 443 for
+`https`. Pylon never copies it from the request. An `https` request whose SNI name and
+`Host` differ gets `421`. Where Pylon connects, and which name it checks in the
+endpoint's certificate, stay the same.
+
+An older Pylon ignores both fields. Before sending traffic, check that
+`GET /v1/routes/{id}` returns them; a field that is `false` is left out.
 
 ## Opening apps on ticket routes: browser → Pylon
 

@@ -22,6 +22,9 @@ var (
 	// ErrCeremonyHost is returned when something else would move to the host of
 	// a ceremony origin.
 	ErrCeremonyHost = errors.New("the host belongs to a ceremony origin")
+	// ErrAppHost is returned when a service would move to the host of a route
+	// that forwards the Authorization header.
+	ErrAppHost = errors.New("the host belongs to a route that forwards the Authorization header")
 
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
 	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin")
