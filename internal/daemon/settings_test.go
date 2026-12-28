@@ -305,3 +305,37 @@ func TestSettingsPatchRefusedChangesNothing(t *testing.T) {
 	}
 	a.patch(`{"app_domain":""}`)
 }
+
+// A route that forwards the Authorization header needs a super admin, and no
+// service can take its host.
+func TestForwardingRouteAPI(t *testing.T) {
+	a := newSettingsAPI(t)
+	a.callAs("root", "PUT", "/v1/internal-suffixes/shop.example", `{}`, http.StatusOK, nil)
+	a.callAs("root", "PUT", "/v1/host-suffix-grants/prj/shop.example", `{"sources":["internal"]}`, http.StatusOK, nil)
+	body := fmt.Sprintf(`{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTPS","port":%d,"match":{"host":"app.shop.example"},`+
+		`"certificate":{"source":"internal"}},"upstream":{"service_endpoint":{"endpoint_id":"ep","preserve_host":true}},`+
+		`"access":{"mode":"ROUTE_ACCESS_MODE_OPEN","policy_ref":"pol","forward_authorization":true}}}`, testport.Free(t))
+	var refused pylonv1.RouteError
+	if a.call("POST", "/v1/routes", body, http.StatusForbidden, &refused); refused.GetCode() != "open_access_denied" {
+		t.Errorf("by an operator: %v", &refused)
+	}
+	var created pylonv1.CreateRouteResponse
+	a.callAs("root", "POST", "/v1/routes", body, http.StatusCreated, &created)
+	raw := a.call("GET", "/v1/routes/"+created.GetRoute().GetId(), "", http.StatusOK, nil)
+	if !strings.Contains(raw, `"forward_authorization":true`) || !strings.Contains(raw, `"preserve_host":true`) {
+		t.Errorf("readback: %s", raw)
+	}
+	plain := a.create("plain.example", "", "AUTHENTICATED", testport.Free(t))
+	if raw := a.call("GET", "/v1/routes/"+plain, "", http.StatusOK, nil); strings.Contains(raw, "forward_authorization") || strings.Contains(raw, "preserve_host") {
+		t.Errorf("defaults are on the wire: %s", raw)
+	}
+
+	var services pylonv1.ListServiceRecordsResponse
+	a.call("GET", "/api/admin/services", "", http.StatusOK, &services)
+	for method, path := range map[string]string{"POST": "/api/admin/services", "PUT": "/api/admin/services/" + services.GetServices()[0].GetId()} {
+		var e pylonv1.AdminError
+		if a.callAs("root", method, path, `{"url":"https://app.shop.example:9"}`, http.StatusConflict, &e); !strings.Contains(e.GetError(), "Authorization") {
+			t.Errorf("%s: %v", method, &e)
+		}
+	}
+}

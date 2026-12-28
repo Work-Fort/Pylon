@@ -491,23 +491,35 @@ func (p *plane) routeHandler(t target) http.Handler {
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		})
 	case t.endpoint != nil:
-		u := proxyURL(t)
+		u, forwards := proxyURL(t), forwardsAuthorization(t.route)
+		host := "" // the endpoint's own
+		if t.route.GetUpstream().GetServiceEndpoint().GetPreserveHost() {
+			host = p.authority(t.route)
+		}
 		next = &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(u)
+				dropClientHeaders(pr.Out.Header)
+				dropClientHeaders(pr.Out.Trailer)
 				// Only Pylon sets the client address headers.
-				pr.Out.Header.Del("X-Real-IP")
-				pr.Out.Header.Del("Forwarded")
 				pr.SetXForwarded()
+				if host != "" {
+					pr.Out.Host = host
+					pr.Out.Header.Set("X-Forwarded-Host", host)
+				}
 				// The caller's Pylon credentials are never passed on.
-				pr.Out.Header.Del("Authorization")
-				dropIdentityHeaders(pr.Out.Header)
-				dropIdentityHeaders(pr.Out.Trailer)
+				if !forwards {
+					pr.Out.Header.Del("Authorization")
+				}
+				pr.Out.Trailer.Del("Authorization")
 			},
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				log.Warn("route upstream unreachable", "route", t.route.GetId(), "err", err)
 				http.Error(w, "upstream unreachable", http.StatusBadGateway)
 			},
+		}
+		if forwards {
+			next = oneAuthorization(next)
 		}
 	default:
 		next = p.bundles.handler(t.route)
@@ -530,17 +542,6 @@ func (p *plane) routeHandler(t target) http.Handler {
 // identityHeaderPrefix starts the names of the headers that tell an upstream
 // who the caller is. Only Pylon may set them.
 const identityHeaderPrefix = "x-workfort-"
-
-// dropIdentityHeaders removes the identity headers a client sent, in any case
-// and also spelt with underscores: CGI-style upstreams (WSGI, PHP and others)
-// read X_WorkFort_User and X-WorkFort-User as the same variable.
-func dropIdentityHeaders(h http.Header) {
-	for name := range h {
-		if strings.HasPrefix(strings.ReplaceAll(strings.ToLower(name), "_", "-"), identityHeaderPrefix) {
-			delete(h, name)
-		}
-	}
-}
 
 // requireMember admits only signed-in members of the team that owns the
 // project. With a roleID they must also hold that Hive role.

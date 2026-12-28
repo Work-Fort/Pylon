@@ -43,14 +43,23 @@ func (g *Registry) endpointRoutes(all []*pylonv1.Route) map[string]domain.Endpoi
 // the end.
 func (g *Registry) routeURL(r *pylonv1.Route) string {
 	l := r.GetListener()
-	u := url.URL{Scheme: protoName(l.GetProtocol()), Host: l.GetMatch().GetHost()}
-	if local := g.plane.tickets.local(); local != nil && isTicket(r) {
-		u.Host = local.authority(u.Host)
-	} else if p := l.GetPort(); p != map[string]uint32{"http": 80, "https": 443}[u.Scheme] {
-		u.Host = net.JoinHostPort(u.Host, strconv.Itoa(int(p)))
-	}
+	u := url.URL{Scheme: protoName(l.GetProtocol()), Host: g.plane.authority(r)}
 	if p := matchPath(l.GetMatch().GetPathPrefix()); p != "/" {
 		u.Path = p
 	}
 	return u.String()
+}
+
+// authority is the host, and the port unless it is the default one, at which
+// clients reach an http or https route. It comes from the route alone.
+func (p *plane) authority(r *pylonv1.Route) string {
+	l := r.GetListener()
+	host := l.GetMatch().GetHost()
+	if local := p.tickets.local(); local != nil && isTicket(r) {
+		return local.authority(host)
+	}
+	if port := l.GetPort(); port != map[string]uint32{"http": 80, "https": 443}[protoName(l.GetProtocol())] {
+		return net.JoinHostPort(host, strconv.Itoa(int(port)))
+	}
+	return host
 }

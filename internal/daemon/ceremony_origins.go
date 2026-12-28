@@ -114,14 +114,17 @@ func (a *Admin) checkCeremonyOrigin(ctx context.Context, o domain.CeremonyOrigin
 	return nil
 }
 
-// checkServiceHosts refuses a service on the host of a ceremony origin. The
-// caller holds writeMu.
+// checkServiceHosts refuses a service on the host of a ceremony origin, or of a
+// route that forwards the Authorization header. The caller holds writeMu.
 func (a *Admin) checkServiceHosts(ctx context.Context, svc domain.ServiceRecord) error {
 	origins, err := a.store.ListCeremonyOrigins(ctx)
 	if err != nil {
 		return err
 	}
-	return ceremony.CheckURLs(origins, svc.URL, svc.ProbeURL)
+	if err := ceremony.CheckURLs(origins, svc.URL, svc.ProbeURL); err != nil {
+		return err
+	}
+	return routes.CheckServiceHosts(ctx, a.store, svc.URL, svc.ProbeURL)
 }
 
 // checkSettingsHosts refuses settings that would take the host of a ceremony

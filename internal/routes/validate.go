@@ -246,7 +246,7 @@ func validate(r *pylonv1.Route, operatorCert bool) *Error {
 	default:
 		return invalid("route.access.mode", "access.mode is required; there is no default access.")
 	}
-	return nil
+	return validateForwarding(r)
 }
 
 // EndpointProtocol is the protocol a route asks Pylon to speak to its service
