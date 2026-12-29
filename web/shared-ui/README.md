@@ -1,4 +1,4 @@
-# @workfort/shared-ui
+# @workfort/ui
 
 The WorkFort UI that several hosts show: at first the access editor, which says who can do what in each service of a
 fort and lets people change it. It has one source and two builds.
@@ -13,7 +13,7 @@ fort and lets people change it. It has one source and two builds.
 Load `@voidable/theme` in the page, then:
 
 ```ts
-import { mount, unmount } from '@workfort/shared-ui/access';
+import { mount, unmount } from '@workfort/ui/access';
 
 mount(el, { fort: 'home', service: 'archive', onBusyChange: (busy) => { /* don't reload while true */ } });
 mount(el, { fort: 'home', view: 'bundles', bundle: 'reader' });

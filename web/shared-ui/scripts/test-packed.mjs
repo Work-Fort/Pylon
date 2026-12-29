@@ -30,7 +30,7 @@ const installed = (names) => Object.fromEntries(names.map((n) => [n, JSON.parse(
 writeFileSync(join(host, 'package.json'), JSON.stringify({
   private: true,
   type: 'module',
-  dependencies: { '@workfort/shared-ui': 'file:shared-ui.tgz', ...installed(Object.keys(own.peerDependencies)) },
+  dependencies: { '@workfort/ui': 'file:shared-ui.tgz', ...installed(Object.keys(own.peerDependencies)) },
   devDependencies: installed(['jsdom', 'typescript', 'vitest', 'vite', '@types/node', '@bufbuild/protobuf', '@workfort/proto']),
 }, null, 2));
 // Not a part of the workspace around it.
