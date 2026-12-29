@@ -7,12 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { accessContract } from './contract';
 
 describe('the npm package', () => {
-  accessContract(() => import('@workfort/shared-ui/access'));
+  accessContract(() => import('@workfort/ui/access'));
 });
 
 describe('its dependencies', () => {
   const here = join(import.meta.dirname, '../../package.json');
-  const dir = realpathSync(join(import.meta.dirname, '../../node_modules/@workfort/shared-ui'));
+  const dir = realpathSync(join(import.meta.dirname, '../../node_modules/@workfort/ui'));
   const code = readFileSync(join(dir, 'dist/lib/access.js'), 'utf8');
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
   /** The real file that `name` is, seen from `from`. */

@@ -1,5 +1,5 @@
 {
-  "name": "@workfort/shared-ui",
+  "name": "@workfort/ui",
   "version": "0.0.0",
   "description": "Shared WorkFort UI: the access editor, mounted into a DOM element",
   "license": "Apache-2.0",

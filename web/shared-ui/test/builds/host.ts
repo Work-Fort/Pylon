@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** A host's own code, for the type check of the packed declarations. */
-import { mount, unmount, type AccessModule, type AccessProps } from '@workfort/shared-ui/access';
+import { mount, unmount, type AccessModule, type AccessProps } from '@workfort/ui/access';
 
 const props: AccessProps[] = [
   { fort: 'home', service: 'archive', onBusyChange: (busy: boolean) => void busy, onOpenBundle: (name: string) => void name },

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** `@workfort/shared-ui/access`: the same surface as the bundle in Pylon, for hosts that compile it in. */
+/** `@workfort/ui/access`: the same surface as the bundle in Pylon, for hosts that compile it in. */
 // Defines the elements that the editor uses. The host loads @voidable/theme.
 import '@voidable/ui';
 

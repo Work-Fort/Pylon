@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-#MISE description="Publish a packed @workfort/shared-ui tarball to npmjs.org (GitHub Actions OIDC Trusted Publishing; skips versions already published)"
+#MISE description="Publish a packed @workfort/ui tarball to npmjs.org (GitHub Actions OIDC Trusted Publishing; skips versions already published)"
 #
 # Usage: mise run release:npm-publish <tarball> [-- <extra npm publish args>]
 #

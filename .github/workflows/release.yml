@@ -157,7 +157,7 @@ jobs:
   # Nothing waits for it, so a failure here doesn't hold back Pylon. Running the
   # job again is safe: a version that is already published is skipped.
   npm:
-    name: Publish @workfort/shared-ui
+    name: Publish @workfort/ui
     runs-on: ubuntu-latest
     needs: tag
     if: needs.tag.outputs.should_release == 'true'

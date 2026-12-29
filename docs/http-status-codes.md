@@ -176,7 +176,7 @@ can launch the service now with `POST /api/apps/launch`.
 Pylon's binary contains one bundle of shared WorkFort UI, built from
 `web/shared-ui`. Its first surface is `access`: who may do what in each service.
 Scope loads it for Connected Forts. For Embedded Forts the same source is the npm
-package `@workfort/shared-ui`. The contract is `workfort.pylon.v1`
+package `@workfort/ui`. The contract is `workfort.pylon.v1`
 `shared_ui.proto`.
 
 Both endpoints are on both listeners and need the caller's sign-in, but no role.
