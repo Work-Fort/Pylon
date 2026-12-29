@@ -69,6 +69,11 @@ func (c ca) crl(t *testing.T, number int64, issued time.Time, edit func(*x509.Re
 	return der
 }
 
+// only is a Config.Issuers of one that never changes.
+func only(c *x509.Certificate) func() []*x509.Certificate {
+	return func() []*x509.Certificate { return []*x509.Certificate{c} }
+}
+
 const signs = x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 
 func write(t *testing.T, path string, data []byte) {
@@ -81,7 +86,7 @@ func write(t *testing.T, path string, data []byte) {
 func TestList(t *testing.T) {
 	issuer, ctx, now := newCA(t, "a", signs), context.Background(), time.Now().Truncate(time.Second)
 	start, file := now, filepath.Join(t.TempDir(), "a.crl")
-	l, err := New(Config{Issuer: issuer.cert, File: file, MaxAge: 30 * time.Minute, Now: func() time.Time { return now }})
+	l, err := New(Config{Issuers: only(issuer.cert), File: file, MaxAge: 30 * time.Minute, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +178,7 @@ func TestList(t *testing.T) {
 // A CA whose key usage doesn't allow lists can't revoke, nor clear.
 func TestIssuerMustBeAllowedToSignLists(t *testing.T) {
 	issuer := newCA(t, "a", x509.KeyUsageCertSign)
-	if _, err := parse(issuer.crl(t, 1, time.Now(), nil), issuer.cert); err == nil {
+	if _, err := parse(issuer.crl(t, 1, time.Now(), nil), []*x509.Certificate{issuer.cert}); err == nil {
 		t.Error("accepted")
 	}
 }
@@ -186,7 +191,7 @@ func TestDownload(t *testing.T) {
 	dir := t.TempDir()
 	caFile, file := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "a.crl")
 	write(t, caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
-	l, err := New(Config{Issuer: issuer.cert, URL: srv.URL + "/crl", File: file, CACertFile: caFile})
+	l, err := New(Config{Issuers: only(issuer.cert), URL: srv.URL + "/crl", File: file, CACertFile: caFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,20 +227,82 @@ func TestDownload(t *testing.T) {
 }
 
 func TestNewRefuses(t *testing.T) {
-	issuer := newCA(t, "a", signs).cert
+	issuer := only(newCA(t, "a", signs).cert)
 	for name, cfg := range map[string]Config{
 		"no issuer":         {File: "a.crl"},
-		"no source":         {Issuer: issuer},
-		"plain HTTP":        {Issuer: issuer, URL: "http://ca.example/crl"},
-		"credentials":       {Issuer: issuer, URL: "https://user@ca.example/crl"},
-		"negative refresh":  {Issuer: issuer, File: "a.crl", Refresh: -1},
-		"negative max age":  {Issuer: issuer, File: "a.crl", MaxAge: -1},
-		"missing CA bundle": {Issuer: issuer, URL: "https://ca.example/crl", CACertFile: filepath.Join(t.TempDir(), "missing")},
+		"no source":         {Issuers: issuer},
+		"plain HTTP":        {Issuers: issuer, URL: "http://ca.example/crl"},
+		"credentials":       {Issuers: issuer, URL: "https://user@ca.example/crl"},
+		"negative refresh":  {Issuers: issuer, File: "a.crl", Refresh: -1},
+		"negative max age":  {Issuers: issuer, File: "a.crl", MaxAge: -1},
+		"missing CA bundle": {Issuers: issuer, URL: "https://ca.example/crl", CACertFile: filepath.Join(t.TempDir(), "missing")},
 	} {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), "user@") {
 			t.Errorf("%s: the error shows the URL: %v", name, err)
 		}
+	}
+}
+
+// A CA that moves to a new key may number its lists from 1 again. An older list
+// never comes back, of the same key or another one.
+func TestIssuerRotation(t *testing.T) {
+	for name, newName := range map[string]string{"same name": "a", "new name": "a 2"} {
+		t.Run(name, func(t *testing.T) {
+			prev, next, sibling := newCA(t, "a", signs), newCA(t, newName, signs), newCA(t, "b", signs)
+			now, file := time.Now().Truncate(time.Second), filepath.Join(t.TempDir(), "a.crl")
+			issuers := []*x509.Certificate{prev.cert}
+			l, err := New(Config{File: file, Issuers: func() []*x509.Certificate { return issuers }, Now: func() time.Time { return now }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(minutes int) time.Time { return now.Add(time.Duration(minutes-30) * time.Minute) }
+			sync := func(what string, data []byte, ok bool) {
+				t.Helper()
+				write(t, file, data)
+				if err := l.Sync(t.Context()); (err == nil) != ok {
+					t.Errorf("%s: %v, want accepted: %v", what, err, ok)
+				}
+			}
+			expect := func(what string, serial int64, want error) {
+				t.Helper()
+				if got := l.CheckSerial(big.NewInt(serial)); !errors.Is(got, want) {
+					t.Errorf("%s: serial %d: %v, want %v", what, serial, got, want)
+				}
+			}
+
+			sync("old key", prev.crl(t, 50, at(1), nil, 7), true)
+			sync("new key before it is an issuer", next.crl(t, 1, at(2), nil), false)
+
+			issuers = []*x509.Certificate{prev.cert, next.cert}
+			expect("overlap, list of the old key", 8, nil)
+			sync("sibling", sibling.crl(t, 60, at(3), nil), false)
+			sync("new key, issued earlier", next.crl(t, 1, at(0), nil), false)
+			sync("new key, number restarts", next.crl(t, 2, at(4), nil, 8), true)
+			expect("revoked by the new key", 8, domain.ErrCertRevoked)
+			expect("revoked by the old key only", 7, domain.ErrCertRevoked)
+			expect("not revoked", 9, nil)
+
+			sync("new key, lower number", next.crl(t, 1, at(5), nil), false)
+			sync("new key, issued earlier than its last", next.crl(t, 3, at(3), nil), false)
+			sync("old key, replayed", prev.crl(t, 50, at(1), nil), false)
+			sync("old key, lower number", prev.crl(t, 49, at(5), nil), false)
+			sync("old key, newer", prev.crl(t, 51, at(5), nil, 7), true)
+			sync("new key, lower number after a list of the old key", next.crl(t, 1, at(6), nil), false)
+			expect("revoked by the new key, list of the old key", 8, domain.ErrCertRevoked)
+
+			// Without its signer the list clears nothing, but still revokes.
+			issuers = []*x509.Certificate{next.cert}
+			expect("signer removed", 9, domain.ErrRevocationUnknown)
+			expect("signer removed", 7, domain.ErrCertRevoked)
+			sync("removed key", prev.crl(t, 52, at(7), nil), false)
+			sync("remaining key", next.crl(t, 3, at(8), nil, 8), true)
+			expect("remaining key", 9, nil)
+			expect("remaining key", 8, domain.ErrCertRevoked)
+			if len(l.held) != 1 {
+				t.Errorf("holds the lists of %d keys", len(l.held))
+			}
+		})
 	}
 }

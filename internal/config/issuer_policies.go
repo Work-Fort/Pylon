@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +22,7 @@ type IssuerPolicy struct {
 	// Name stands for the entry in errors and the log.
 	Name string `yaml:"name"`
 	// CAFile has the certificate of the CA that signs the client certificates
-	// itself, and no other certificate.
+	// itself. While that CA moves to a new certificate, it has both.
 	CAFile string `yaml:"ca_file"`
 	// SANSuffix is the DNS SAN after the ID of the caller.
 	SANSuffix string `yaml:"san_suffix"`
@@ -39,9 +38,6 @@ type IssuerPolicy struct {
 	// CRLRefresh and CRLMaxAge are zero if not set.
 	CRLRefresh Duration `yaml:"crl_refresh_interval"`
 	CRLMaxAge  Duration `yaml:"crl_max_age"`
-
-	// Issuer is the certificate in CAFile.
-	Issuer *x509.Certificate `yaml:"-"`
 }
 
 // Duration is a positive Go duration such as 30s.
@@ -93,7 +89,7 @@ func LoadIssuerPolicies(path string) ([]IssuerPolicy, error) {
 	return doc.Issuers, nil
 }
 
-// check validates p and reads its CA certificate.
+// check validates p and its CA file.
 func (p *IssuerPolicy) check() error {
 	if s := strings.TrimPrefix(p.SANSuffix, "."); s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.ContainsAny(s, "* \t") {
 		return fmt.Errorf("san_suffix %q must be a domain such as .agents.example.com", p.SANSuffix)
@@ -121,13 +117,18 @@ func (p *IssuerPolicy) check() error {
 	if p.CRLCAFile != "" && p.CRLURL == "" {
 		return errors.New("crl_ca_file needs crl_url")
 	}
-	var err error
-	p.Issuer, err = readCA(p.CAFile)
+	_, err := ReadIssuerCAs(p.CAFile)
 	return err
 }
 
-// readCA returns the only certificate in the PEM file at path.
-func readCA(path string) (*x509.Certificate, error) {
+// maxIssuerCAs bounds the certificates in a CA file, so that a bundle of public
+// or system roots is refused.
+const maxIssuerCAs = 4
+
+// ReadIssuerCAs returns the certificates in the PEM file at path: those of one
+// CA, of which there are several only while it moves to a new one. Anything
+// else in the file, such as a block that is cut off, is an error.
+func ReadIssuerCAs(path string) ([]*x509.Certificate, error) {
 	if path == "" {
 		return nil, errors.New("ca_file is required")
 	}
@@ -135,19 +136,29 @@ func readCA(path string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ca_file: %w", err)
 	}
-	var blocks []*pem.Block
+	var certs []*x509.Certificate
 	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
-		blocks = append(blocks, block)
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("ca_file must hold only PEM certificates, not a block of type %q", block.Type)
+		}
+		if len(certs) == maxIssuerCAs {
+			return nil, fmt.Errorf("ca_file must hold at most %d certificates, only those of the CA that signs the client certificates itself", maxIssuerCAs)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("ca_file: %w", err)
+		}
+		if !cert.BasicConstraintsValid || !cert.IsCA {
+			return nil, fmt.Errorf("ca_file: certificate %d is not the certificate of a CA", len(certs)+1)
+		}
+		certs = append(certs, cert)
 	}
-	if len(blocks) != 1 || slices.ContainsFunc(blocks, func(b *pem.Block) bool { return b.Type != "CERTIFICATE" }) {
-		return nil, errors.New("ca_file must hold exactly one PEM certificate, that of the CA that signs the client certificates itself")
+	// Decode skips malformed blocks.
+	if bytes.Count(data, []byte("-----BEGIN")) != len(certs) {
+		return nil, errors.New("ca_file has a malformed or incomplete PEM block")
 	}
-	cert, err := x509.ParseCertificate(blocks[0].Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("ca_file: %w", err)
+	if len(certs) == 0 {
+		return nil, errors.New("ca_file must hold at least one PEM certificate, that of the CA that signs the client certificates itself")
 	}
-	if !cert.BasicConstraintsValid || !cert.IsCA {
-		return nil, errors.New("ca_file is not the certificate of a CA")
-	}
-	return cert, nil
+	return certs, nil
 }

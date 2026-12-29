@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/crl"
@@ -128,7 +130,7 @@ func (a *activeAgents) set(ids ...string) {
 type policyListener struct {
 	root, agents, services, ops certAuthority
 	active                      *activeAgents
-	crlFile                     string // of the issuer agents
+	crlFile, caFile             string // of the issuer agents
 	now                         time.Time
 	mu                          sync.Mutex
 	list                        interface{ Sync(context.Context) error }
@@ -136,14 +138,40 @@ type policyListener struct {
 	server                      *x509.CertPool
 }
 
+// only is an IssuerPolicy.Issuers that never changes.
+func only(certs ...*x509.Certificate) func() []*x509.Certificate {
+	return func() []*x509.Certificate { return certs }
+}
+
+// pemOf returns the certificates of these CAs as in a CA file.
+func pemOf(cas ...certAuthority) []byte {
+	var out []byte
+	for _, ca := range cas {
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})...)
+	}
+	return out
+}
+
+func writeCA(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newPolicyListener(t *testing.T) *policyListener {
 	t.Helper()
-	l := &policyListener{active: &activeAgents{}, crlFile: filepath.Join(t.TempDir(), "agents.crl"), now: time.Now()}
+	l := &policyListener{active: &activeAgents{}, crlFile: filepath.Join(t.TempDir(), "agents.crl"), caFile: filepath.Join(t.TempDir(), "agents.crt"), now: time.Now()}
 	l.root = newAuthority(t, nil, "root")
 	l.agents, l.services, l.ops = newAuthority(t, &l.root, "agents"), newAuthority(t, &l.root, "services"), newAuthority(t, &l.root, "ops")
 	l.active.set("agt_dev")
 
-	list, err := crl.New(crl.Config{Issuer: l.agents.cert, File: l.crlFile, Now: func() time.Time {
+	writeCA(t, l.caFile, pemOf(l.agents))
+	agentCAs, err := daemon.NewIssuerReloader("agents", l.caFile, config.ReadIssuerCAs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := crl.New(crl.Config{Issuers: agentCAs.Issuers, File: l.crlFile, Now: func() time.Time {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		return l.now
@@ -182,10 +210,10 @@ func newPolicyListener(t *testing.T) *policyListener {
 	srv, err := daemon.NewMTLSServer(daemon.ServerConfig{Registry: registry, Admin: admin}, daemon.MTLSConfig{
 		CertFile: crt, KeyFile: key, Agents: l.active,
 		Policies: []daemon.IssuerPolicy{
-			{Name: "agents", Issuer: l.agents.cert, SANSuffix: agentSuffix, Class: domain.ClassAgent, Revocation: list},
-			{Name: "services", Issuer: l.services.cert, SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"builds"}},
-			{Name: "ops", Issuer: l.ops.cert, SANSuffix: opsSuffix, Class: domain.ClassOperator, AllowedIdentities: []string{"recovery"}},
-			{Name: "services of the ops CA", Issuer: l.ops.cert, SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"builds"}},
+			{Name: "agents", Issuers: agentCAs.Issuers, SANSuffix: agentSuffix, Class: domain.ClassAgent, Revocation: list},
+			{Name: "services", Issuers: only(l.services.cert), SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"builds"}},
+			{Name: "ops", Issuers: only(l.ops.cert), SANSuffix: opsSuffix, Class: domain.ClassOperator, AllowedIdentities: []string{"recovery"}},
+			{Name: "services of the ops CA", Issuers: only(l.ops.cert), SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"builds"}},
 		},
 	})
 	if err != nil {
@@ -252,6 +280,9 @@ func (c caller) get(t *testing.T, path string) (status int, reused bool) {
 		return 0, false
 	}
 	defer resp.Body.Close()
+	if want := c.hc.Transport.(*http.Transport).ForceAttemptHTTP2; want != (resp.ProtoMajor == 2) {
+		t.Errorf("answer over %s", resp.Proto)
+	}
 	io.Copy(io.Discard, resp.Body) //nolint:errcheck // for reuse
 	return resp.StatusCode, reused
 }
@@ -376,11 +407,11 @@ func TestQuarantinedAgent(t *testing.T) {
 }
 
 func TestIssuerPoliciesRefused(t *testing.T) {
-	ca := newAuthority(t, nil, "ca")
+	ca, other, third := newAuthority(t, nil, "ca"), newAuthority(t, nil, "other"), newAuthority(t, nil, "third")
 	leaf := sign(t, &ca, &x509.Certificate{SerialNumber: big.NewInt(2)})
 	crt, key := writeKeyPair(t, tls.Certificate{Certificate: leaf.chain, PrivateKey: leaf.key})
-	agents := daemon.IssuerPolicy{Name: "a", Issuer: ca.cert, SANSuffix: agentSuffix, Class: domain.ClassAgent}
-	service := daemon.IssuerPolicy{Name: "s", Issuer: ca.cert, SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"ci"}}
+	agents := daemon.IssuerPolicy{Name: "a", Issuers: only(ca.cert), SANSuffix: agentSuffix, Class: domain.ClassAgent}
+	service := daemon.IssuerPolicy{Name: "s", Issuers: only(ca.cert), SANSuffix: serviceSuffix, Class: domain.ClassService, AllowedIdentities: []string{"ci"}}
 	edit := func(p daemon.IssuerPolicy, f func(*daemon.IssuerPolicy)) []daemon.IssuerPolicy {
 		f(&p)
 		return []daemon.IssuerPolicy{p}
@@ -395,13 +426,19 @@ func TestIssuerPoliciesRefused(t *testing.T) {
 	if _, err := daemon.NewMTLSServer(daemon.ServerConfig{}, with(func(*daemon.MTLSConfig) {})); err != nil {
 		t.Fatal(err)
 	}
+	// The certificates of one policy may share their name and key.
+	if _, err := daemon.NewMTLSServer(daemon.ServerConfig{}, with(func(c *daemon.MTLSConfig) {
+		c.Policies[0].Issuers = only(ca.cert, ca.cert, other.cert)
+	})); err != nil {
+		t.Error(err)
+	}
 	for want, cfg := range map[string]daemon.MTLSConfig{
 		"replace the client CA":     with(func(c *daemon.MTLSConfig) { c.ClientCAFile = crt }),
 		"SAN suffix: remove":        with(func(c *daemon.MTLSConfig) { c.SANSuffix = agentSuffix }),
 		"certificate and key":       with(func(c *daemon.MTLSConfig) { c.KeyFile = "" }),
 		"needs the agent directory": with(func(c *daemon.MTLSConfig) { c.Agents = nil }),
 		"must be a CA": with(func(c *daemon.MTLSConfig) {
-			c.Policies = edit(agents, func(p *daemon.IssuerPolicy) { p.Issuer = leaf.cert })
+			c.Policies = edit(agents, func(p *daemon.IssuerPolicy) { p.Issuers = only(ca.cert, leaf.cert) })
 		}),
 		"SAN suffix is required": with(func(c *daemon.MTLSConfig) {
 			c.Policies = edit(agents, func(p *daemon.IssuerPolicy) { p.SANSuffix = "." })
@@ -413,6 +450,11 @@ func TestIssuerPoliciesRefused(t *testing.T) {
 		"takes no allowed": with(func(c *daemon.MTLSConfig) {
 			c.Policies = edit(agents, func(p *daemon.IssuerPolicy) { p.AllowedIdentities = []string{"ci"} })
 		}),
+		`"a" and "s" have the same issuer`: with(func(c *daemon.MTLSConfig) {
+			c.Policies = []daemon.IssuerPolicy{agents, service}
+			c.Policies[0].Issuers = only(ca.cert, other.cert)
+			c.Policies[1].Issuers, c.Policies[1].SANSuffix = only(third.cert, other.cert), agentSuffix
+		}),
 		"same issuer and SAN suffix": with(func(c *daemon.MTLSConfig) {
 			c.Policies = append(c.Policies, edit(service, func(p *daemon.IssuerPolicy) { p.SANSuffix = "Agents.example.com" })...)
 		}),
@@ -420,5 +462,105 @@ func TestIssuerPoliciesRefused(t *testing.T) {
 		if _, err := daemon.NewMTLSServer(daemon.ServerConfig{}, cfg); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want %q", err, want)
 		}
+	}
+}
+
+// The CA of the agents moves to a new certificate while Pylon runs.
+func TestIssuerRotation(t *testing.T) {
+	both(t, func(t *testing.T, h2 bool) {
+		l := newPolicyListener(t)
+		next, sibling := newAuthority(t, &l.root, "agents"), newAuthority(t, &l.root, "agents")
+		oldCert, newCert := l.agents.client(t, 10, "agt_dev"+agentSuffix), next.client(t, 11, "agt_dev"+agentSuffix)
+		siblingCert := sibling.client(t, 12, "agt_dev"+agentSuffix)
+		onOld, onNew := l.caller(t, oldCert, h2), l.caller(t, newCert, h2)
+		onOld.expect(t, "old CA", 200, false)
+		onNew.expect(t, "new CA before the file has it", 0, false)
+
+		writeCA(t, l.caFile, pemOf(l.agents, next))
+		onNew.expect(t, "overlap, new CA", 200, false)
+		onOld.expect(t, "overlap, old CA, open connection", 200, true)
+		l.caller(t, oldCert, h2).expect(t, "overlap, old CA, new connection", 200, false)
+		l.caller(t, siblingCert, h2).expect(t, "overlap, sibling CA", 0, false)
+		l.caller(t, l.services.client(t, 10, "agt_dev"+agentSuffix), h2).expect(t, "overlap, CA of another policy", 0, false)
+		l.caller(t, l.root.client(t, 10, "agt_dev"+agentSuffix), h2).expect(t, "overlap, root", 0, false)
+
+		// The new key starts its numbers again, and its list covers both.
+		next.writeCRL(t, l.crlFile, 1, next, 13)
+		l.sync(t)
+		onOld.expect(t, "list of the new CA, old CA", 200, true)
+		onNew.expect(t, "list of the new CA, new CA", 200, true)
+		l.caller(t, next.client(t, 13, "agt_dev"+agentSuffix), h2).expect(t, "revoked by the new CA", 0, false)
+
+		for name, data := range map[string][]byte{
+			"empty":     {},
+			"cut off":   pemOf(l.agents, next)[:len(pemOf(l.agents))+100],
+			"not a CA":  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: oldCert.Certificate[0]}),
+			"not a PEM": []byte("garbage"),
+		} {
+			writeCA(t, l.caFile, data)
+			onOld.expect(t, name+" file, open connection", 200, true)
+			l.caller(t, newCert, h2).expect(t, name+" file, new connection", 200, false)
+			l.caller(t, siblingCert, h2).expect(t, name+" file, sibling CA", 0, false)
+		}
+		if err := os.Remove(l.caFile); err != nil {
+			t.Fatal(err)
+		}
+		onOld.expect(t, "no file", 200, true)
+
+		writeCA(t, l.caFile, pemOf(next))
+		onOld.expect(t, "old CA removed, open connection", 401, true)
+		onOld.hc.CloseIdleConnections()
+		onOld.expect(t, "old CA removed, resumed session", 0, false)
+		l.caller(t, oldCert, h2).expect(t, "old CA removed, new connection", 0, false)
+		onNew.expect(t, "old CA removed, new CA", 200, true)
+		l.caller(t, newCert, h2).expect(t, "old CA removed, new CA, new connection", 200, false)
+
+	})
+}
+
+func TestIssuerReloader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ca.crt")
+	if _, err := daemon.NewIssuerReloader("a", path, config.ReadIssuerCAs); err == nil {
+		t.Error("started without the file")
+	}
+	writeCA(t, path, []byte("garbage"))
+	if _, err := daemon.NewIssuerReloader("a", path, config.ReadIssuerCAs); err == nil {
+		t.Error("started with an invalid file")
+	}
+
+	first, second := newAuthority(t, nil, "ca"), newAuthority(t, nil, "ca")
+	writeCA(t, path, pemOf(first))
+	reads := 0
+	r, err := daemon.NewIssuerReloader("a", path, func(p string) ([]*x509.Certificate, error) {
+		reads++ // under the lock of the reloader
+		return config.ReadIssuerCAs(p)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := r.Issuers(); len(got) != 1 || !got[0].Equal(first.cert) {
+				t.Errorf("%d certificates", len(got))
+			}
+		})
+	}
+	wg.Wait()
+	if reads != 1 {
+		t.Errorf("read an unchanged file %d times", reads)
+	}
+
+	// A renamed file counts, even with the size and time of the one before.
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCA(t, path+".new", pemOf(second))
+	if err := errors.Join(os.Chtimes(path+".new", info.ModTime(), info.ModTime()), os.Rename(path+".new", path)); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Issuers(); len(got) != 1 || !got[0].Equal(second.cert) {
+		t.Error("kept the certificate of a replaced file")
 	}
 }
