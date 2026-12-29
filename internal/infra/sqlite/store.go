@@ -36,7 +36,10 @@ CREATE TABLE IF NOT EXISTS services (
 	display     TEXT NOT NULL,
 	created_at  TEXT NOT NULL,
 	updated_at  TEXT NOT NULL,
-	commands_path TEXT NOT NULL DEFAULT '' -- see upgrade
+	commands_path TEXT NOT NULL DEFAULT '', -- this and below: see upgrade
+	seed_key         TEXT NOT NULL DEFAULT '', -- the startup service it was seeded from
+	seeded_url       TEXT NOT NULL DEFAULT '',
+	seeded_probe_url TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS settings (
 	id            INTEGER PRIMARY KEY CHECK (id = 1),
@@ -46,7 +49,8 @@ CREATE TABLE IF NOT EXISTS settings (
 	updated_at    TEXT NOT NULL,
 	route_private_addresses TEXT NOT NULL DEFAULT '[]', -- JSON array; see upgrade
 	app_domain              TEXT NOT NULL DEFAULT '',   -- see upgrade
-	public_url              TEXT NOT NULL DEFAULT ''    -- see upgrade
+	public_url              TEXT NOT NULL DEFAULT '',   -- see upgrade
+	seeded_public_url       TEXT NOT NULL DEFAULT ''    -- see upgrade
 );
 CREATE TABLE IF NOT EXISTS theme (
 	id         INTEGER PRIMARY KEY CHECK (id = 1),
@@ -276,24 +280,40 @@ func Open(ctx context.Context, path string) (domain.Store, error) {
 
 // OpenExisting is Open for a database that must exist already.
 func OpenExisting(ctx context.Context, path string) (domain.Store, error) {
-	abs, err := filepath.Abs(path)
+	abs, err := existing(path)
 	if err != nil {
-		return nil, fmt.Errorf("resolve database path %q: %w", path, err)
-	}
-	if _, err := os.Stat(abs); err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
+		return nil, err
 	}
 	return open(ctx, abs)
 }
 
-func open(ctx context.Context, abs string) (domain.Store, error) {
-	dsn := (&url.URL{Scheme: "file", Path: abs}).String() +
-		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"
-	db, err := sql.Open("sqlite", dsn)
+// existing returns the absolute path of a database file that must exist.
+func existing(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve database path %q: %w", path, err)
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return "", fmt.Errorf("open database: %w", err)
+	}
+	return abs, nil
+}
+
+// connect returns the database at abs with the options of the driver in query.
+func connect(abs, query string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: abs, RawQuery: query}).String())
 	if err != nil {
 		return nil, fmt.Errorf("open database %q: %w", abs, err)
 	}
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func open(ctx context.Context, abs string) (domain.Store, error) {
+	db, err := connect(abs, "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
 
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		db.Close()
@@ -315,6 +335,11 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		{"settings", "route_private_addresses", `ALTER TABLE settings ADD COLUMN route_private_addresses TEXT NOT NULL DEFAULT '[]'`},
 		{"settings", "app_domain", `ALTER TABLE settings ADD COLUMN app_domain TEXT NOT NULL DEFAULT ''`},
 		{"settings", "public_url", `ALTER TABLE settings ADD COLUMN public_url TEXT NOT NULL DEFAULT ''`},
+		// '' says that nothing is known to come from the startup configuration.
+		{"settings", "seeded_public_url", `ALTER TABLE settings ADD COLUMN seeded_public_url TEXT NOT NULL DEFAULT ''`},
+		{"services", "seed_key", `ALTER TABLE services ADD COLUMN seed_key TEXT NOT NULL DEFAULT ''`},
+		{"services", "seeded_url", `ALTER TABLE services ADD COLUMN seeded_url TEXT NOT NULL DEFAULT ''`},
+		{"services", "seeded_probe_url", `ALTER TABLE services ADD COLUMN seeded_probe_url TEXT NOT NULL DEFAULT ''`},
 		{"route_certificate_settings", "public_dns_provider", `ALTER TABLE route_certificate_settings ADD COLUMN public_dns_provider TEXT NOT NULL DEFAULT ''`},
 		{"route_certificate_settings", "public_dns_zone_id", `ALTER TABLE route_certificate_settings ADD COLUMN public_dns_zone_id TEXT NOT NULL DEFAULT ''`},
 		{"route_tickets", "state_digest", `ALTER TABLE route_tickets ADD COLUMN state_digest TEXT NOT NULL DEFAULT ''`},
@@ -445,11 +470,15 @@ func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
 	for _, svc := range seed.Services {
 		svc.ID, svc.CreatedAt = newID("svc_"), now()
 		svc.UpdatedAt = svc.CreatedAt
+		svc.SeededURL, svc.SeededProbeURL = svc.URL, svc.ProbeURL
 		if err := insertService(ctx, tx, svc); err != nil {
 			return false, fmt.Errorf("seed service %q: %w", svc.URL, err)
 		}
 	}
 	if err := putSettings(ctx, tx, seed.Settings); err != nil {
+		return false, fmt.Errorf("seed settings: %w", err)
+	}
+	if err := markPublicURLSeeded(ctx, tx); err != nil {
 		return false, fmt.Errorf("seed settings: %w", err)
 	}
 	if seed.Settings.FortName != "" {

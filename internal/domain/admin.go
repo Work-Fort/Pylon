@@ -16,6 +16,16 @@ type ServiceRecord struct {
 	CommandsPath string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+
+	// SeedKey names the startup service that the record was seeded from, and is
+	// empty for all others. Only Seed and a reconciled restore set it and the two
+	// below: CreateService and UpdateService ignore them.
+	SeedKey string
+	// SeededURL and SeededProbeURL are the addresses that the startup
+	// configuration gave. SeededURL without SeedKey marks a seeded record whose
+	// startup service had no key.
+	SeededURL      string
+	SeededProbeURL string
 }
 
 // Target converts the record into a probe target.

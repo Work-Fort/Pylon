@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
@@ -145,7 +143,7 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 // change brings.
 func (a *Admin) checkAddresses(s domain.Settings, change routes.Change, services []domain.ServiceRecord) error {
 	if change.PublicURL != nil && s.PublicURL != "" {
-		if err := checkPublicURL(s.PublicURL); err != nil {
+		if err := domain.CheckPublicURL(s.PublicURL); err != nil {
 			return err
 		}
 	}
@@ -173,19 +171,4 @@ func (a *Admin) checkAddresses(s domain.Settings, change routes.Change, services
 		return fmt.Errorf("app_domain %q %w", s.AppDomain, err)
 	}
 	return nil
-}
-
-// checkPublicURL reports whether raw is an https origin and nothing more.
-func checkPublicURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err == nil && u.Scheme == "https" && strings.EqualFold(raw, "https://"+u.Host) && domain.ValidHost(u.Hostname()) {
-		// The host without a port, or with a valid one.
-		if !strings.HasSuffix(u.Host, ":"+u.Port()) {
-			return nil
-		}
-		if p, err := strconv.ParseUint(u.Port(), 10, 16); err == nil && p > 0 {
-			return nil
-		}
-	}
-	return errors.New("public_url must be an absolute https URL without path, query, fragment or credentials, such as https://fort.example")
 }

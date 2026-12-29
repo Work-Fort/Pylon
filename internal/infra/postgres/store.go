@@ -90,9 +90,8 @@ func Location(databaseURL string) (string, error) {
 	return (&url.URL{Scheme: "postgres", Host: host, Path: "/" + cfg.Database}).String(), nil
 }
 
-// Open connects to the database at databaseURL, which must exist, and applies
-// the migrations it lacks.
-func Open(ctx context.Context, databaseURL string) (domain.Store, error) {
+// connect returns the database at databaseURL once the server answers.
+func connect(ctx context.Context, databaseURL string) (*sql.DB, error) {
 	cfg, err := parse(databaseURL)
 	if err != nil {
 		return nil, err
@@ -107,6 +106,16 @@ func Open(ctx context.Context, databaseURL string) (domain.Store, error) {
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close() //nolint:errcheck // the first error says more
 		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+	return db, nil
+}
+
+// Open connects to the database at databaseURL, which must exist, and applies
+// the migrations it lacks.
+func Open(ctx context.Context, databaseURL string) (domain.Store, error) {
+	db, err := connect(ctx, databaseURL)
+	if err != nil {
+		return nil, err
 	}
 	if err := migrate(ctx, db); err != nil {
 		db.Close() //nolint:errcheck // the first error says more
@@ -238,11 +247,15 @@ func seedTx(ctx context.Context, tx *sql.Tx, seed domain.Seed) (bool, error) {
 	for _, svc := range seed.Services {
 		svc.ID, svc.CreatedAt = newID("svc_"), now()
 		svc.UpdatedAt = svc.CreatedAt
+		svc.SeededURL, svc.SeededProbeURL = svc.URL, svc.ProbeURL
 		if err := insertService(ctx, tx, svc); err != nil {
 			return false, fmt.Errorf("seed service %q: %w", svc.URL, err)
 		}
 	}
 	if err := putSettings(ctx, tx, seed.Settings); err != nil {
+		return false, fmt.Errorf("seed settings: %w", err)
+	}
+	if err := markPublicURLSeeded(ctx, tx); err != nil {
 		return false, fmt.Errorf("seed settings: %w", err)
 	}
 	if seed.Settings.FortName != "" {

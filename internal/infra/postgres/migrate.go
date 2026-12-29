@@ -22,15 +22,24 @@ var migrations embed.FS
 // migrate applies the migrations that the database lacks, all or none. Instances
 // that start at the same time wait for each other.
 func migrate(ctx context.Context, db *sql.DB) error {
-	files, err := fs.Glob(migrations, "migrations/*.sql") // sorted
-	if err != nil {
-		return err
-	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if err := migrateTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// migrateTx is migrate in tx, which must see what others commit. It holds the
+// write lock until tx ends.
+func migrateTx(ctx context.Context, tx *sql.Tx) error {
+	files, err := fs.Glob(migrations, "migrations/*.sql") // sorted
+	if err != nil {
+		return err
+	}
 	// Another instance may be busy with a long migration.
 	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '60s'`); err != nil {
 		return err
@@ -69,5 +78,5 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("record %s: %w", file, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }

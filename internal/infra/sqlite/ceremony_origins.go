@@ -56,7 +56,11 @@ func currentCeremonyOrigin(ctx context.Context, tx *sql.Tx, id string, expected 
 
 // ListCeremonyOrigins returns every ceremony origin, by ID.
 func (s *Store) ListCeremonyOrigins(ctx context.Context) ([]domain.CeremonyOrigin, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+ceremonyOriginColumns+` FROM ceremony_origins ORDER BY id`)
+	return listCeremonyOrigins(ctx, s.db)
+}
+
+func listCeremonyOrigins(ctx context.Context, q querier) ([]domain.CeremonyOrigin, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+ceremonyOriginColumns+` FROM ceremony_origins ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list ceremony origins: %w", err)
 	}

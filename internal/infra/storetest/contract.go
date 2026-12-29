@@ -25,6 +25,7 @@ func Run(t *testing.T, newDB New) {
 		test func(*testing.T, New)
 	}{
 		{"SeedOnceAndPersist", testSeedOnceAndPersist},
+		{"SeedOwnership", testSeedOwnership},
 		{"ServiceConflictsAndNotFound", testServiceConflictsAndNotFound},
 		{"PolicyRecords", testPolicyRecords},
 		{"SuperAdminGuard", testSuperAdminGuard},

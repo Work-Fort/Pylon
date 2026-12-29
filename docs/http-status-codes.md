@@ -8,7 +8,7 @@ Pylon, and Scope. It is the single source of truth for this contract.
 Pylon polls each service at `GET /ui/health` by default. The service catalog
 lives in Pylon's database and is changed through the management API below.
 YAML (`services:`) or `PYLON_SERVICES` (comma-separated
-`<url>[|<probe_url>[|<health_path>[|<name>]]]`) only seed an empty database;
+`<url>[|<probe_url>[|<health_path>[|<name>[|<seed_key>]]]]`) only seed an empty database;
 on any other, Pylon logs one warning that they are ignored.
 
 - If `probe_url` is set, Pylon probes `probe_url` internally while advertising

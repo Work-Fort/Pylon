@@ -47,6 +47,13 @@ func putSettings(ctx context.Context, x execer, s domain.Settings) error {
 	return err
 }
 
+// markPublicURLSeeded records the stored public_url as the one that the startup
+// configuration gave.
+func markPublicURLSeeded(ctx context.Context, x execer) error {
+	_, err := x.ExecContext(ctx, `UPDATE settings SET seeded_public_url = public_url WHERE id = 1`)
+	return err
+}
+
 // settingSetKey is the meta key that records that a setting has been set.
 func settingSetKey(name domain.SettingName) string { return "setting_set_at:" + string(name) }
 

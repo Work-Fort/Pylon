@@ -57,6 +57,16 @@ func (d Database) Open(ctx context.Context) (domain.Store, error) {
 	return sqlite.Open(ctx, d.path)
 }
 
+// ReconcileRestore changes the addresses in the database, which must exist, as
+// plan says. If plan fails or changes nothing, the database stays as it is, also
+// its schema.
+func (d Database) ReconcileRestore(ctx context.Context, plan domain.PlanRestore) error {
+	if d.url != "" {
+		return postgres.ReconcileRestore(ctx, d.url, plan)
+	}
+	return sqlite.ReconcileRestore(ctx, d.path, plan)
+}
+
 // OpenExisting is Open for a SQLite file that must exist already.
 func (d Database) OpenExisting(ctx context.Context) (domain.Store, error) {
 	if d.url != "" {
