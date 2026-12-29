@@ -75,6 +75,20 @@ issuers:
 		t.Errorf("several certificates: %d, %v", len(certs), err)
 	}
 
+	// The names label metrics, so they are unique and valid UTF-8.
+	entry := func(name, suffix string) string {
+		return "{name: " + name + ", ca_file: " + ca + ", san_suffix: " + suffix + ".example.com, class: service, allowed_identities: [ci]}"
+	}
+	got, err = load("issuers: [" + strings.Join([]string{entry("a", "a"), entry("a", "b"), entry("a#2", "c"), entry("a", "d"), entry("!!binary /w==", "e")}, ", ") + "]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"a", "a#2", "a#2#2", "a#3", "\uFFFD"} {
+		if got[i].Name != want {
+			t.Errorf("name %d = %q, want %q", i, got[i].Name, want)
+		}
+	}
+
 	service := func(rest string) string {
 		return "issuers: [{ca_file: " + ca + ", san_suffix: .s.example.com, class: service, " + rest + "}]"
 	}

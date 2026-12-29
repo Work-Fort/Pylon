@@ -46,7 +46,12 @@ type ServerConfig struct {
 	// VMEvents takes the lifecycle webhooks of Nexus. Optional.
 	VMEvents VMEvents
 	// Teams is reported by the GET /v1/health hive_directory check. Optional.
-	Teams TeamSync
+	Teams SyncReporter
+	// Principals is reported by the GET /v1/health hive_principals check. Optional.
+	Principals SyncReporter
+	// RevocationLists are reported by the GET /v1/health mtls_crl:<issuer>
+	// checks. Optional.
+	RevocationLists []RevocationListReporter
 	// Combine is reported by the GET /v1/health combine check. Optional.
 	Combine CallReporter
 }
@@ -92,6 +97,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	// Unauthenticated on the public listener
 	health := NewHealth(cfg.Version, cfg.DB, cfg.Registry)
 	health.teams, health.combine = cfg.Teams, cfg.Combine
+	health.principals, health.crls = cfg.Principals, cfg.RevocationLists
 	mux.Handle("GET /v1/health", health)
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 

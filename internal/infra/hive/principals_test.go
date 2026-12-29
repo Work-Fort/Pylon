@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
 func TestPrincipals(t *testing.T) {
@@ -98,4 +100,49 @@ func TestPrincipals(t *testing.T) {
 	if err := sync(200, `{"etag":"v3","principals":[]}`); err != nil {
 		t.Errorf("empty directory: %v", err)
 	}
+}
+
+func TestPrincipalsSyncStatus(t *testing.T) {
+	status := http.StatusBadGateway
+	cfg := serving(t, "/v1/directory/principals", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			io.WriteString(w, `{"etag":"v1","principals":[]}`) //nolint:errcheck // test
+		}
+	})
+	start := time.Now()
+	now := start
+	cfg.Now = func() time.Time { return now }
+	p, err := NewPrincipals(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(when string, w domain.SyncStatus) {
+		t.Helper()
+		if got := p.SyncStatus(); got != w {
+			t.Errorf("%s: %+v, want %+v", when, got, w)
+		}
+	}
+	sync := func(ctx context.Context, answer int) {
+		status = answer
+		p.Sync(ctx) //nolint:errcheck // the status is what counts
+	}
+	ctx := context.Background()
+
+	want("before the first sync", domain.SyncStatus{})
+	sync(ctx, http.StatusBadGateway)
+	want("first sync failed", domain.SyncStatus{Failure: "status 502", Failures: 1})
+	sync(ctx, http.StatusOK)
+	want("synced", domain.SyncStatus{LastSync: start, Fresh: true, Failures: 1})
+	now = start.Add(agentAccessStaleAfter - time.Second)
+	sync(ctx, http.StatusForbidden)
+	want("failing with a fresh copy", domain.SyncStatus{LastSync: start, Fresh: true, Failure: "status 403", Failures: 2})
+	now = start.Add(agentAccessStaleAfter)
+	want("stale", domain.SyncStatus{LastSync: start, Failure: "status 403", Failures: 2})
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	sync(stopped, http.StatusOK)
+	want("shutting down", domain.SyncStatus{LastSync: start, Failure: "status 403", Failures: 2})
+	sync(ctx, http.StatusNotModified)
+	want("confirmed", domain.SyncStatus{LastSync: now, Fresh: true, Failures: 2})
 }

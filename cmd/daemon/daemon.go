@@ -792,23 +792,62 @@ func mtlsAddr(opts runOptions) string {
 	return opts.mtlsAddr
 }
 
-// issuerPolicies returns the policies of --mtls-issuer-policy-file, and what
-// must run to keep them current. Without the flag there are none.
-func issuerPolicies(opts runOptions) (policies []pylonDaemon.IssuerPolicy, agents domain.AgentAccess, run []func(context.Context), err error) {
+// issuers are the policies of --mtls-issuer-policy-file and what they rely on.
+type issuers struct {
+	policies []pylonDaemon.IssuerPolicy
+	// principals is nil without a policy of the class agent.
+	principals *hive.Principals
+	lists      []pylonDaemon.RevocationListReporter
+	// run keeps the principals and revocation lists current.
+	run []func(context.Context)
+}
+
+// agents is nil without a policy of the class agent.
+func (i issuers) agents() domain.AgentAccess {
+	if i.principals == nil {
+		return nil
+	}
+	return i.principals
+}
+
+// start keeps the principals and revocation lists current until ctx is done.
+func (i issuers) start(ctx context.Context) {
+	for _, run := range i.run {
+		go run(ctx)
+	}
+}
+
+// report adds the state of what start keeps current to the health check and
+// the metrics.
+func (i issuers) report(cfg *pylonDaemon.ServerConfig, metrics *pylonDaemon.Metrics) {
+	if i.principals != nil {
+		cfg.Principals = i.principals
+		metrics.ObservePrincipalSync(i.principals)
+	}
+	if len(i.lists) > 0 {
+		cfg.RevocationLists = i.lists
+		metrics.ObserveRevocationLists(i.lists)
+	}
+}
+
+// issuerPolicies reads --mtls-issuer-policy-file. Without the flag there are no
+// issuers.
+func issuerPolicies(opts runOptions) (issuers, error) {
+	var res issuers
 	if opts.mtlsPolicyFile == "" {
-		return nil, nil, nil, nil
+		return res, nil
 	}
 	if opts.mtlsCACert != "" || opts.mtlsSANSuffix != "" {
-		return nil, nil, nil, errors.New("--mtls-issuer-policy-file cannot be combined with --mtls-ca-cert or --mtls-san-suffix, which it replaces")
+		return issuers{}, errors.New("--mtls-issuer-policy-file cannot be combined with --mtls-ca-cert or --mtls-san-suffix, which it replaces")
 	}
 	entries, err := config.LoadIssuerPolicies(opts.mtlsPolicyFile)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %w", err)
+		return issuers{}, fmt.Errorf("--mtls-issuer-policy-file: %w", err)
 	}
 	for _, e := range entries {
 		cas, err := pylonDaemon.NewIssuerReloader(e.Name, e.CAFile, config.ReadIssuerCAs)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
+			return issuers{}, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
 		}
 		p := pylonDaemon.IssuerPolicy{Name: e.Name, Issuers: cas.Issuers, SANSuffix: e.SANSuffix, Class: e.Class, AllowedIdentities: e.AllowedIdentities}
 		if e.HasCRL() {
@@ -817,27 +856,28 @@ func issuerPolicies(opts runOptions) (policies []pylonDaemon.IssuerPolicy, agent
 				Refresh: time.Duration(e.CRLRefresh), MaxAge: time.Duration(e.CRLMaxAge),
 			})
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
+				return issuers{}, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
 			}
 			p.Revocation = list
-			run = append(run, list.Run)
+			res.lists = append(res.lists, list)
+			res.run = append(res.run, list.Run)
 		} else {
 			log.Warn("issuer policy has no revocation list: its certificates stay valid until they expire", "policy", e.Name)
 		}
-		if e.Class == domain.ClassAgent && agents == nil {
+		if e.Class == domain.ClassAgent && res.principals == nil {
 			if opts.hiveURL == "" {
-				return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: the class agent needs --hive-url", e.Name)
+				return issuers{}, fmt.Errorf("--mtls-issuer-policy-file: %s: the class agent needs --hive-url", e.Name)
 			}
 			principals, err := hive.NewPrincipals(hive.Config{URL: opts.hiveURL, CertFile: opts.hiveCert, KeyFile: opts.hiveKey, CACertFile: opts.hiveCACert})
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("--hive-url: %w", err)
+				return issuers{}, fmt.Errorf("--hive-url: %w", err)
 			}
-			agents = principals
-			run = append(run, principals.Run)
+			res.principals = principals
+			res.run = append(res.run, principals.Run)
 		}
-		policies = append(policies, p)
+		res.policies = append(res.policies, p)
 	}
-	return policies, agents, run, nil
+	return res, nil
 }
 
 // ownPorts are the ports of Pylon's own listeners.
@@ -1060,7 +1100,7 @@ func run(opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	policies, agents, keepCurrent, err := issuerPolicies(opts)
+	issuers, err := issuerPolicies(opts)
 	if err != nil {
 		return err
 	}
@@ -1305,6 +1345,10 @@ func run(opts runOptions) error {
 	if opts.combineURL != "" {
 		serverConfig.Combine = builds
 	}
+	mtlsAddr := mtlsAddr(opts)
+	if mtlsAddr != "" { // otherwise nothing keeps them current
+		issuers.report(&serverConfig, metrics)
+	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {
 		return fmt.Errorf("create server: %w", err)
@@ -1312,7 +1356,6 @@ func run(opts runOptions) error {
 	servers := []*http.Server{srv}
 	serve := []func(*http.Server) error{pylonDaemon.ListenAndServe}
 
-	mtlsAddr := mtlsAddr(opts)
 	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert+opts.mtlsPolicyFile != "" {
 		log.Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
 	}
@@ -1323,15 +1366,13 @@ func run(opts runOptions) error {
 			KeyFile:      opts.mtlsKey,
 			ClientCAFile: opts.mtlsCACert,
 			SANSuffix:    opts.mtlsSANSuffix,
-			Policies:     policies,
-			Agents:       agents,
+			Policies:     issuers.policies,
+			Agents:       issuers.agents(),
 		})
 		if err != nil {
 			return fmt.Errorf("create mTLS server: %w", err)
 		}
-		for _, run := range keepCurrent {
-			go run(daemonCtx)
-		}
+		issuers.start(daemonCtx)
 		servers = append(servers, mtlsSrv)
 		serve = append(serve, pylonDaemon.ListenAndServeTLS)
 	}

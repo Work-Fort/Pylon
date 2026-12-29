@@ -26,6 +26,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/failure"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 )
 
@@ -40,9 +41,19 @@ const (
 	warnEvery = 15 * time.Minute
 )
 
+// Classes of failures that only a revocation list has.
+const (
+	classFile    = "file unreadable"
+	classInvalid = "invalid revocation list"
+	classFuture  = "revocation list issued in the future"
+	classExpired = "revocation list expired"
+	classTooOld  = "revocation list too old"
+	classOlder   = "revocation list older than the one in use"
+)
+
 // Config says where the list of an issuer is.
 type Config struct {
-	// Name stands for the issuer in the log.
+	// Name stands for the issuer in the log and in the status.
 	Name string
 	// Issuers returns the current certificates of the CA. One of them must have
 	// signed the list. There are several while the CA moves to a new one, and
@@ -84,6 +95,12 @@ type List struct {
 	// held has the last list of each key, with l.list. Each key numbers its
 	// lists on its own, and what one of them revoked stays revoked.
 	held map[string]*list
+	// readAt is when a source last had the current list or a newer one.
+	readAt time.Time
+	// failure is the class of the last sync's error, or "" if it succeeded.
+	failure string
+	// failures counts the failed syncs.
+	failures uint64
 }
 
 var _ domain.CertRevocation = (*List)(nil)
@@ -135,8 +152,7 @@ func (l *List) CheckSerial(serial *big.Int) error {
 			return domain.ErrCertRevoked
 		}
 	}
-	// A key that the CA gave up, maybe because it leaked, clears nothing.
-	if !hasKey(issuers, l.list.signer) || l.fresh(l.list) != nil {
+	if !l.counts(issuers) {
 		return domain.ErrRevocationUnknown
 	}
 	return nil
@@ -147,16 +163,37 @@ func hasKey(issuers []*x509.Certificate, key string) bool {
 	return slices.ContainsFunc(issuers, func(c *x509.Certificate) bool { return string(c.RawSubjectPublicKeyInfo) == key })
 }
 
+// counts reports whether there is a list that clears certificates now. A key
+// that the CA gave up, maybe because it leaked, clears nothing. The caller holds
+// mu.
+func (l *List) counts(issuers []*x509.Certificate) bool {
+	return l.list != nil && hasKey(issuers, l.list.signer) && l.fresh(l.list) == nil
+}
+
+// SyncStatus reports how the sync is doing, without reading a source.
+func (l *List) SyncStatus() domain.RevocationListStatus {
+	issuers := l.cfg.Issuers()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	st := domain.RevocationListStatus{Issuer: l.cfg.Name, SyncStatus: domain.SyncStatus{
+		LastSync: l.readAt, Failure: l.failure, Failures: l.failures,
+	}}
+	if l.list != nil {
+		st.Fresh, st.NextUpdate = l.counts(issuers), l.list.nextUpdate
+	}
+	return st
+}
+
 // fresh returns why the list doesn't count now, or nil.
 func (l *List) fresh(c *list) error {
 	now := l.cfg.Now()
 	switch {
 	case c.thisUpdate.After(now.Add(maxClockSkew)):
-		return errors.New("the revocation list was issued in the future")
+		return failure.As(classFuture, errors.New("the revocation list was issued in the future"))
 	case !now.Before(c.nextUpdate):
-		return fmt.Errorf("the revocation list expired at %s", c.nextUpdate.Format(time.RFC3339))
+		return failure.As(classExpired, fmt.Errorf("the revocation list expired at %s", c.nextUpdate.Format(time.RFC3339)))
 	case l.cfg.MaxAge > 0 && now.Sub(c.thisUpdate) >= l.cfg.MaxAge:
-		return fmt.Errorf("the revocation list of %s is older than %s", c.thisUpdate.Format(time.RFC3339), l.cfg.MaxAge)
+		return failure.As(classTooOld, fmt.Errorf("the revocation list of %s is older than %s", c.thisUpdate.Format(time.RFC3339), l.cfg.MaxAge))
 	}
 	return nil
 }
@@ -186,12 +223,27 @@ func (l *List) Run(ctx context.Context) {
 }
 
 // errOlder refuses an old copy, which could bring a revoked certificate back.
-var errOlder = errors.New("the revocation list is older than the one in use")
+var errOlder = failure.As(classOlder, errors.New("the revocation list is older than the one in use"))
 
 // Sync reads every source once. A valid list replaces the current one unless
 // it is older. The error covers every source that failed, also when another one
 // has a valid list. Of two sources, one may lag behind the other.
 func (l *List) Sync(ctx context.Context) error {
+	cause, err := l.sync(ctx)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case err == nil:
+		l.failure = ""
+	case ctx.Err() == nil: // Pylon shutting down says nothing about the list.
+		l.failure = failure.Class(cause)
+		l.failures++
+	}
+	return err
+}
+
+// sync returns the error that best says what is wrong, and all of them.
+func (l *List) sync(ctx context.Context) (cause, all error) {
 	var errs []error
 	if l.cfg.File != "" {
 		errs = append(errs, l.take(readFile(l.cfg.File)))
@@ -202,11 +254,17 @@ func (l *List) Sync(ctx context.Context) error {
 	if len(errs) == 2 {
 		for i, err := range errs {
 			if errors.Is(err, errOlder) && errs[1-i] == nil {
-				return nil
+				return nil, nil
 			}
 		}
 	}
-	return errors.Join(errs...)
+	for _, err := range errs {
+		// A source that lags is only the cause if the other one works.
+		if err != nil && (cause == nil || errors.Is(cause, errOlder)) {
+			cause = err
+		}
+	}
+	return cause, errors.Join(errs...)
 }
 
 // take verifies a list that was read and makes it the current one.
@@ -217,7 +275,7 @@ func (l *List) take(data []byte, err error) error {
 	issuers := l.cfg.Issuers()
 	c, err := parse(data, issuers)
 	if err != nil {
-		return err
+		return failure.As(classInvalid, err)
 	}
 	if err := l.fresh(c); err != nil {
 		return err
@@ -233,17 +291,21 @@ func (l *List) take(data []byte, err error) error {
 		return errOlder
 	}
 	maps.DeleteFunc(l.held, func(key string, _ *list) bool { return !hasKey(issuers, key) })
-	l.list, l.held[c.signer] = c, c
+	l.list, l.held[c.signer], l.readAt = c, c, l.cfg.Now()
 	return nil
 }
 
 func readFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read revocation list: %w", err)
+		return nil, failure.As(classFile, fmt.Errorf("read revocation list: %w", err))
 	}
 	defer f.Close()
-	return readAll(f)
+	data, err := readAll(f)
+	if err != nil {
+		return nil, failure.As(classFile, err)
+	}
+	return data, nil
 }
 
 func readAll(r io.Reader) ([]byte, error) {
@@ -252,7 +314,7 @@ func readAll(r io.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("read revocation list: %w", err)
 	}
 	if len(data) > maxBody {
-		return nil, fmt.Errorf("the revocation list exceeds %d bytes", maxBody)
+		return nil, failure.As(classInvalid, fmt.Errorf("the revocation list exceeds %d bytes", maxBody))
 	}
 	return data, nil
 }
@@ -272,7 +334,7 @@ func (l *List) download(ctx context.Context) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download revocation list: status %d", resp.StatusCode)
+		return nil, failure.As(failure.Status(resp.StatusCode), fmt.Errorf("download revocation list: status %d", resp.StatusCode))
 	}
 	return readAll(resp.Body)
 }

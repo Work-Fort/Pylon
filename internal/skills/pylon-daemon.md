@@ -142,7 +142,7 @@ issuers it lists, and blocks revoked certificates and disabled agents:
 
 ```yaml
 issuers:
-  - name: agents                      # for the log
+  - name: agents                      # for the log, /v1/health (public) and metrics
     ca_file: /etc/pylon/agents-ca.crt # the one CA that signs these certificates itself, not the root above it; reloaded
     san_suffix: .agents.example.com   # the DNS SAN <id>.agents.example.com names the caller
     class: agent
@@ -205,8 +205,10 @@ How long a caller can still send requests, also on open connections (those in pr
 | Agent disabled in Hive | 40s: 30 until the next sync, 10 for the answer |
 | Agent disabled, but Hive doesn't answer Pylon | 15 minutes after the last successful sync |
 
-Failing syncs are logged when they start and then every 15 minutes. `GET /v1/health` doesn't report them: its
-`hive_directory` check is about the teams.
+Failing syncs are logged when they start and then every 15 minutes. `GET /v1/health` reports them as `hive_principals`
+and `mtls_crl:<name>`, first as `warning` and as `error` once callers are refused. To get an alert in time, watch
+`pylon_hive_principal_sync_failures_total`, `pylon_mtls_crl_failures_total` and
+`pylon_mtls_crl_next_update_timestamp_seconds - time()`.
 
 ## 5. `GET /v1/health`
 
@@ -237,6 +239,11 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 - `hive_directory` (only with `--hive-url`): `warning` while the team sync fails but the last copy is under 24h old
   (routes with `access.required_role_id` already answer 403 after 15 minutes);
   `error` before the first successful sync (so `503` right after the start) or once the copy is stale.
+- `hive_principals` (only with an `agent` issuer policy): `warning` while the sync of agent states fails but the last copy
+  is under 15 minutes old; `error` before the first successful sync or once stale, when every agent certificate is refused.
+- `mtls_crl:<name>` (one for each issuer policy with a revocation list): `warning` while a source fails but the list in use
+  still counts; `error` when there is no list, it is stale or its signer left `ca_file`, and every certificate of that issuer is refused. The message has the
+  list's `NextUpdate`. Neither check exists without the mTLS listener, because nothing syncs then.
 - `combine` (only with `--combine-url`): result of the most recent call Pylon made to Combine; `ok` with `not called yet`
   before any. A failed call is `warning` (degraded, not `503`) until a later one succeeds. The check itself never calls Combine.
 - Empty fields are left out: no `connected` in `services` means `0`.
@@ -255,12 +262,19 @@ Use `/v1/health` for container healthchecks and readiness; accept `200` and `218
 | `pylon_poll_last_completed_timestamp_seconds` | gauge | | Unix time the last full poll completed; 0 before the first. |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | | Unix time of the last successful Hive team sync; 0 before the first. Only with `--hive-url`. |
 | `pylon_hive_directory_sync_errors_total` | counter | | Failed Hive team syncs. Only with `--hive-url`. |
+| `pylon_hive_principal_sync_last_success_timestamp_seconds` | gauge | | Unix time of the last successful sync of agent states; 0 before the first. The `pylon_hive_principal_*` metrics exist only with an `agent` issuer policy. |
+| `pylon_hive_principal_sync_fresh` | gauge | | The copy counts (1), or every agent certificate is refused (0). |
+| `pylon_hive_principal_sync_failures_total` | counter | | Failed syncs of agent states. |
+| `pylon_mtls_crl_last_success_timestamp_seconds` | gauge | `issuer` | Unix time a source last had the current revocation list; 0 before the first. The `pylon_mtls_crl_*` metrics exist only for issuer policies with a list. |
+| `pylon_mtls_crl_next_update_timestamp_seconds` | gauge | `issuer` | Unix time the list in use expires (`NextUpdate`); 0 without one. `crl_max_age` can make it stale sooner. |
+| `pylon_mtls_crl_fresh` | gauge | `issuer` | The list counts (1), or every certificate of the issuer is refused (0). |
+| `pylon_mtls_crl_failures_total` | counter | `issuer` | Refreshes in which a source failed, also when the other one worked. |
 | `pylon_route_certificate_expiry_seconds` | gauge | `route_id`, `project_id` | Seconds left until the certificate of an enabled route expires, not a Unix time: compare it with a duration, for example `< 86400` for less than a day. Negative once it has expired. Routes without a certificate have no series. Only with `--route-secret-file`. |
 | `pylon_probe_duration_seconds` | histogram | | Duration of service probes. |
 | `pylon_probe_errors_total` | counter | `service` | Failed probes (unreachable, bad status, invalid manifest). Counts every failure, also those `GET /api/services` doesn't show. |
 
 Go runtime (`go_*`) and process (`process_*`) collectors are included. `service` is the advertised name, else the
-registration ID.
+registration ID. `issuer` is the `name` of the issuer policy, else `issuers[<index>]`; a repeated name gets `#2`, `#3`.
 
 ## 7. Examples
 

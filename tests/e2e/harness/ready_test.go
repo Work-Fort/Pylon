@@ -23,13 +23,13 @@ func TestProbeHealth_RejectsForeignListener(t *testing.T) {
 	defer pylon.Close()
 
 	client := &http.Client{Timeout: time.Second}
-	if err := probeHealth(client, foreign.URL+"/v1/health"); err == nil {
+	if err := probeHealth(client, foreign.URL+"/v1/health", false); err == nil {
 		t.Error("probeHealth accepted a 404 listener")
 	}
-	if err := probeHealth(client, notPylon.URL+"/v1/health"); err == nil {
+	if err := probeHealth(client, notPylon.URL+"/v1/health", false); err == nil {
 		t.Error("probeHealth accepted a non-Pylon JSON body")
 	}
-	if err := probeHealth(client, pylon.URL+"/v1/health"); err != nil {
+	if err := probeHealth(client, pylon.URL+"/v1/health", false); err != nil {
 		t.Errorf("probeHealth rejected Pylon health: %v", err)
 	}
 }

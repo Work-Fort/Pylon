@@ -38,6 +38,7 @@ type daemonConfig struct {
 	jwksCacheFile      string
 	oidcIssuerOverride string
 	localAuth          bool
+	unhealthyStart     bool
 	extraArgs          []string
 }
 
@@ -94,6 +95,12 @@ func WithOIDCIssuerOverride(issuerURL string) DaemonOption {
 // WithLocalAuth starts the daemon with --local-auth instead of an OIDC stub.
 func WithLocalAuth() DaemonOption {
 	return func(c *daemonConfig) { c.localAuth = true }
+}
+
+// WithUnhealthyStart also takes a daemon as started that reports itself
+// unhealthy or degraded.
+func WithUnhealthyStart() DaemonOption {
+	return func(c *daemonConfig) { c.unhealthyStart = true }
 }
 
 // WithArgs appends raw daemon flags.
@@ -244,7 +251,7 @@ func StartDaemon(binary, addr string, opts ...DaemonOption) (*Daemon, error) {
 		_, launchPort, _ := net.SplitHostPort(launchAddr)
 		launchArgs := append([]string{"--bind", host, "--port", launchPort}, args...)
 
-		d, bindConflict, err := launch(binary, launchArgs, env, launchAddr)
+		d, bindConflict, err := launch(binary, launchArgs, env, launchAddr, cfg.unhealthyStart)
 		if err == nil {
 			d.xdgDir = xdgDir
 			d.stub = stub
@@ -271,7 +278,7 @@ const readyTimeout = 30 * time.Second
 // GET /v1/health with Pylon's JSON body. It fails fast (returning the
 // daemon's output) if the process exits first; bindConflict reports
 // whether that exit was caused by the address already being in use.
-func launch(binary string, args, env []string, addr string) (d *Daemon, bindConflict bool, err error) {
+func launch(binary string, args, env []string, addr string, unhealthy bool) (d *Daemon, bindConflict bool, err error) {
 	stderrFile, err := os.CreateTemp("", "pylon-e2e-stderr-*")
 	if err != nil {
 		return nil, false, fmt.Errorf("create stderr temp file: %w", err)
@@ -330,7 +337,7 @@ func launch(binary string, args, env []string, addr string) (d *Daemon, bindConf
 		default:
 		}
 
-		probeErr := probeHealth(client, healthURL)
+		probeErr := probeHealth(client, healthURL, unhealthy)
 		if probeErr == nil {
 			// Re-check the process: a healthy answer from a daemon that
 			// has since died (or never bound) is not ours.
@@ -351,21 +358,22 @@ func launch(binary string, args, env []string, addr string) (d *Daemon, bindConf
 }
 
 // probeHealth requires GET /v1/health to answer 200 with Pylon's own
-// health JSON, so an unrelated listener on the same port never passes.
-func probeHealth(client *http.Client, url string) error {
+// health JSON, so an unrelated listener on the same port never passes. With
+// unhealthy, any status of that JSON will do.
+func probeHealth(client *http.Client, url string, unhealthy bool) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && !unhealthy {
 		return fmt.Errorf("GET /v1/health = %d: %s", resp.StatusCode, bytes.TrimSpace(body))
 	}
 	var h struct {
 		Status string `json:"status"`
 	}
-	if err := json.Unmarshal(body, &h); err != nil || h.Status != "healthy" {
+	if err := json.Unmarshal(body, &h); err != nil || h.Status != "healthy" && (!unhealthy || h.Status != "degraded" && h.Status != "unhealthy") {
 		return fmt.Errorf("GET /v1/health returned non-Pylon body: %s", bytes.TrimSpace(body))
 	}
 	return nil
