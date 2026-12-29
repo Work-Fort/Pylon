@@ -13,6 +13,10 @@ It has no source code, Go modules or secrets. The job brings a checkout, and Go 
 proxy; nothing else needs a network. The checks don't need root. There are no browsers, so `mise run e2e` skips the
 [browser check](browser-check.md). `tests/container/local-init.sh` needs Docker and runs only in GitHub CI.
 
+The store tests on PostgreSQL need a server, so `mise run test` skips them. To run them, set `PYLON_TEST_DATABASE_URL` to
+the URL of a server where the user may create databases, and use `mise run test-postgres`, as GitHub CI does. Each test
+makes a database of its own and drops it.
+
 ## Run the checks locally
 
 From the root of a clone:

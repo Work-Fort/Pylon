@@ -8,15 +8,13 @@ package routecerts
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
-	"github.com/Work-Fort/Pylon/internal/config"
+	"github.com/Work-Fort/Pylon/cmd/database"
 	"github.com/Work-Fort/Pylon/internal/domain"
-	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
@@ -25,13 +23,14 @@ const Name = "route-certs"
 
 // NewCmd returns the route-certs command.
 func NewCmd() *cobra.Command {
-	var dbPath string
+	var dbPath, databaseURL string
 	cmd := &cobra.Command{
 		Use:   Name,
 		Short: "Manage route certificates and the host names projects may use",
 		Long:  "Manage route certificates and the host names projects may use.\n\nThe commands change the database directly, so run them as the user of the daemon. A running daemon follows within 30 seconds.",
 	}
 	cmd.PersistentFlags().StringVar(&dbPath, "db-path", "", "SQLite database path (default: the daemon's)")
+	cmd.PersistentFlags().StringVar(&databaseURL, "database-url", "", "PostgreSQL URL, for a daemon that uses one (default: the daemon's, from PYLON_DATABASE_URL or the config file)")
 	// with opens the database for one command.
 	with := func(f func(cmd *cobra.Command, args []string, s domain.CertificateStore) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error {
@@ -41,10 +40,15 @@ func NewCmd() *cobra.Command {
 					path = viper.GetString(key)
 				}
 			}
-			if path == "" {
-				path = filepath.Join(config.GlobalPaths.StateDir, "pylon.db")
+			url := databaseURL
+			if url == "" {
+				url = viper.GetString("database-url")
 			}
-			store, err := sqlite.OpenExisting(cmd.Context(), path)
+			db, err := database.Choose(path, url)
+			if err != nil {
+				return err
+			}
+			store, err := db.OpenExisting(cmd.Context())
 			if err != nil {
 				return err
 			}

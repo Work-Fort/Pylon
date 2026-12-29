@@ -1,28 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-package sqlite_test
+package storetest
 
 import (
-	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
-	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 )
 
-func TestRouteCertificateLock(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "p.db")
+func testRouteCertificateLock(t *testing.T, newDB New) {
+	ctx := t.Context()
+	open := newDB(t)
 	// Two instances with their own connections.
 	var stores [2]domain.Store
 	for i := range stores {
-		s, err := sqlite.Open(ctx, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer s.Close()
+		s := open(t)
 		stores[i] = s
 	}
 	a, b := stores[0], stores[1]
@@ -68,13 +61,9 @@ func TestRouteCertificateLock(t *testing.T) {
 	}
 }
 
-func TestTakePublicName(t *testing.T) {
-	ctx := context.Background()
-	s, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+func testTakePublicName(t *testing.T, newDB New) {
+	ctx := t.Context()
+	s := newDB(t)(t)
 	const week = 7 * 24 * time.Hour
 	start := time.Now().Truncate(time.Millisecond)
 	taking := func(host string, at time.Time) *domain.PublicNameTake {

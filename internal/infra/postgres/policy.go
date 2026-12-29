@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+)
+
+// ListGrants returns all grants in creation order.
+func (s *Store) ListGrants(ctx context.Context) ([]domain.Grant, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, principal_type, principal, role, created_at FROM policy_grants ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []domain.Grant{}
+	for rows.Next() {
+		var g domain.Grant
+		var created string
+		if err := rows.Scan(&g.ID, &g.PrincipalType, &g.Principal, &g.Role, &created); err != nil {
+			return nil, err
+		}
+		g.CreatedAt = parseTime(created)
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// CreateGrant inserts a grant, returning ErrConflict for a duplicate.
+func (s *Store) CreateGrant(ctx context.Context, g domain.Grant) (domain.Grant, error) {
+	g.ID, g.CreatedAt = newID("grt_"), now()
+	res, err := s.exec(ctx,
+		`INSERT INTO policy_grants (id, principal_type, principal, role, created_at) VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (principal_type, principal, role) DO NOTHING`,
+		g.ID, g.PrincipalType, g.Principal, g.Role, formatTime(g.CreatedAt))
+	if err := conflictIfUnchanged(res, err); err != nil {
+		return domain.Grant{}, err
+	}
+	return g, nil
+}
+
+// ensureGrant inserts a grant unless the principal has the role already.
+func ensureGrant(ctx context.Context, tx *sql.Tx, principalType, principal, role string) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO policy_grants (id, principal_type, principal, role, created_at) VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (principal_type, principal, role) DO NOTHING`,
+		newID("grt_"), principalType, principal, role, formatTime(now()))
+	return err
+}
+
+// ImportBootstrapAdmins grants super_admin to admins once. The meta key
+// bootstrap_admins_imported_at records that it is done.
+func (s *Store) ImportBootstrapAdmins(ctx context.Context, admins []domain.PrincipalRef) (bool, error) {
+	imported := false
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var done, managed bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'bootstrap_admins_imported_at'),
+				EXISTS (SELECT 1 FROM policy_grants WHERE role = $1)`,
+			domain.RoleNameSuperAdmin).Scan(&done, &managed); err != nil {
+			return err
+		}
+		if done || (len(admins) == 0 && !managed) {
+			return nil
+		}
+		for _, a := range admins {
+			if err := ensureGrant(ctx, tx, a.Type, a.Principal, domain.RoleNameSuperAdmin); err != nil {
+				return fmt.Errorf("import bootstrap admin %q: %w", a.Principal, err)
+			}
+		}
+		imported = len(admins) > 0
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO meta (key, value) VALUES ('bootstrap_admins_imported_at', $1)`, formatTime(now()))
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return imported, nil
+}
+
+func conflictIfUnchanged(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+// DeleteGrant revokes a grant.
+func (s *Store) DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var role string
+		err := tx.QueryRowContext(ctx, `DELETE FROM policy_grants WHERE id = $1 RETURNING role`, id).Scan(&role)
+		if isNoRows(err) {
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if keepSuperAdmin && role == domain.RoleNameSuperAdmin {
+			return requireSuperAdmin(ctx, tx)
+		}
+		return nil
+	})
+}
+
+// requireSuperAdmin returns ErrLastSuperAdmin, rolling back the enclosing
+// transaction, unless somebody still holds super_admin. A group grant counts
+// only if the group has a stored member: membership through OIDC token groups
+// is not visible here.
+func requireSuperAdmin(ctx context.Context, tx *sql.Tx) error {
+	var ok bool
+	err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM policy_grants g
+			WHERE g.role = $1 AND (g.principal_type != $2 OR EXISTS (
+				SELECT 1 FROM policy_group_members m WHERE m.group_name = g.principal)))`,
+		domain.RoleNameSuperAdmin, domain.PrincipalGroup).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return domain.ErrLastSuperAdmin
+	}
+	return nil
+}
+
+// ListGroupMembers returns all local group memberships.
+func (s *Store) ListGroupMembers(ctx context.Context) ([]domain.GroupMember, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT group_name, principal_type, principal, created_at FROM policy_group_members ORDER BY group_name, principal_type, principal`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []domain.GroupMember{}
+	for rows.Next() {
+		var m domain.GroupMember
+		var created string
+		if err := rows.Scan(&m.Group, &m.PrincipalType, &m.Principal, &created); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = parseTime(created)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// AddGroupMember inserts a membership, returning ErrConflict for a duplicate.
+func (s *Store) AddGroupMember(ctx context.Context, m domain.GroupMember) (domain.GroupMember, error) {
+	m.CreatedAt = now()
+	res, err := s.exec(ctx,
+		`INSERT INTO policy_group_members (group_name, principal_type, principal, created_at) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (group_name, principal_type, principal) DO NOTHING`,
+		m.Group, m.PrincipalType, m.Principal, formatTime(m.CreatedAt))
+	if err := conflictIfUnchanged(res, err); err != nil {
+		return domain.GroupMember{}, err
+	}
+	return m, nil
+}
+
+// RemoveGroupMember deletes matching memberships.
+func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := affected(tx.ExecContext(ctx,
+			`DELETE FROM policy_group_members WHERE group_name = $1 AND principal = $2 AND ($3 = '' OR principal_type = $4)`,
+			group, principal, principalType, principalType)); err != nil {
+			return err
+		}
+		if !keepSuperAdmin {
+			return nil
+		}
+		// Groups that do not confer super_admin are never guarded.
+		var super bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM policy_grants WHERE principal_type = $1 AND principal = $2 AND role = $3)`,
+			domain.PrincipalGroup, group, domain.RoleNameSuperAdmin).Scan(&super); err != nil {
+			return err
+		}
+		if !super {
+			return nil
+		}
+		return requireSuperAdmin(ctx, tx)
+	})
+}

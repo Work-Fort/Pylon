@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Run the store tests on SQLite and on the PostgreSQL server in PYLON_TEST_DATABASE_URL"
+#MISE depends=["build:dev"]
+set -euo pipefail
+
+# Without it the tests on PostgreSQL would be skipped.
+: "${PYLON_TEST_DATABASE_URL:?set it to the URL of a PostgreSQL server where the user may create databases}"
+
+go test -v -race ./internal/infra/postgres/... ./internal/infra/sqlite/... ./cmd/...
+
+export PYLON_BINARY="${MISE_PROJECT_ROOT}/build/pylon"
+cd tests/e2e
+go test -v -race -timeout 600s -run '^TestDatabase_' ./...

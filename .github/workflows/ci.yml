@@ -37,6 +37,29 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: mise run ci
 
+  postgres:
+    name: PostgreSQL store
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: workfort
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workfort"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      PYLON_TEST_DATABASE_URL: postgres://workfort:ci-only@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v3
+      - run: mise run test-postgres
+
   client:
     runs-on: ubuntu-latest
     steps:

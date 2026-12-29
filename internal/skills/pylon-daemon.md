@@ -38,7 +38,8 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--local-auth` | `false` | Pylon is the OIDC provider of a single-host install (`pylon skills show pylon-local`). |
 | `--local-app-port` | `0` | With `--local-auth`: port that serves `ticket` routes at `http://<label>.localhost`, on `--bind` and, if that is `127.0.0.1`, also on `::1`. Uses the key of `local-init --app-gateway` for Combine, and stays off without it. Not with `--app-origin-domain` or `--combine-*`. 0 disables. |
 | `--local-app-public-port` | `--local-app-port` | Port at which browsers reach `--local-app-port`, if something forwards it. |
-| `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. |
+| `--db-path` / `--db` | `$XDG_STATE_HOME/pylon/pylon.db` | SQLite database path. Pylon creates the file and its directory. |
+| `--database-url` | | `postgres://` or `postgresql://` URL of a PostgreSQL database to use instead of SQLite (see section 3). Not with `--db-path` or `--local-auth`. Prefer `PYLON_DATABASE_URL` if it holds a password: other users can see command lines. |
 | `--bootstrap-admin` | | One-time bootstrap: CSV of super admins that the first start imports as grants: `[user:]<username>`, `sub:<id>`, `mtls:<name>`, `group:<name>`. Ignored with a warning afterwards; see `pylon skills show pylon-admin`. |
 | `--mtls-port` | `0` | mTLS listener port on `--bind` (0 disables). |
 | `--mtls-addr` | | mTLS listen address, overriding `--bind`/`--mtls-port`. |
@@ -72,9 +73,27 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--combine-cert`, `--combine-key` | | PEM client certificate and key presented to Combine (read for every new connection); required with `--combine-url`. Grant the identity `bundle:read` and `bundle:act-for-user` in Combine. |
 | `--combine-ca-cert` | | CA bundle for Combine, added to the system roots. |
 
-`--local-auth` cannot be combined with `--oidc-issuer` or `--oidc-client-id`. Durations must be positive Go durations.
+`--local-auth` cannot be combined with `--oidc-issuer`, `--oidc-client-id` or `--database-url`. Durations must be positive Go durations.
 
 ## 3. Seeding and the database
+
+Pylon keeps its state in one database, SQLite or PostgreSQL:
+
+- **SQLite** is the default. Keep `--db-path` on persistent storage, such as a mounted volume that the daemon's user can write.
+- **PostgreSQL** needs `--database-url` (`PYLON_DATABASE_URL`, config key `database-url`):
+
+  ```sh
+  PYLON_DATABASE_URL='postgres://pylon:PASSWORD@db.example.com:5432/pylon?sslmode=verify-full'
+  ```
+
+  The database must exist, and the user must be allowed to create tables in it. Percent-encode special characters in the
+  password. Pylon logs only the host, port and database name.
+
+Pylon doesn't start if both `--database-url` and `--db-path` (or `--db`) are given, in whatever way, if the URL isn't
+valid, or if the database can't be reached: it never falls back to SQLite. At each start it applies the schema
+migrations that the database lacks. Instances that share a PostgreSQL database wait for each other then, and for each
+other's writes. Nothing copies a SQLite database to PostgreSQL. Single-host installs (`--local-auth`, `local-init`,
+`local-secret`) use SQLite only.
 
 The first start on an empty database seeds it from the startup configuration: services, `poll-interval`,
 `probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them
@@ -213,7 +232,7 @@ Unauthenticated, `Cache-Control: no-store`, computed per request:
 }
 ```
 
-- `database`: SQLite ping within 2s; failure is `error` (message `ping failed`, detail only in the log).
+- `database`: SQLite or PostgreSQL ping within 2s; failure is `error` (message `ping failed`, detail only in the log).
 - `prober`: `warning` when no poll completed for longer than `2 x poll_interval + probe_timeout`.
 - `hive_directory` (only with `--hive-url`): `warning` while the team sync fails but the last copy is under 24h old
   (routes with `access.required_role_id` already answer 403 after 15 minutes);
@@ -374,7 +393,7 @@ Repeating a stored value isn't a change. Everything else needs only `operator`.
 
 An internal suffix can't be removed, not by a super admin or with `pylon route-certs internal remove` either, while a grant with `public` covers names under it that no other internal suffix covers: public CAs publish every name they certify, and that can't be undone. This holds with public certificates turned off too. Take `public` away from the grant first.
 
-Or change them on the Pylon host, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply, except that whoever can write the database needs no role. `grant add` always allows internal certificates; only the API can grant `public` alone:
+Or change them on the Pylon host, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply, except that whoever can write the database needs no role. The commands find it like the daemon does, with `--db-path`, `--database-url` or their environment variables. `grant add` always allows internal certificates; only the API can grant `public` alone:
 
 ```sh
 pylon route-certs settings --internal-directory https://ca.example.com/acme/pylon/directory --internal-eab-key-id KEY_ID

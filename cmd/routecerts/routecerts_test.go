@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
+
+	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 )
 
@@ -87,5 +90,31 @@ func TestCommands(t *testing.T) {
 	// Seven of the commands above changed something.
 	if got, err := s.GetCertificateSettings(context.Background()); err != nil || got.Revision != 8 || got.UpdatedAt.IsZero() {
 		t.Errorf("settings %+v, %v; want revision 8", got, err)
+	}
+}
+
+func TestCommandsOnPostgreSQL(t *testing.T) {
+	databaseURL := postgrestest.URL(t)
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	run := func(args ...string) (string, error) {
+		cmd := NewCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(t.Context())
+		return out.String(), err
+	}
+	if out, err := run("grant", "add", "p", "a.test", "--database-url", databaseURL); err != nil {
+		t.Fatal(out, err)
+	}
+	// The daemon's setting is found too.
+	viper.Set("database-url", databaseURL)
+	if out, err := run("grant", "list"); err != nil || !strings.Contains(out, "p\ta.test\tinternal") {
+		t.Errorf("list = %q, %v", out, err)
+	}
+	if out, err := run("grant", "list", "--db-path", filepath.Join(t.TempDir(), "p.db")); err == nil || !strings.Contains(err.Error(), "choose one database") {
+		t.Errorf("with both databases: %q, %v", out, err)
 	}
 }

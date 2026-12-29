@@ -27,7 +27,7 @@ const (
 var sharedInfra = []string{infraPkg + "/failure", infraPkg + "/tlsclient"}
 
 // outboundLibraries reach databases and clouds, which only outbound adapters do.
-var outboundLibraries = []string{"database/sql", "modernc.org/sqlite", "github.com/aws"}
+var outboundLibraries = []string{"database/sql", "modernc.org/sqlite", "github.com/jackc", "github.com/aws"}
 
 // within reports whether the import path imp is pkg or below it.
 func within(imp, pkg string) bool {
@@ -122,7 +122,7 @@ func TestNothingGoesAroundThePorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A moved package would leave its rule with nothing to check.
-	for _, pkg := range append([]string{domainPkg, infraPkg + "/sqlite", module + "/internal/daemon"}, sharedInfra...) {
+	for _, pkg := range append([]string{domainPkg, infraPkg + "/sqlite", infraPkg + "/postgres", module + "/internal/daemon"}, sharedInfra...) {
 		if checked[pkg] == 0 {
 			t.Errorf("found no Go files of %s: update the rules if it moved", pkg)
 		}
@@ -151,10 +151,14 @@ func TestImportRules(t *testing.T) {
 		{"internal/routes", "database/sql", false},
 		{"internal/certs", "modernc.org/sqlite", false},
 		{"internal/certs", "github.com/aws/aws-sdk-go-v2/aws", false},
+		{"internal/certs", "github.com/jackc/pgx/v5", false},
+		{"internal/daemon", infraPkg + "/postgres", false},
 		{"internal/new", infraPkg + "/oidc", false},
 
 		{"internal/infra/sqlite", "database/sql", true},
 		{"internal/infra/sqlite", "modernc.org/sqlite", true},
+		{"internal/infra/postgres", "github.com/jackc/pgx/v5/stdlib", true},
+		{"internal/infra/postgres", infraPkg + "/sqlite", false},
 		{"internal/infra/route53", "github.com/aws/aws-sdk-go-v2/aws", true},
 		{"internal/infra/oidc", domainPkg, true},
 		{"internal/infra/oidc", infraPkg + "/tlsclient", true},

@@ -85,6 +85,14 @@ linters:
                 Production code outside internal/infra/ and cmd/ must not
                 depend on the sqlite adapter. Accept domain.Store (or a
                 narrower store port) as a parameter instead.
+            - pkg: github.com/Work-Fort/Pylon/internal/infra/postgres
+              desc: >
+                Production code outside internal/infra/ and cmd/ must not
+                depend on the postgres adapter. Accept domain.Store (or a
+                narrower store port) as a parameter instead.
+            - pkg: github.com/jackc/pgx
+              desc: >
+                Only internal/infra/postgres uses the PostgreSQL driver.
 
     forbidigo:
       # Forbid the qualified concrete type httpprober.Prober in function
@@ -133,6 +141,10 @@ linters:
           msg: >
             Use domain.Store as the function parameter/return type — not
             the concrete *sqlite.Store.
+        - pattern: 'postgres\.Store'
+          msg: >
+            Use domain.Store as the function parameter/return type — not
+            the concrete *postgres.Store.
 
 issues:
   max-issues-per-linter: 0

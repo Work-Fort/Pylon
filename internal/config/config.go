@@ -127,6 +127,7 @@ var defaults = map[string]any{
 	"flow-ca-cert":              "",
 	"db-path":                   "",
 	"db":                        "",
+	"database-url":              "",
 	"bootstrap-admin":           "",
 	"mtls-addr":                 "",
 	"mtls-port":                 0,
