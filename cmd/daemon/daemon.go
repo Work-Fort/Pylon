@@ -800,10 +800,14 @@ func issuerPolicies(opts runOptions) (policies []pylonDaemon.IssuerPolicy, agent
 		return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %w", err)
 	}
 	for _, e := range entries {
-		p := pylonDaemon.IssuerPolicy{Name: e.Name, Issuer: e.Issuer, SANSuffix: e.SANSuffix, Class: e.Class, AllowedIdentities: e.AllowedIdentities}
+		cas, err := pylonDaemon.NewIssuerReloader(e.Name, e.CAFile, config.ReadIssuerCAs)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
+		}
+		p := pylonDaemon.IssuerPolicy{Name: e.Name, Issuers: cas.Issuers, SANSuffix: e.SANSuffix, Class: e.Class, AllowedIdentities: e.AllowedIdentities}
 		if e.HasCRL() {
 			list, err := crl.New(crl.Config{
-				Name: e.Name, Issuer: e.Issuer, URL: e.CRLURL, File: e.CRLFile, CACertFile: e.CRLCAFile,
+				Name: e.Name, Issuers: cas.Issuers, URL: e.CRLURL, File: e.CRLFile, CACertFile: e.CRLCAFile,
 				Refresh: time.Duration(e.CRLRefresh), MaxAge: time.Duration(e.CRLMaxAge),
 			})
 			if err != nil {

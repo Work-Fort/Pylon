@@ -35,7 +35,13 @@ func certPEM(t *testing.T, isCA bool) string {
 func TestLoadIssuerPolicies(t *testing.T) {
 	dir := t.TempDir()
 	ca := writeFile(t, filepath.Join(dir, "ca.crt"), certPEM(t, true))
-	bundle := writeFile(t, filepath.Join(dir, "bundle.crt"), certPEM(t, true)+certPEM(t, true))
+	four := certPEM(t, true) + certPEM(t, true) + certPEM(t, true) + certPEM(t, true)
+	overlap := writeFile(t, filepath.Join(dir, "overlap.crt"), four)
+	bundle := writeFile(t, filepath.Join(dir, "bundle.crt"), four+certPEM(t, true))
+	empty := writeFile(t, filepath.Join(dir, "empty.crt"), "\n")
+	cut := writeFile(t, filepath.Join(dir, "cut.crt"), four[:len(four)-40])
+	withKey := writeFile(t, filepath.Join(dir, "key.crt"), certPEM(t, true)+"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+	withLeaf := writeFile(t, filepath.Join(dir, "with-leaf.crt"), certPEM(t, true)+certPEM(t, false))
 	leaf := writeFile(t, filepath.Join(dir, "leaf.crt"), certPEM(t, false))
 	load := func(content string) ([]config.IssuerPolicy, error) {
 		return config.LoadIssuerPolicies(writeFile(t, filepath.Join(dir, "policies"), content))
@@ -56,7 +62,7 @@ issuers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := got[0]; len(got) != 2 || a.Issuer == nil || !a.HasCRL() || time.Duration(a.CRLRefresh) != 30*time.Second || time.Duration(a.CRLMaxAge) != 24*time.Hour {
+	if a := got[0]; len(got) != 2 || a.CAFile != ca || !a.HasCRL() || time.Duration(a.CRLRefresh) != 30*time.Second || time.Duration(a.CRLMaxAge) != 24*time.Hour {
 		t.Errorf("loaded %+v", got)
 	}
 	if b := got[1]; b.Name != "issuers[1]" || b.HasCRL() || b.AllowedIdentities[0] != "recovery" {
@@ -64,6 +70,9 @@ issuers:
 	}
 	if _, err := load(`{"issuers":[{"ca_file":"` + ca + `","san_suffix":".s.example.com","class":"service","allowed_identities":["ci"]}]}`); err != nil {
 		t.Errorf("JSON: %v", err)
+	}
+	if certs, err := config.ReadIssuerCAs(overlap); err != nil || len(certs) != 4 {
+		t.Errorf("several certificates: %d, %v", len(certs), err)
 	}
 
 	service := func(rest string) string {
@@ -91,8 +100,12 @@ issuers:
 		"bad duration":           {agent(", crl_file: a.crl, crl_max_age: 5"), "not a duration"},
 		"zero duration":          {agent(", crl_file: a.crl, crl_max_age: 0s"), "not a duration"},
 		"no CA":                  {"issuers: [{san_suffix: .a, class: agent}]", "ca_file is required"},
-		"CA bundle":              {strings.ReplaceAll(agent(""), ca, bundle), "exactly one PEM certificate"},
+		"CA bundle":              {strings.ReplaceAll(agent(""), ca, bundle), "at most 4 certificates"},
+		"empty CA file":          {strings.ReplaceAll(agent(""), ca, empty), "at least one PEM certificate"},
+		"CA file cut off":        {strings.ReplaceAll(agent(""), ca, cut), "incomplete PEM block"},
+		"key in the CA file":     {strings.ReplaceAll(agent(""), ca, withKey), `type "PRIVATE KEY"`},
 		"not a CA":               {strings.ReplaceAll(agent(""), ca, leaf), "not the certificate of a CA"},
+		"CA and leaf":            {strings.ReplaceAll(agent(""), ca, withLeaf), "certificate 2 is not the certificate of a CA"},
 	} {
 		if _, err := load(tc.content); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, tc.want)

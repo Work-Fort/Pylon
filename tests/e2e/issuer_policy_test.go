@@ -2,6 +2,7 @@
 package e2e
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -255,4 +257,83 @@ issuers:
 	if code, _ := operator.status(t, url); code != http.StatusOK {
 		t.Errorf("operator without Hive: %d", code)
 	}
+}
+
+// The CA of a policy moves to a new certificate while Pylon runs.
+func TestIssuerRotation(t *testing.T) {
+	t.Parallel()
+	root := newCA(t)
+	prev, next, sibling := root.intermediate(t, "services"), root.intermediate(t, "services 2"), root.intermediate(t, "services 3")
+	caFile, crlFile := writeFile(t, "ca.crt", prev.pem), writeFile(t, "ca.crl", prev.crl(t, 50))
+	replace := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path+".new", data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policies := writeFile(t, "policies.yaml", fmt.Appendf(nil, `
+issuers:
+  - name: services
+    ca_file: %s
+    san_suffix: .services.example.com
+    class: service
+    allowed_identities: [ci]
+    crl_file: %s
+    crl_refresh_interval: 1s
+`, caFile, crlFile))
+	certPEM, keyPEM := root.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
+	addr := freeAddr(t)
+	d := startDaemon(t, harness.WithArgs("--bootstrap-admin", "mtls:ci",
+		"--mtls-addr", addr, "--mtls-cert", writeFile(t, "server.crt", certPEM), "--mtls-key", writeFile(t, "server.key", keyPEM),
+		"--mtls-issuer-policy-file", policies))
+	defer d.StopFatal(t)
+	url := "https://" + addr + "/api/admin/policy/grants"
+	client := func(issuer testCA) certClient { return root.certClient(t, issuer, false, "ci.services.example.com") }
+	expect := func(what string, c certClient, want int, wantReused bool) {
+		t.Helper()
+		if code, reused := c.status(t, url); code != want || reused != wantReused {
+			t.Errorf("%s: %d (reused connection: %v), want %d (%v)", what, code, reused, want, wantReused)
+		}
+	}
+
+	onOld := client(prev)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if code, _ := onOld.status(t, url); code == http.StatusOK {
+			break // the list was read
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the old CA is never let in")
+		}
+	}
+	expect("new CA before the file has it", client(next), 0, false)
+
+	replace(caFile, append(bytes.Clone(prev.pem), next.pem...))
+	onNew := client(next)
+	expect("overlap, new CA", onNew, 200, false)
+	expect("overlap, old CA, open connection", onOld, 200, true)
+	expect("overlap, old CA, new connection", client(prev), 200, false)
+	expect("overlap, sibling CA", client(sibling), 0, false)
+
+	// The new key numbers its lists from 1. Once its revocation counts, its list is in use.
+	revoked := client(next)
+	expect("to revoke", revoked, 200, false)
+	replace(crlFile, next.crl(t, 1, revoked.serial))
+	revoked.until(t, "revoked by the new CA", url, http.StatusUnauthorized, 10*time.Second)
+	expect("list of the new CA, old CA", onOld, 200, true)
+	expect("list of the new CA, new CA", onNew, 200, true)
+
+	if err := os.WriteFile(caFile, next.pem[:len(next.pem)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expect("half a file, open connection", onOld, 200, true)
+	expect("half a file, new connection", client(next), 200, false)
+
+	replace(caFile, next.pem)
+	expect("old CA removed, open connection", onOld, 401, true)
+	expect("old CA removed, new connection", client(prev), 0, false)
+	expect("old CA removed, new CA, open connection", onNew, 200, true)
+	expect("old CA removed, new CA, new connection", client(next), 200, false)
 }

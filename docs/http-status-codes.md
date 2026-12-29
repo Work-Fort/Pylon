@@ -862,6 +862,13 @@ default) and 10 seconds for the download, and a change in Hive after at most 40
 seconds. A request in progress may take up to 30 seconds more. If the source can't
 be reached, the last copy counts until it is stale.
 
+Pylon reads a changed `ca_file` again without a restart, at the next handshake or
+request. While the CA moves to a new intermediate certificate, the file holds the old
+and the new one (at most 4), and certificates that either signed pass. Once the old
+one is removed, its certificates get the refusals above, also on open connections. If
+the new file is invalid or can't be read, the last valid certificates stay in use and
+the log has a warning. A revocation list counts only while its signer is in `ca_file`.
+
 `service` and `operator` callers don't depend on Hive, and each issuer only on its
 own list. An `operator` identity from its own CA therefore still works while Hive
 doesn't answer.
