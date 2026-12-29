@@ -335,6 +335,9 @@ func TestSignIn(t *testing.T) {
 		if err != nil || claims.Subject != "user-uuid" || claims.Username != "john-doe" || claims.Issuer != testIssuer {
 			t.Errorf("Validate(%s token) = %+v, %v", name, claims, err)
 		}
+		if !claims.ExpiresAt.Equal(tok.Expiration()) {
+			t.Errorf("%s token: ExpiresAt = %v, want %v", name, claims.ExpiresAt, tok.Expiration())
+		}
 		claims.AuthMethod = domain.AuthOIDC
 		if role := domain.ResolveRole(claims, []domain.PrincipalRef{f.p.Admin()}, nil, nil); role != domain.RoleSuperAdmin {
 			t.Errorf("role = %v, want super admin", role)

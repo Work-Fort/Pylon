@@ -312,6 +312,27 @@ endpoint's certificate, stay the same.
 An older Pylon ignores both fields. Before sending traffic, check that
 `GET /v1/routes/{id}` returns them; a field that is `false` is left out.
 
+### Open connections on authenticated routes
+
+Requests to an `authenticated` route get `401` without a valid bearer token, and `403`
+when the caller isn't a member of the team that owns the project or doesn't hold the
+route's `required_role_id`. Pylon checks the same again every 5 seconds while a request,
+event stream or WebSocket is open. Its status has been sent by then, so when a check
+fails Pylon closes the connections to the client and to the upstream, without a
+WebSocket close frame. A new request then gets the `401` or `403`.
+
+How long an open connection lasts after a change, in total:
+
+| Change | At most |
+|--------|---------|
+| Removed from the Hive team, or role revoked, while Pylon reaches Hive | about 35 seconds: the Hive sync every 30 seconds, then the check |
+| Hive unreachable, route with `required_role_id` | 15 minutes and 5 seconds after the last successful sync |
+| Hive unreachable, route without a role | 24 hours and 5 seconds after the last successful sync |
+| Bearer token expired | 5 seconds after its `exp` |
+
+New requests accept a token for up to 30 seconds after its `exp`, to allow for clocks
+that differ (not with `--local-auth`). A connection opened in that time ends at its first check.
+
 ### Pinning the service's TLS identity
 
 Where Pylon opens TLS to the service, two fields of `service_endpoint` say which

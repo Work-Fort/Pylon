@@ -137,7 +137,8 @@ func TestValidator_ValidTokensAndClaims(t *testing.T) {
 	}
 
 	// ID token matching client_id.
-	idToken := idp.sign(t, "user-123", idp.srv.URL, []string{"scope-client"}, time.Now().Add(time.Hour), map[string]any{
+	exp := time.Now().Add(time.Hour).Truncate(time.Second)
+	idToken := idp.sign(t, "user-123", idp.srv.URL, []string{"scope-client"}, exp, map[string]any{
 		"preferred_username": "alice",
 		"groups":             []string{"admin", "human"},
 	})
@@ -150,6 +151,9 @@ func TestValidator_ValidTokensAndClaims(t *testing.T) {
 	}
 	if len(claims.Groups) != 2 || claims.Groups[0] != "admin" {
 		t.Fatalf("unexpected groups: %v", claims.Groups)
+	}
+	if !claims.ExpiresAt.Equal(exp) {
+		t.Errorf("ExpiresAt = %v, want %v", claims.ExpiresAt, exp)
 	}
 
 	// JWT access token matching additional audience.

@@ -102,11 +102,14 @@ func (s *OIDCStub) SignJWT(sub, username, displayName string) string {
 
 // SignJWTWithOptions creates a signed OIDC JWT with explicit issuer and audience claims.
 func (s *OIDCStub) SignJWTWithOptions(sub, iss string, aud []string, username, displayName string) string {
-	now := time.Now()
+	return s.signJWT(sub, iss, aud, username, displayName, time.Now().Add(time.Hour))
+}
+
+func (s *OIDCStub) signJWT(sub, iss string, aud []string, username, displayName string, expiry time.Time) string {
 	b := jwt.NewBuilder().
 		Issuer(iss).
-		IssuedAt(now).
-		Expiration(now.Add(1*time.Hour)).
+		IssuedAt(time.Now()).
+		Expiration(expiry).
 		Claim("preferred_username", username).
 		Claim("name", displayName)
 	if sub != "" {

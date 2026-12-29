@@ -184,7 +184,7 @@ func (p *Provider) Validate(_ context.Context, rawToken string) (domain.Claims, 
 	if err != nil {
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
-	return domain.Claims{Subject: tok.Subject(), Issuer: tok.Issuer(), Username: p.auth.User.Username}, nil
+	return domain.Claims{Subject: tok.Subject(), Issuer: tok.Issuer(), Username: p.auth.User.Username, ExpiresAt: tok.Expiration()}, nil
 }
 
 // sign issues a token for the local user. The audience names the services,

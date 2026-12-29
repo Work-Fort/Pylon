@@ -27,8 +27,9 @@ const (
 
 	// useSaveInterval is how often the use of one session is stored at most.
 	useSaveInterval = time.Minute
-	// recheckInterval is how often an open request to a service checks that its
-	// session and its user's access last.
+	// recheckInterval is how often an open request on a ticket route to a
+	// service, or on an authenticated route, checks that its caller's access
+	// lasts.
 	recheckInterval = 5 * time.Second
 	useSaveTimeout  = 10 * time.Second
 )
@@ -156,34 +157,8 @@ func (t *Tickets) serveService(w http.ResponseWriter, req *http.Request, r *pylo
 // ended or its user has lost access. The caller calls done when the request has
 // been served.
 func (t *Tickets) watch(w http.ResponseWriter, req *http.Request, r *pylonv1.Route, host string, s domain.RouteSession) (out *http.Request, done func()) {
-	ctx, cancel := context.WithCancel(req.Context())
 	token, _ := sessionToken(req) // s was found by it
-	var (
-		mu     sync.Mutex // keeps the connection from serving the next request
-		served bool
-		timer  *time.Timer
-	)
-	mu.Lock()
-	defer mu.Unlock()
-	timer = time.AfterFunc(t.recheck, func() {
-		lasts := t.lasts(ctx, token, r, host, s.User)
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case served:
-		case lasts:
-			timer.Reset(t.recheck)
-		default:
-			endRequest(w, cancel)
-		}
-	})
-	return req.WithContext(ctx), func() {
-		mu.Lock()
-		defer mu.Unlock()
-		served = true
-		timer.Stop()
-		cancel()
-	}
+	return watchRequest(w, req, t.recheck, func(ctx context.Context) bool { return t.lasts(ctx, token, r, host, s.User) })
 }
 
 // lasts reports whether user may still use r with this session. It says no when
