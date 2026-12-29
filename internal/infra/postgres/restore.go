@@ -27,7 +27,7 @@ func ReconcileRestore(ctx context.Context, databaseURL string, plan domain.PlanR
 	return reconcileRestore(ctx, tx, plan)
 }
 
-// reconcileRestore upgrades the schema with upgrade and stores the changes of
+// reconcileRestore upgrades the schema and stores the changes of
 // plan, all or nothing. Without changes it rolls back too.
 func reconcileRestore(ctx context.Context, tx *sql.Tx, plan domain.PlanRestore) error {
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit

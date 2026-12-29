@@ -168,7 +168,7 @@ them, and pass the stored addresses along; the command checks that they are stil
 
 ```sh
 pylon reconcile-restore --old-public-url https://old.example.com \
-  --map 'flow=svc_0123456789abcdef|https://old.example.com/flow|http://old-flow:8080'
+  --map 'flow=svc_0123456789abcdef|https://old.example.com/flow|http://flow.internal.example.com:8080'
 ```
 
 `--map` is `<seed_key>=<service_id>|<old_url>[|<old_probe_url>]`, once for each service. After that, the database has the
