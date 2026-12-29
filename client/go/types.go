@@ -24,6 +24,11 @@ type Service struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// CapabilityBasePaths maps a capability to its base path on the service.
 	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
+	// EntityPrefixes lists the prefixes of the entity IDs the service resolves,
+	// such as "wi_". Pylon lists none for a service hosted for a project.
+	EntityPrefixes []string `json:"entity_prefixes,omitempty"`
+	// Icon is the symbolic key of the service's icon, never markup or a URL.
+	Icon string `json:"icon,omitempty"`
 }
 
 // OIDCDiscovery is the public OIDC configuration returned by GET /api/discovery.
@@ -136,6 +141,11 @@ type HealthManifest struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// CapabilityBasePaths maps a capability to its base path on the service.
 	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
+	// EntityPrefixes lists the prefixes of the entity IDs the service resolves,
+	// such as "wi_". Pylon lists none for a service hosted for a project.
+	EntityPrefixes []string `json:"entity_prefixes,omitempty"`
+	// Icon is the symbolic key of the service's icon, never markup or a URL.
+	Icon string `json:"icon,omitempty"`
 }
 
 // ServiceProbeSpec describes a prospective service to probe. At least one of

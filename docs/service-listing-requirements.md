@@ -37,7 +37,9 @@ Every service that wants to appear in the shell must serve
   "ws_paths": ["/ws", "/presence"],
   "notification_path": "/notifications/subscribe",
   "capabilities": ["workfort.policy.v1"],
-  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"}
+  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"},
+  "entity_prefixes": ["wi_"],
+  "icon": "git-branch"
 }
 ```
 
@@ -53,6 +55,8 @@ Every service that wants to appear in the shell must serve
 | `notification_path` | string?    | `null`   | WebSocket path for notification subscription             |
 | `capabilities`      | string[]?  | omitted  | Shared contracts the service serves, at most 32          |
 | `capability_base_paths` | map?   | omitted  | Capability name to base path on the service, at most 32  |
+| `entity_prefixes`   | string[]?  | omitted  | Entity ID prefixes the service resolves, at most 32; fort-wide services only |
+| `icon`              | string?    | omitted  | Symbolic icon key, never markup or a URL                 |
 
 Pylon relays `capabilities` and `capability_base_paths` without interpreting
 them; see [http-status-codes.md](http-status-codes.md) for the validation rules.

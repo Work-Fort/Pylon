@@ -21,6 +21,11 @@ type HealthManifest struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// CapabilityBasePaths maps a capability to its base path on the service.
 	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
+	// EntityPrefixes lists the prefixes of the entity IDs the service resolves,
+	// such as "wi_". Always empty in the ServiceEntry of a hosted service.
+	EntityPrefixes []string `json:"entity_prefixes,omitempty"`
+	// Icon is the symbolic key of the service's icon, never markup or a URL.
+	Icon string `json:"icon,omitempty"`
 }
 
 // ProbeResult is the outcome of probing a single service.
@@ -63,6 +68,11 @@ type ServiceEntry struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// CapabilityBasePaths maps a capability to its base path on the service.
 	CapabilityBasePaths map[string]string `json:"capability_base_paths,omitempty"`
+	// EntityPrefixes lists the prefixes of the entity IDs the service resolves,
+	// such as "wi_". Always empty in the ServiceEntry of a hosted service.
+	EntityPrefixes []string `json:"entity_prefixes,omitempty"`
+	// Icon is the symbolic key of the service's icon, never markup or a URL.
+	Icon string `json:"icon,omitempty"`
 	// ProjectID is the Hive project of a hosted service; empty means that the
 	// service is fort-wide.
 	ProjectID string `json:"project_id,omitempty"`

@@ -116,6 +116,8 @@ func protoManifest(m domain.HealthManifest) *commonv1.ServiceManifest {
 		NotificationSounds:  m.NotificationSounds,
 		Capabilities:        m.Capabilities,
 		CapabilityBasePaths: m.CapabilityBasePaths,
+		EntityPrefixes:      m.EntityPrefixes,
+		Icon:                m.Icon,
 	}
 }
 
