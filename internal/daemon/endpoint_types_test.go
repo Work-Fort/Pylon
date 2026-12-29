@@ -28,6 +28,8 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/discovery": {nil, &pylonv1.DiscoveryResponse{}},
 	"GET /api/services":  {nil, &pylonv1.ServiceList{}},
 
+	"GET /api/shared-ui/manifest": {nil, &pylonv1.SharedUIManifest{}},
+
 	"GET /v1/health": {nil, &pylonv1.PylonHealth{}},
 
 	"GET /api/admin/services":        {nil, &pylonv1.ListServiceRecordsResponse{}},
@@ -113,6 +115,8 @@ const (
 // the reason. Give a new endpoint a Proto type rather than an entry here.
 var untypedEndpoints = map[string]string{
 	"GET /metrics": notJSON,
+
+	"GET /api/shared-ui/builds/{build_id}/{path...}": notJSON,
 
 	"DELETE /api/admin/services/{id}": noContent,
 

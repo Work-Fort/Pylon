@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The Access screens (src/access). Dialogs move out of the page, so they carry their own class. */
+.access-page { display: flex; flex-direction: column; block-size: 100%; overflow-y: auto; }
+.access-page > void-page { flex: 1 0 auto; }
+.access-editor { display: flex; flex-direction: column; gap: var(--void-space-4); }
+.access-editor void-tabs-content { padding-block-start: var(--void-space-5); }
+.access .stack > void-segmented-control, .access-dialog .stack > void-segmented-control { align-self: flex-start; }
+.settings-access { padding-block-start: var(--void-space-3); }
+.access .problems, .access-dialog .problems { margin: var(--void-space-2) 0 0; padding-inline-start: var(--void-space-5); }
+:is(.access, .access-dialog) :is(h2, h3, p) { margin: 0; }
+:is(.access, .access-dialog) h2 { font-size: var(--void-text-lg); }
+:is(.access, .access-dialog) h3 {
+  font-size: var(--void-text-base);
+  font-weight: 600;
+  margin-block-end: var(--void-space-2);
+}
+:is(.access, .access-dialog) .quiet { color: var(--void-color-text-secondary); }
+:is(.access, .access-dialog) .strong { font-weight: 600; }
+:is(.access, .access-dialog) .stack { display: flex; flex-direction: column; gap: var(--void-space-4); }
+:is(.access, .access-dialog) .stack > * { min-inline-size: 0; }
+/* What someone may use, and where, is never cut off: both lines wrap. */
+:is(.access, .access-dialog) void-identity > void-row-text > * { white-space: normal; overflow-wrap: anywhere; }
+:is(.access, .access-dialog) .between { display: flex; align-items: center; justify-content: space-between; gap: var(--void-space-3); }
+:is(.access, .access-dialog) .source { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--void-space-2); }
+
+:is(.access, .access-dialog) .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--void-space-3); }
+:is(.access, .access-dialog) .filters void-input { flex: 1 1 16rem; max-inline-size: 26rem; }
+:is(.access, .access-dialog) .filters void-select { flex: 0 0 auto; }
+
+/* Editor */
+:is(.access, .access-dialog) .people { display: grid; grid-template-columns: 21rem minmax(0, 1fr); gap: var(--void-space-8); align-items: start; }
+:is(.access, .access-dialog) .people-detail { gap: var(--void-space-6) !important; }
+:is(.access, .access-dialog) .people-back { display: none; }
+:is(.access, .access-dialog) .reason-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--void-space-3); }
+
+/* Picker, checker, history, bundles */
+:is(.access, .access-dialog) .picker-list :is(void-checkbox, void-radio), :is(.access, .access-dialog) .bundle-services void-checkbox { align-items: flex-start; }
+:is(.access, .access-dialog) .picker-list void-radio-group { gap: var(--void-space-4); }
+:is(.access, .access-dialog) .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--void-space-4); }
+:is(.access, .access-dialog) .picker-list { display: flex; flex-direction: column; gap: var(--void-space-5); block-size: 20rem; overflow-y: auto; }
+:is(.access, .access-dialog) .picker-list section, :is(.access, .access-dialog) .bundle-services section { display: flex; flex-direction: column; gap: var(--void-space-3); }
+:is(.access, .access-dialog) .question { display: grid; grid-template-columns: 1fr 2fr; gap: var(--void-space-4); align-items: start; }
+:is(.access, .access-dialog) .layers { flex: 0 0 15rem; display: flex; flex-direction: column; align-items: flex-start; gap: var(--void-space-2); }
+:is(.access, .access-dialog) .history { display: grid; grid-template-columns: 20rem minmax(0, 1fr); gap: var(--void-space-8); align-items: start; }
+:is(.access, .access-dialog) .bundle-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--void-space-8); }
+
+:is(.access, .access-dialog) .people h3 { margin-block-end: var(--void-space-2); }
+/* What the counts of a tree are, right above them. */
+:is(.access, .access-dialog) .count-heading { padding: 0 var(--void-space-1) var(--void-space-1); text-align: end; }
+/* For screen readers only. */
+:is(.access, .access-dialog) void-tree-item-meta { position: relative; }
+:is(.access, .access-dialog) .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:is(.access, .access-dialog) .trigger { flex: 1; inline-size: 100%; }
+:is(.access, .access-dialog) .inherited { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--void-space-4); padding-block-end: var(--void-space-4); }
+:is(.access, .access-dialog) .inherited ul { margin: 0; padding: 0; list-style: none; }
+:is(.access, .access-dialog) .inherited li { display: flex; flex-direction: column; padding-block: var(--void-space-1); }
+:is(.access, .access-dialog) .field-label { display: block; font-size: var(--void-text-sm); font-weight: 600; }
+:is(.access, .access-dialog) .holder-picker, :is(.access, .access-dialog) .scope-fields { display: flex; flex-direction: column; gap: var(--void-space-2); }
+:is(.access, .access-dialog) .bundles { gap: var(--void-space-6) !important; }
+:is(.access, .access-dialog) .bundles > void-field { max-inline-size: 20rem; }
+
+:is(.access, .access-dialog) .change-bar {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--void-space-3);
+  padding: var(--void-space-3) var(--void-space-6);
+  background: var(--void-color-bg-elevated);
+  border-block-start: 1px solid var(--void-color-border);
+}
+
+/* The policy's text: lines don't wrap, so that they match the numbers in the service's answers. */
+.access .source-editor textarea { font-family: var(--void-font-mono); font-size: var(--void-text-sm); line-height: 1.6; white-space: pre; overflow: auto; tab-size: 2; }
+:is(.access, .access-dialog) .source-lines :is(ins, del) {
+  padding: 0;
+  font-family: var(--void-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Whole lines: their sign and colour say it. */
+  text-decoration: none;
+  background: none;
+}
+
+@media (max-width: 48rem) {
+  :is(.access, .access-dialog) .people, :is(.access, .access-dialog) .history, :is(.access, .access-dialog) .question, :is(.access, .access-dialog) .pair { grid-template-columns: minmax(0, 1fr); }
+  :is(.access, .access-dialog) .people:not([data-inside], .results) .people-detail, :is(.access, .access-dialog) .people[data-inside] .people-list { display: none; }
+  :is(.access, .access-dialog) .people-back { display: block; }
+  :is(.access, .access-dialog) .change-bar { padding-inline: var(--void-space-4); }
+}

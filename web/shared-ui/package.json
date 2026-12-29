@@ -1,0 +1,63 @@
+{
+  "name": "@workfort/shared-ui",
+  "version": "0.0.0",
+  "description": "Shared WorkFort UI: the access editor, mounted into a DOM element",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/Work-Fort/Pylon/tree/master/web/shared-ui#readme",
+  "bugs": {
+    "url": "https://github.com/Work-Fort/Pylon/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Work-Fort/Pylon.git",
+    "directory": "web/shared-ui"
+  },
+  "type": "module",
+  "exports": {
+    "./access": {
+      "types": "./dist/lib/library/access.d.ts",
+      "default": "./dist/lib/access.js"
+    }
+  },
+  "files": [
+    "dist/lib"
+  ],
+  "sideEffects": true,
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:remote": "node scripts/build-remote.mjs",
+    "build:lib": "node scripts/build-lib.mjs",
+    "test": "vitest run",
+    "test:remote": "vitest run --config vitest.remote.config.ts",
+    "test:packed": "node scripts/test-packed.mjs"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@workfort/proto": "^0.137.0"
+  },
+  "peerDependencies": {
+    "@solidjs/web": "^2.0.5",
+    "@voidable/theme": "^0.73.0",
+    "@voidable/ui": "^0.73.0",
+    "lit": "^3.3.0",
+    "solid-js": "^2.0.5"
+  },
+  "devDependencies": {
+    "@module-federation/runtime": "^2.9.7",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@solidjs/web": "^2.0.5",
+    "@types/node": "^22.20.8",
+    "@voidable/theme": "0.73.0",
+    "@voidable/ui": "0.73.0",
+    "jsdom": "^26.1.0",
+    "lit": "^3.3.0",
+    "solid-js": "^2.0.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.34.10"
+}

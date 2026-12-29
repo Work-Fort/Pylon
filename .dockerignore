@@ -1,0 +1,6 @@
+build
+**/node_modules
+web/shared-ui/dist/lib
+web/shared-ui/dist/remote/build
+web/shared-ui/dist/remote/manifest.json
+web/shared-ui/.packed

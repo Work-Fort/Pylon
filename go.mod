@@ -2,8 +2,11 @@ module github.com/Work-Fort/Pylon
 
 go 1.26.0
 
+// npm packages can contain Go files.
+ignore ./web/shared-ui/node_modules
+
 require (
-	github.com/Work-Fort/Proto v0.137.0
+	github.com/Work-Fort/Proto v0.138.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17

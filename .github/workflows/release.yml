@@ -56,7 +56,7 @@ jobs:
           default_bump: false
           release_branches: ^master$
           tag_prefix: v
-          path_filter: cmd,internal,main.go,go.mod,go.sum,Dockerfile
+          path_filter: cmd,internal,web,main.go,go.mod,go.sum,Dockerfile
 
       - name: Check if new tag was created
         id: check_tag
@@ -152,6 +152,48 @@ jobs:
           tags: |
             ghcr.io/work-fort/pylon:${{ needs.tag.outputs.new_tag }}
             ghcr.io/work-fort/pylon:latest
+
+  # The npm package has the version of the Pylon release with the same source.
+  # Nothing waits for it, so a failure here doesn't hold back Pylon. Running the
+  # job again is safe: a version that is already published is skipped.
+  npm:
+    name: Publish @workfort/shared-ui
+    runs-on: ubuntu-latest
+    needs: tag
+    if: needs.tag.outputs.should_release == 'true'
+    permissions:
+      contents: read
+      # npm OIDC Trusted Publishing. Its binding on npmjs.org names this file
+      # (Work-Fort / Pylon / release.yml), so keep the file name.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.tag.outputs.new_tag }}
+
+      - uses: jdx/mise-action@v3
+        with:
+          # Tools of a job that publishes never come from a saved cache.
+          cache: false
+          install_args: node npm pnpm
+
+      - name: Pack
+        env:
+          TAG: ${{ needs.tag.outputs.new_tag }}
+        run: |
+          # Git keeps version 0.0.0; only the packed manifest has the real one.
+          (cd web/shared-ui && npm pkg set "version=${TAG#v}")
+          pnpm --dir web/shared-ui install --frozen-lockfile
+          pnpm --dir web/shared-ui run build:lib
+          pnpm --dir web/shared-ui pack --out "$RUNNER_TEMP/shared-ui.tgz"
+          packed="$(tar -xOzf "$RUNNER_TEMP/shared-ui.tgz" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          [ "$packed" = "${TAG#v}" ] || { echo "packed version $packed is not ${TAG#v}" >&2; exit 1; }
+
+      - name: Test the packed tarball
+        run: node web/shared-ui/scripts/test-packed.mjs "$RUNNER_TEMP/shared-ui.tgz"
+
+      - name: Publish
+        run: bash .mise/tasks/release/npm-publish "$RUNNER_TEMP/shared-ui.tgz"
 
   release:
     name: Create GitHub Release

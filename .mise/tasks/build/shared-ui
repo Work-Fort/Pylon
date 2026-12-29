@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Build the shared UI bundle that Pylon embeds"
+#MISE dir="web/shared-ui"
+#MISE sources=["src/**/*", "scripts/*.mjs", "vite.remote.config.ts", "tsconfig.json", "package.json", "pnpm-lock.yaml"]
+#MISE outputs=["dist/remote/manifest.json", "dist/remote/build/remoteEntry.js"]
+set -euo pipefail
+
+pnpm install --frozen-lockfile --prefer-offline
+pnpm run build:remote

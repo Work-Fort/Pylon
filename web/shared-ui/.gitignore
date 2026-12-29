@@ -1,0 +1,6 @@
+node_modules/
+.packed/
+dist/*
+!dist/remote/
+dist/remote/*
+!dist/remote/.gitkeep

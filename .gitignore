@@ -1,3 +1,5 @@
 build/
+!/.mise/tasks/build/
 .sharkfin/
 .nexus/
+.pnpm-store/

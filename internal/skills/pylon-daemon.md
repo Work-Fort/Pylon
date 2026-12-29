@@ -135,6 +135,18 @@ Startup services come from the `services:` list in YAML (`url`, `probe_url`, `he
 - **Metrics** (optional): `--metrics-addr`, unauthenticated, serves only `GET /metrics`. Keep it on loopback or a
   private network. A bad address fails startup.
 
+### Shared UI
+
+The binary contains the WorkFort UI that Scope shows for this fort, at first the access editor. Signed-in callers get it
+on the main and mTLS listeners; there is nothing to configure.
+
+- `GET /api/shared-ui/manifest` says which build it is (`build_id`) and which `@voidable/ui` and `@voidable/theme` it was
+  built with. Scope refuses a build made with a newer Voidable than its own: update Scope then.
+- `GET /api/shared-ui/builds/{build_id}/{path}` serves its files, only for exactly that `build_id`.
+- `404` for the manifest means that Pylon was built without the bundle (log: `built without the shared UI`) or that the
+  bundle is broken (log: `shared UI is not available`). Only the shared surfaces are missing then. `mise run build:dev`
+  and `mise run build:release` always include it; a plain `go build` includes it after `mise run build:shared-ui`.
+
 ### Issuer policies
 
 `--mtls-ca-cert` accepts every certificate under a CA until it expires. `--mtls-issuer-policy-file` accepts only the

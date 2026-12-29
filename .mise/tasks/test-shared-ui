@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Test the shared UI: its source, the bundle in Pylon and the packed npm package"
+#MISE depends=["build:shared-ui"]
+#MISE dir="web/shared-ui"
+set -euo pipefail
+
+pnpm run build:lib
+pnpm run typecheck
+pnpm run test
+pnpm run test:remote
+pnpm run test:packed

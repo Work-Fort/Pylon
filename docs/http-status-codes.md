@@ -171,6 +171,39 @@ of the endpoint itself is never listed. `name` is the ID of the route and
 service gives itself is in `label`. `route_id` is present only when the caller
 can launch the service now with `POST /api/apps/launch`.
 
+## Shared UI: Pylon → Scope
+
+Pylon's binary contains one bundle of shared WorkFort UI, built from
+`web/shared-ui`. Its first surface is `access`: who may do what in each service.
+Scope loads it for Connected Forts. For Embedded Forts the same source is the npm
+package `@workfort/shared-ui`. The contract is `workfort.pylon.v1`
+`shared_ui.proto`.
+
+Both endpoints are on both listeners and need the caller's sign-in, but no role.
+No setting changes the bundle or adds files to it.
+
+| Endpoint | Status | Meaning |
+|----------|--------|---------|
+| `GET /api/shared-ui/manifest` | 200 | `SharedUIManifest`: the build this Pylon has. `Cache-Control: no-store` |
+| | 404 | This Pylon was built without the bundle, or the log says why it can't be used at startup |
+| `GET /api/shared-ui/builds/{build_id}/{path}` | 200 | The file. `Cache-Control: private, max-age=31536000, immutable` and `X-Content-Type-Options: nosniff` |
+| | 404 | `build_id` isn't exactly the build this Pylon has, or `path` isn't exactly one of its files |
+| both | 401 | Not signed in |
+
+- After an upgrade or a rollback the files of the earlier build are `404`, never
+  those of another build. The entry is a single file, so a page that has loaded it
+  needs nothing more from Pylon.
+- Paths with `..`, an empty segment, a backslash or percent-encoding are `404`.
+  Nothing here redirects, lists a directory or falls back to a page.
+- A `404` has `Cache-Control: no-store`, since another build may have the file.
+- Hosts of hosted apps get `404`, and pages of local apps `403`, as everywhere in
+  Pylon's API.
+- `entry_integrity` is the SHA-256 of the entry. `build_id` is the SHA-256 of what
+  `sha256sum` prints for the files, sorted by path.
+- `built_with_voidable_ui` and `built_with_voidable_theme` are the exact versions the
+  bundle was built and tested with. Voidable, its theme and Lit aren't in it: it uses
+  Scope's. Solid is in it.
+
 ## Fort Theme: Pylon → Scope
 
 Scope calls `GET /api/theme` with the same authentication as
@@ -941,7 +974,7 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 
 | Role | Allows | Held by |
 |------|--------|---------|
-| any authenticated caller | `GET /api/services`, `GET /api/theme` | everyone who passes authentication |
+| any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/shared-ui/*` | everyone who passes authentication |
 | `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, `/api/admin/telemetry`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
 | `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
