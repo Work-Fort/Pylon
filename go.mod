@@ -3,7 +3,7 @@ module github.com/Work-Fort/Pylon
 go 1.26.0
 
 require (
-	github.com/Work-Fort/Proto v0.129.0
+	github.com/Work-Fort/Proto v0.135.0
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
@@ -18,6 +18,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
 	github.com/standard-webhooks/standard-webhooks/libraries v1.4.2
+	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.65.0
@@ -72,7 +73,6 @@ require (
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
-	go.yaml.in/yaml/v3 v3.0.4 // indirect
 	golang.org/x/exp v0.0.0-20231006140011-7918f672742d // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

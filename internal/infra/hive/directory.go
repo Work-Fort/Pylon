@@ -56,6 +56,21 @@ type Config struct {
 	Now func() time.Time
 }
 
+// check validates c and fills in its defaults.
+func (c *Config) check() error {
+	u, err := url.Parse(c.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("hive URL must be a plain https:// URL")
+	}
+	if c.CertFile == "" || c.KeyFile == "" {
+		return errors.New("hive client certificate and key are required")
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	return nil
+}
+
 type member struct{ kind, id string }
 
 // snapshot is one validated directory.
@@ -96,15 +111,8 @@ var (
 // New validates cfg. Certificates are read for every sync, so rotated ones
 // are picked up and a missing one only fails that sync.
 func New(cfg Config) (*Directory, error) {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("hive URL must be a plain https:// URL")
-	}
-	if cfg.CertFile == "" || cfg.KeyFile == "" {
-		return nil, errors.New("hive client certificate and key are required")
-	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
+	if err := cfg.check(); err != nil {
+		return nil, err
 	}
 	return &Directory{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath, now: cfg.Now, loggedKinds: map[string]bool{}}, nil
 }
@@ -136,10 +144,11 @@ func (d *Directory) HoldsRole(_ context.Context, c domain.Claims, roleID string)
 // fresh reports whether there is a copy that Hive confirmed less than maxAge
 // ago. The caller holds mu.
 func (d *Directory) fresh(maxAge time.Duration) bool {
-	if d.snap == nil {
-		return false
-	}
-	age := d.now().Sub(d.checkedAt)
+	return d.snap != nil && within(d.now().Sub(d.checkedAt), maxAge)
+}
+
+// within reports whether a copy of this age still counts.
+func within(age, maxAge time.Duration) bool {
 	return age < maxAge && age >= -maxClockSkew
 }
 
@@ -212,7 +221,21 @@ func (d *Directory) Sync(ctx context.Context) error {
 
 // fetch returns the current directory, or nil if it still has the given ETag.
 func (d *Directory) fetch(ctx context.Context, etag string) (*snapshot, error) {
-	tlsCfg, err := d.tlsConfig()
+	body, err := d.cfg.get(ctx, d.url, etag, "grant Pylon team:read in Hive")
+	if err != nil || body == nil {
+		return nil, err
+	}
+	snap, err := parse(body)
+	if err != nil {
+		return nil, failure.As(failure.Malformed, err)
+	}
+	return snap, nil
+}
+
+// get returns the body at url, or nil if it still has the given ETag. onForbidden
+// is what the operator can do about a 403.
+func (c Config) get(ctx context.Context, target, etag, onForbidden string) ([]byte, error) {
+	tlsCfg, err := c.tlsConfig()
 	if err != nil {
 		return nil, failure.As(failure.Certificate, err)
 	}
@@ -224,7 +247,7 @@ func (d *Directory) fetch(ctx context.Context, etag string) (*snapshot, error) {
 		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, errors.New("build hive request")
 	}
@@ -238,41 +261,37 @@ func (d *Directory) fetch(ctx context.Context, etag string) (*snapshot, error) {
 		if errors.As(err, &ue) {
 			err = ue.Err // leaves Hive's address out of the log
 		}
-		return nil, fmt.Errorf("request hive teams: %w", err)
+		return nil, fmt.Errorf("request hive directory: %w", err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotModified && etag != "":
 		return nil, nil
 	case resp.StatusCode == http.StatusForbidden:
-		return nil, failure.As(failure.Status(resp.StatusCode), errors.New("hive returned 403: grant Pylon team:read in Hive"))
+		return nil, failure.As(failure.Status(resp.StatusCode), errors.New("hive returned 403: "+onForbidden))
 	case resp.StatusCode != http.StatusOK:
 		return nil, failure.As(failure.Status(resp.StatusCode), fmt.Errorf("hive returned status %d", resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("read hive teams: %w", err)
+		return nil, fmt.Errorf("read hive directory: %w", err)
 	}
 	if len(body) > maxBody {
 		return nil, failure.As(failure.Malformed, fmt.Errorf("hive response exceeds %d bytes", maxBody))
 	}
-	snap, err := parse(body)
-	if err != nil {
-		return nil, failure.As(failure.Malformed, err)
-	}
-	return snap, nil
+	return body, nil
 }
 
-func (d *Directory) tlsConfig() (*tls.Config, error) {
-	pair, err := tls.LoadX509KeyPair(d.cfg.CertFile, d.cfg.KeyFile)
+func (c Config) tlsConfig() (*tls.Config, error) {
+	pair, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("load hive client certificate: %w", err)
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
-	if d.cfg.CACertFile == "" {
+	if c.CACertFile == "" {
 		return cfg, nil
 	}
-	pem, err := os.ReadFile(d.cfg.CACertFile)
+	pem, err := os.ReadFile(c.CACertFile)
 	if err != nil {
 		return nil, fmt.Errorf("read hive CA certificate: %w", err)
 	}
@@ -295,13 +314,13 @@ func parse(body []byte) (*snapshot, error) {
 	if err := wire.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("malformed hive response: %w", err)
 	}
-	if doc.GetEtag() == "" || strings.ContainsFunc(doc.GetEtag(), func(r rune) bool { return r <= ' ' || r == '"' || r >= 0x7f }) {
+	if !validETag(doc.GetEtag()) {
 		return nil, errors.New("malformed hive response: missing or invalid etag")
 	}
 	if doc.TeamCount != nil && int(doc.GetTeamCount()) != len(doc.GetTeams()) {
 		return nil, fmt.Errorf("malformed hive response: team_count is %d, but it has %d teams", doc.GetTeamCount(), len(doc.GetTeams()))
 	}
-	if doc.TeamCount == nil && len(doc.GetTeams()) == 0 && !hasTeams(body) {
+	if doc.TeamCount == nil && len(doc.GetTeams()) == 0 && !hasList(body, "teams") {
 		return nil, errors.New("malformed hive response: missing teams")
 	}
 	s := &snapshot{etag: doc.GetEtag(), projects: map[string]map[member]bool{}, userRoles: map[string]map[string]bool{}, unknownKinds: map[string]bool{}}
@@ -341,13 +360,18 @@ func parse(body []byte) (*snapshot, error) {
 	return s, nil
 }
 
-// hasTeams reports whether body has a teams list. The decoded type can't tell
-// an empty list from a missing or null one.
-func hasTeams(body []byte) bool {
+// validETag reports whether etag can go into an If-None-Match header.
+func validETag(etag string) bool {
+	return etag != "" && !strings.ContainsFunc(etag, func(r rune) bool { return r <= ' ' || r == '"' || r >= 0x7f })
+}
+
+// hasList reports whether body has the list with this key. The decoded type
+// can't tell an empty list from a missing or null one.
+func hasList(body []byte, key string) bool {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return false
 	}
-	raw, ok := doc["teams"]
+	raw, ok := doc[key]
 	return ok && string(raw) != "null"
 }

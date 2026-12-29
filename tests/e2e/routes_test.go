@@ -244,6 +244,18 @@ const svcTeam = `{"etag":"v1","team_count":1,"teams":[{"id":"tm_1","slug":"svc",
 // hiveServing is fakeHive with the team directory that teams returns.
 func hiveServing(t *testing.T, ca testCA, teams func() string) []string {
 	t.Helper()
+	return hiveAnswering(t, ca, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/directory/teams" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, teams())
+	})
+}
+
+// hiveAnswering is fakeHive with h as the whole of Hive.
+func hiveAnswering(t *testing.T, ca testCA, h http.HandlerFunc) []string {
+	t.Helper()
 	certPEM, keyPEM := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
@@ -251,13 +263,7 @@ func hiveServing(t *testing.T, ca testCA, teams func() string) []string {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.cert)
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/directory/teams" {
-			http.NotFound(w, r)
-			return
-		}
-		fmt.Fprint(w, teams())
-	}))
+	srv := httptest.NewUnstartedServer(h)
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)

@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package crl keeps the current certificate revocation list (RFC 5280) of one
+// issuer, read from an HTTPS URL, a file or both.
+package crl
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/charmbracelet/log"
+
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
+)
+
+const (
+	// DefaultRefresh is how often a list is read again.
+	DefaultRefresh = time.Minute
+	requestTimeout = 10 * time.Second
+	maxBody        = 16 << 20
+	// maxClockSkew is how far in the future a list may have been issued.
+	maxClockSkew = time.Minute
+	// warnEvery limits how often a lasting failure is logged.
+	warnEvery = 15 * time.Minute
+)
+
+// Config says where the list of an issuer is.
+type Config struct {
+	// Name stands for the issuer in the log.
+	Name string
+	// Issuer is the certificate of the CA that must have signed the list.
+	Issuer *x509.Certificate
+	// URL and File locate the list, in DER or PEM. With both, the newest valid
+	// list counts.
+	URL  string
+	File string
+	// CACertFile is optional and adds to the system roots, for URL.
+	CACertFile string
+	// Refresh is DefaultRefresh if zero.
+	Refresh time.Duration
+	// MaxAge bounds the time since the list was issued, besides the list's own
+	// NextUpdate. Zero: only NextUpdate counts.
+	MaxAge time.Duration
+	// Now is time.Now if nil.
+	Now func() time.Time
+}
+
+// list is one verified revocation list.
+type list struct {
+	number     *big.Int // nil if it has none
+	thisUpdate time.Time
+	nextUpdate time.Time
+	revoked    map[string]bool // by serial number
+}
+
+// List is the current revocation list of one issuer. Until the first valid one
+// was read, and again once it is stale, the status of every certificate is
+// unknown.
+type List struct {
+	cfg    Config
+	client *http.Client
+
+	mu   sync.RWMutex
+	list *list
+}
+
+var _ domain.CertRevocation = (*List)(nil)
+
+// New validates cfg. It doesn't read the list yet.
+func New(cfg Config) (*List, error) {
+	if cfg.Issuer == nil {
+		return nil, errors.New("the issuer of the revocation list is required")
+	}
+	if cfg.URL == "" && cfg.File == "" {
+		return nil, errors.New("a revocation list needs a URL or a file")
+	}
+	if cfg.Refresh < 0 || cfg.MaxAge < 0 {
+		return nil, errors.New("durations of a revocation list must be positive")
+	}
+	if cfg.Refresh == 0 {
+		cfg.Refresh = DefaultRefresh
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	l := &List{cfg: cfg}
+	if cfg.URL == "" {
+		return l, nil
+	}
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return nil, errors.New("the URL of a revocation list must be an https:// URL without credentials")
+	}
+	if l.client, err = tlsclient.NewHTTPClientWithCACert(requestTimeout, cfg.CACertFile); err != nil {
+		return nil, err
+	}
+	// A redirect could leave https.
+	l.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return l, nil
+}
+
+// CheckSerial implements domain.CertRevocation.
+func (l *List) CheckSerial(serial *big.Int) error {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.list == nil || serial == nil {
+		return domain.ErrRevocationUnknown
+	}
+	// A revocation is final, however old the list is.
+	if l.list.revoked[serial.String()] {
+		return domain.ErrCertRevoked
+	}
+	if l.fresh(l.list) != nil {
+		return domain.ErrRevocationUnknown
+	}
+	return nil
+}
+
+// fresh returns why the list doesn't count now, or nil.
+func (l *List) fresh(c *list) error {
+	now := l.cfg.Now()
+	switch {
+	case c.thisUpdate.After(now.Add(maxClockSkew)):
+		return errors.New("the revocation list was issued in the future")
+	case !now.Before(c.nextUpdate):
+		return fmt.Errorf("the revocation list expired at %s", c.nextUpdate.Format(time.RFC3339))
+	case l.cfg.MaxAge > 0 && now.Sub(c.thisUpdate) >= l.cfg.MaxAge:
+		return fmt.Errorf("the revocation list of %s is older than %s", c.thisUpdate.Format(time.RFC3339), l.cfg.MaxAge)
+	}
+	return nil
+}
+
+// Run reads the list until ctx is done.
+func (l *List) Run(ctx context.Context) {
+	var lastWarn time.Time
+	failing := false
+	for {
+		err := l.Sync(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err == nil && failing:
+			log.Info("revocation list is current again", "issuer", l.cfg.Name)
+			failing = false
+		case err != nil && (!failing || time.Since(lastWarn) >= warnEvery):
+			log.Warn("can't read the current revocation list; client certificates of this issuer are refused while there is no fresh one", "issuer", l.cfg.Name, "err", err)
+			failing, lastWarn = true, time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(l.cfg.Refresh):
+		}
+	}
+}
+
+// errOlder refuses an old copy, which could bring a revoked certificate back.
+var errOlder = errors.New("the revocation list is older than the one in use")
+
+// Sync reads every source once. A valid list replaces the current one unless
+// it is older. The error covers every source that failed, also when another one
+// has a valid list. Of two sources, one may lag behind the other.
+func (l *List) Sync(ctx context.Context) error {
+	var errs []error
+	if l.cfg.File != "" {
+		errs = append(errs, l.take(readFile(l.cfg.File)))
+	}
+	if l.cfg.URL != "" {
+		errs = append(errs, l.take(l.download(ctx)))
+	}
+	if len(errs) == 2 {
+		for i, err := range errs {
+			if errors.Is(err, errOlder) && errs[1-i] == nil {
+				return nil
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// take verifies a list that was read and makes it the current one.
+func (l *List) take(data []byte, err error) error {
+	if err != nil {
+		return err
+	}
+	c, err := parse(data, l.cfg.Issuer)
+	if err != nil {
+		return err
+	}
+	if err := l.fresh(c); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if old := l.list; old != nil && (c.thisUpdate.Before(old.thisUpdate) ||
+		(c.number != nil && old.number != nil && c.number.Cmp(old.number) < 0)) {
+		return errOlder
+	}
+	l.list = c
+	return nil
+}
+
+func readFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read revocation list: %w", err)
+	}
+	defer f.Close()
+	return readAll(f)
+}
+
+func readAll(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("read revocation list: %w", err)
+	}
+	if len(data) > maxBody {
+		return nil, fmt.Errorf("the revocation list exceeds %d bytes", maxBody)
+	}
+	return data, nil
+}
+
+func (l *List) download(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.cfg.URL, nil)
+	if err != nil {
+		return nil, errors.New("build request for the revocation list")
+	}
+	resp, err := l.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // leaves the address out of the log
+		}
+		return nil, fmt.Errorf("download revocation list: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download revocation list: status %d", resp.StatusCode)
+	}
+	return readAll(resp.Body)
+}
+
+// parse verifies that data is a complete list that issuer signed.
+func parse(data []byte, issuer *x509.Certificate) (*list, error) {
+	if block, _ := pem.Decode(data); block != nil {
+		if block.Type != "X509 CRL" {
+			return nil, fmt.Errorf("the revocation list is a PEM block of type %q, not X509 CRL", block.Type)
+		}
+		data = block.Bytes
+	}
+	crl, err := x509.ParseRevocationList(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse revocation list: %w", err)
+	}
+	if !bytes.Equal(crl.RawIssuer, issuer.RawSubject) {
+		return nil, errors.New("the revocation list is from another issuer")
+	}
+	if err := crl.CheckSignatureFrom(issuer); err != nil {
+		return nil, fmt.Errorf("verify revocation list: %w", err)
+	}
+	if crl.ThisUpdate.IsZero() || crl.NextUpdate.IsZero() {
+		return nil, errors.New("the revocation list has no update times")
+	}
+	if err := checkExtensions(crl.Extensions); err != nil {
+		return nil, err
+	}
+	c := &list{number: crl.Number, thisUpdate: crl.ThisUpdate, nextUpdate: crl.NextUpdate, revoked: make(map[string]bool, len(crl.RevokedCertificateEntries))}
+	for _, e := range crl.RevokedCertificateEntries {
+		for _, ext := range e.Extensions {
+			if ext.Critical {
+				// Such as the certificate issuer of an indirect list.
+				return nil, fmt.Errorf("the revocation list has an entry with the unsupported critical extension %s", ext.Id)
+			}
+		}
+		c.revoked[e.SerialNumber.String()] = true
+	}
+	return c, nil
+}
+
+var (
+	oidDeltaCRL          = asn1.ObjectIdentifier{2, 5, 29, 27}
+	oidDistributionPoint = asn1.ObjectIdentifier{2, 5, 29, 28}
+)
+
+// distributionPoint is the IssuingDistributionPoint of RFC 5280, 5.2.5.
+type distributionPoint struct {
+	Name               asn1.RawValue  `asn1:"optional,tag:0"`
+	OnlyUserCerts      bool           `asn1:"optional,tag:1"`
+	OnlyCACerts        bool           `asn1:"optional,tag:2"`
+	OnlySomeReasons    asn1.BitString `asn1:"optional,tag:3"`
+	Indirect           bool           `asn1:"optional,tag:4"`
+	OnlyAttributeCerts bool           `asn1:"optional,tag:5"`
+}
+
+// checkExtensions refuses a list that leaves out revoked client certificates of
+// the issuer, or that may, because it has a critical extension unknown here.
+func checkExtensions(exts []pkix.Extension) error {
+	for _, ext := range exts {
+		switch {
+		case ext.Id.Equal(oidDeltaCRL):
+			return errors.New("the revocation list is only a delta")
+		case ext.Id.Equal(oidDistributionPoint):
+			var dp distributionPoint
+			if rest, err := asn1.Unmarshal(ext.Value, &dp); err != nil || len(rest) > 0 {
+				return errors.New("the revocation list has a malformed distribution point")
+			}
+			if dp.OnlyCACerts || dp.OnlyAttributeCerts || dp.Indirect || dp.OnlySomeReasons.BitLength > 0 {
+				return errors.New("the revocation list doesn't cover all client certificates of the issuer")
+			}
+		case ext.Critical:
+			return fmt.Errorf("the revocation list has the unsupported critical extension %s", ext.Id)
+		}
+	}
+	return nil
+}

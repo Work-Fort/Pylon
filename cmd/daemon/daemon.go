@@ -31,6 +31,7 @@ import (
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/combine"
+	"github.com/Work-Fort/Pylon/internal/infra/crl"
 	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/nexus"
@@ -76,6 +77,7 @@ type runOptions struct {
 	mtlsKey         string
 	mtlsCACert      string
 	mtlsSANSuffix   string
+	mtlsPolicyFile  string
 	appOriginDomain string
 	appOriginFlag   string // the name appOriginDomain was given under
 	appSessionTTL   string
@@ -200,6 +202,7 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.mtlsKey, "mtls-key")
 			fromViper(&opts.mtlsCACert, "mtls-ca-cert", "mtls-client-ca")
 			fromViper(&opts.mtlsSANSuffix, "mtls-san-suffix")
+			fromViper(&opts.mtlsPolicyFile, "mtls-issuer-policy-file")
 			opts.appOriginDomain, opts.appOriginFlag = resolveAppOriginDomain(cmd.Flags())
 			fromViper(&opts.appSessionTTL, "app-session-ttl")
 			fromViper(&opts.routeAddrs, "route-private-addrs")
@@ -324,6 +327,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.mtlsKey, "mtls-key", "", "PEM server key for the mTLS listener")
 	cmd.Flags().StringVar(&opts.mtlsCACert, "mtls-ca-cert", "", "PEM CA bundle that client certificates must chain to (alias --mtls-client-ca)")
 	cmd.Flags().StringVar(&opts.mtlsSANSuffix, "mtls-san-suffix", "", "Required DNS SAN suffix of client certificates, e.g. .agents.example.com (default: identify by common name)")
+	cmd.Flags().StringVar(&opts.mtlsPolicyFile, "mtls-issuer-policy-file", "", "YAML or JSON file with the issuing CAs of client certificates, each with its SAN suffix, its class (agent, service or operator) and its revocation list; replaces --mtls-ca-cert and --mtls-san-suffix")
 	cmd.Flags().StringVar(&opts.appOriginDomain, originFlag, "", "Deprecated one-time import of the app_domain setting, a domain of its own for the origins of launched apps, unrelated to every other host of the fort, e.g. apps.example: "+importedOnce)
 	cmd.Flags().String(deprecatedOriginFlag, "", "Deprecated alias of --app-origin-domain")
 	if err := cmd.Flags().MarkHidden(deprecatedOriginFlag); err != nil {
@@ -782,6 +786,50 @@ func mtlsAddr(opts runOptions) string {
 	return opts.mtlsAddr
 }
 
+// issuerPolicies returns the policies of --mtls-issuer-policy-file, and what
+// must run to keep them current. Without the flag there are none.
+func issuerPolicies(opts runOptions) (policies []pylonDaemon.IssuerPolicy, agents domain.AgentAccess, run []func(context.Context), err error) {
+	if opts.mtlsPolicyFile == "" {
+		return nil, nil, nil, nil
+	}
+	if opts.mtlsCACert != "" || opts.mtlsSANSuffix != "" {
+		return nil, nil, nil, errors.New("--mtls-issuer-policy-file cannot be combined with --mtls-ca-cert or --mtls-san-suffix, which it replaces")
+	}
+	entries, err := config.LoadIssuerPolicies(opts.mtlsPolicyFile)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %w", err)
+	}
+	for _, e := range entries {
+		p := pylonDaemon.IssuerPolicy{Name: e.Name, Issuer: e.Issuer, SANSuffix: e.SANSuffix, Class: e.Class, AllowedIdentities: e.AllowedIdentities}
+		if e.HasCRL() {
+			list, err := crl.New(crl.Config{
+				Name: e.Name, Issuer: e.Issuer, URL: e.CRLURL, File: e.CRLFile, CACertFile: e.CRLCAFile,
+				Refresh: time.Duration(e.CRLRefresh), MaxAge: time.Duration(e.CRLMaxAge),
+			})
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: %w", e.Name, err)
+			}
+			p.Revocation = list
+			run = append(run, list.Run)
+		} else {
+			log.Warn("issuer policy has no revocation list: its certificates stay valid until they expire", "policy", e.Name)
+		}
+		if e.Class == domain.ClassAgent && agents == nil {
+			if opts.hiveURL == "" {
+				return nil, nil, nil, fmt.Errorf("--mtls-issuer-policy-file: %s: the class agent needs --hive-url", e.Name)
+			}
+			principals, err := hive.NewPrincipals(hive.Config{URL: opts.hiveURL, CertFile: opts.hiveCert, KeyFile: opts.hiveKey, CACertFile: opts.hiveCACert})
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("--hive-url: %w", err)
+			}
+			agents = principals
+			run = append(run, principals.Run)
+		}
+		policies = append(policies, p)
+	}
+	return policies, agents, run, nil
+}
+
 // ownPorts are the ports of Pylon's own listeners.
 func ownPorts(opts runOptions) []uint32 {
 	ports := []uint32{uint32(opts.port)}
@@ -999,6 +1047,10 @@ func run(opts runOptions) error {
 		bootstrap = append(bootstrap, ref)
 	}
 	sources, err := endpointSources(opts)
+	if err != nil {
+		return err
+	}
+	policies, agents, keepCurrent, err := issuerPolicies(opts)
 	if err != nil {
 		return err
 	}
@@ -1251,7 +1303,7 @@ func run(opts runOptions) error {
 	serve := []func(*http.Server) error{pylonDaemon.ListenAndServe}
 
 	mtlsAddr := mtlsAddr(opts)
-	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert != "" {
+	if mtlsAddr == "" && opts.mtlsCert+opts.mtlsKey+opts.mtlsCACert+opts.mtlsPolicyFile != "" {
 		log.Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
 	}
 	if mtlsAddr != "" {
@@ -1261,9 +1313,14 @@ func run(opts runOptions) error {
 			KeyFile:      opts.mtlsKey,
 			ClientCAFile: opts.mtlsCACert,
 			SANSuffix:    opts.mtlsSANSuffix,
+			Policies:     policies,
+			Agents:       agents,
 		})
 		if err != nil {
 			return fmt.Errorf("create mTLS server: %w", err)
+		}
+		for _, run := range keepCurrent {
+			go run(daemonCtx)
 		}
 		servers = append(servers, mtlsSrv)
 		serve = append(serve, pylonDaemon.ListenAndServeTLS)

@@ -135,6 +135,7 @@ var defaults = map[string]any{
 	"mtls-ca-cert":              "",
 	"mtls-client-ca":            "",
 	"mtls-san-suffix":           "",
+	"mtls-issuer-policy-file":   "",
 	"app-origin-domain":         "",
 	"games-domain":              "", // deprecated alias of app-origin-domain
 	"route-private-addrs":       "",

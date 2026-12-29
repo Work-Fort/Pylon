@@ -45,6 +45,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--mtls-cert`, `--mtls-key` | | PEM server certificate and key (reloaded when the files change). |
 | `--mtls-ca-cert` / `--mtls-client-ca` | | CA bundle client certificates must chain to. |
 | `--mtls-san-suffix` | | Identify callers by DNS SAN `<name><suffix>` (e.g. `.agents.example.com`); default: certificate CN. |
+| `--mtls-issuer-policy-file` | | YAML or JSON file with the accepted issuers of client certificates, each with its class of callers and its revocation list (see *Issuer policies*). Replaces `--mtls-ca-cert` and `--mtls-san-suffix`; Pylon doesn't start with both. Read at startup only. |
 | `--app-origin-domain` | | Deprecated one-time import of the `app_domain` setting (see section 3), as is its older alias `--games-domain`. The setting is the domain for the origins of launched apps and of `ticket` routes; empty disables. Must be unrelated to every other host of the fort, and on another site: `apps.example.com` next to `fort.example.com` is refused. Pylon's own listeners answer 404 for hosts under it. Needs `--combine-url`. |
 | `--app-session-ttl` | `12h` | How long a browser may use an app opened through a `ticket` route before it has to be opened again. For a service endpoint at most 12 hours, and only 1 hour without use. |
 | `--route-private-addrs` | | Deprecated one-time import of the `route_private_addresses` setting (see section 3), as a comma-separated list: the approved private IP addresses route listeners may bind besides loopback. Public addresses are refused. |
@@ -111,8 +112,61 @@ Startup services come from the `services:` list in YAML (`url`, `probe_url`, `he
   `--local-auth` OIDC endpoints.
 - **mTLS** (optional): same API, authenticated by client certificate; only `GET /v1/health` is exempt. The caller's
   identity is `mtls:<name>` for grants. Setting certificate flags without `--mtls-port`/`--mtls-addr` only logs a warning.
+  With `--mtls-issuer-policy-file`, also `GET /v1/health` needs a certificate that passes all checks.
 - **Metrics** (optional): `--metrics-addr`, unauthenticated, serves only `GET /metrics`. Keep it on loopback or a
   private network. A bad address fails startup.
+
+### Issuer policies
+
+`--mtls-ca-cert` accepts every certificate under a CA until it expires. `--mtls-issuer-policy-file` accepts only the
+issuers it lists, and blocks revoked certificates and disabled agents:
+
+```yaml
+issuers:
+  - name: agents                      # for the log
+    ca_file: /etc/pylon/agents-ca.crt # the one CA that signs these certificates itself, not the root above it
+    san_suffix: .agents.example.com   # the DNS SAN <id>.agents.example.com names the caller
+    class: agent
+    crl_url: https://ca.example.com/agents.crl
+    crl_ca_file: /etc/pylon/root.crt  # for crl_url, added to the system roots
+    crl_refresh_interval: 1m          # default
+    crl_max_age: 24h                  # default: only the list's NextUpdate counts
+  - name: operators
+    ca_file: /etc/pylon/operators-ca.crt
+    san_suffix: .operators.example.com
+    class: operator
+    allowed_identities: [recovery]
+    crl_file: /etc/pylon/operators.crl
+```
+
+- **Certificate**: signed directly by exactly one listed CA, with the `clientAuth` usage, no wildcard name, and one
+  `<id><san_suffix>` name. A CA next to a listed one under the same root doesn't count. A certificate that matches no
+  policy, or several, is refused.
+- **Class `agent`**: Hive must list `<id>` as an agent with `AGENT_ACCESS_STATE_ACTIVE`. Everything else is refused: disabled,
+  no state (an older Hive), not listed, or no answer from Hive for 15 minutes. Needs `--hive-url`; Pylon syncs
+  `GET /v1/directory/principals` every 30s. An agent is never treated as a service instead.
+- **Classes `service` and `operator`**: `<id>` must be in `allowed_identities`. They don't depend on Hive, so give
+  the people who repair the fort an `operator` identity from a CA of its own.
+- **Revocation list** (`crl_url`, `crl_file` or both, DER or PEM): a full RFC 5280 list signed by the CA in `ca_file`. With both,
+  the newest valid one counts. While there is no valid list, or it is past its `NextUpdate` or `crl_max_age` (since it
+  was issued), **all** certificates of that issuer are refused. An older list never replaces a newer one. Without
+  `crl_url` and `crl_file` revocation isn't checked, and the start logs a warning.
+- Pylon checks at the handshake and again for **every request**, before any role: `--bootstrap-admin` and grants never let a
+  refused caller in. Grants name `mtls:<id>` whatever the class, so use an ID in one class only.
+- To move to a new CA, list the old and the new one with the same suffix, and remove the old one later.
+- An unknown key, an unreadable `ca_file` or two entries with the same CA and suffix stop the start. A missing list doesn't.
+
+How long a caller can still send requests, also on open connections (those in progress may take 30s more):
+
+| Change | Blocked after at most |
+|---|---|
+| Certificate revoked | the CA's time to publish the list, plus `crl_refresh_interval`, plus 10s for the download |
+| Revoked, but Pylon can't get the new list | the held list's `NextUpdate`, or `crl_max_age` if sooner |
+| Agent disabled in Hive | 40s: 30 until the next sync, 10 for the answer |
+| Agent disabled, but Hive doesn't answer Pylon | 15 minutes after the last successful sync |
+
+Failing syncs are logged when they start and then every 15 minutes. `GET /v1/health` doesn't report them: its
+`hive_directory` check is about the teams.
 
 ## 5. `GET /v1/health`
 

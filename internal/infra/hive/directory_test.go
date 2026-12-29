@@ -35,8 +35,18 @@ func agent(name string) domain.Claims {
 // syncedFrom returns a Directory that syncs from a mutual TLS server running h.
 func syncedFrom(t *testing.T, h http.HandlerFunc) *Directory {
 	t.Helper()
+	d, err := New(serving(t, "/v1/directory/teams", h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// serving returns the Config for a mutual TLS server that runs h at path.
+func serving(t *testing.T, path string, h http.HandlerFunc) Config {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/directory/teams" || len(r.TLS.PeerCertificates) == 0 {
+		if r.URL.Path != path || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "refused", http.StatusUnauthorized)
 			return
 		}
@@ -61,11 +71,7 @@ func syncedFrom(t *testing.T, h http.HandlerFunc) *Directory {
 		t.Fatal(err)
 	}
 	cert := write("tls.crt", "CERTIFICATE", pair.Certificate[0])
-	d, err := New(Config{URL: srv.URL, CertFile: cert, KeyFile: write("tls.key", "PRIVATE KEY", keyDER), CACertFile: cert})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
+	return Config{URL: srv.URL, CertFile: cert, KeyFile: write("tls.key", "PRIVATE KEY", keyDER), CACertFile: cert}
 }
 
 func TestDirectory(t *testing.T) {
