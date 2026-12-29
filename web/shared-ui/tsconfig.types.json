@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": false, "allowImportingTsExtensions": false, "declaration": true, "emitDeclarationOnly": true, "rootDir": "src" },
+  "include": ["src"]
+}

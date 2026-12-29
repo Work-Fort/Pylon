@@ -74,8 +74,8 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.description=Toolchain for running Pylon's checks as jobs
 
-      # Only the module download gets a network. The checks then run without one,
-      # in the size of a job (4 CPUs, 8 GiB) and as an ordinary user.
+      # Only the download of Go modules and npm packages gets a network. The
+      # checks then run without one, in the size of a job (4 CPUs, 8 GiB) and as an ordinary user.
       - name: Run the checks in the image
         if: steps.published.outputs.found != 'true'
         run: |
@@ -85,7 +85,7 @@ jobs:
             docker run --rm --user "$(id -u):$(id -g)" --cpus 4 --memory 8g --memory-swap 8g \
               -v "$RUNNER_TEMP/pylon:/src" -v "$RUNNER_TEMP/modules:/home/builder/go" -w /src "$@"
           }
-          in_image "$IMAGE:$TAG" sh -c 'go mod download && cd tests/e2e && go mod download'
+          in_image "$IMAGE:$TAG" sh -c 'go mod download && (cd tests/e2e && go mod download) && cd web/shared-ui && pnpm install --frozen-lockfile'
           in_image --network none "$IMAGE:$TAG" \
             sh -c 'mise run lint && mise run test && mise run e2e'
 

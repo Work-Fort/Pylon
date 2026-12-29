@@ -1,0 +1,1827 @@
+{
+  "version": 1,
+  "description": "Contract vectors for the shared UI bundle. See proto/workfort/pylon/v1/shared_ui.proto. In `manifests`, `valid` is whether Scope accepts `body`. In `negotiation`, `selected` is the interface version Scope uses for a module with `minimum`, when it supports `shell` and the manifest lists `bundle`; null means the module isn't loaded. In `voidable`, `compatible` is the check of one library, @voidable/ui or @voidable/theme; a null `compatible_since` means there is no trustworthy lower bound. In `assets`, `status` is the answer to a signed-in GET of `path` when Pylon has the build `served.build_id` with `served.files`.",
+  "manifests": [
+    {
+      "id": "access",
+      "title": "The first bundle: access editing",
+      "valid": true,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-modules",
+      "title": "Several surfaces and interface versions",
+      "valid": true,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "assets/remoteEntry-3f.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          2,
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          },
+          {
+            "key": "team-picker",
+            "export_path": "./pickers/team",
+            "min_shell_interface_version": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "prerelease-versions",
+      "title": "Prerelease and build metadata are exact versions too",
+      "valid": true,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "1.0.0-rc.1+build.5",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "no-modules",
+      "title": "A bundle without surfaces is valid; there is nothing to load",
+      "valid": true,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0"
+      }
+    },
+    {
+      "id": "build-id-missing",
+      "title": "No build_id",
+      "valid": false,
+      "body": {
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "build-id-short",
+      "title": "63 characters",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa2",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa2/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "build-id-long",
+      "title": "65 characters",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa210",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa210/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "build-id-uppercase",
+      "title": "Uppercase hex",
+      "valid": false,
+      "body": {
+        "build_id": "E3E68F8A6C7701FA9250920F7EE2CC40662A61F242017A4461ECFB218C8BAA21",
+        "asset_base_path": "/api/shared-ui/builds/E3E68F8A6C7701FA9250920F7EE2CC40662A61F242017A4461ECFB218C8BAA21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "build-id-not-hex",
+      "title": "Not hex",
+      "valid": false,
+      "body": {
+        "build_id": "g3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/g3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "build-id-newline",
+      "title": "A line feed after the digest",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21\n",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21\n/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-missing",
+      "title": "No asset_base_path",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-other-build",
+      "title": "Another build",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/48d10bf6b7213af2b98784a2c0788784da8a7ed1eb3866c27e42e1586599f29a/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-no-slash",
+      "title": "No slash at the end",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-absolute-url",
+      "title": "An absolute URL",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "https://cdn.example.com/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-other-host",
+      "title": "A URL without a scheme",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "//cdn.example.com/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-other-route",
+      "title": "Another path on Pylon",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/ui/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "base-path-traversal",
+      "title": "Dot segments after the build",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/../",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-missing",
+      "title": "No entry_path",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-leading-slash",
+      "title": "Leading slash",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "/remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-url",
+      "title": "A URL",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "https://cdn.example.com/remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-other-host",
+      "title": "A URL without a scheme",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "//cdn.example.com/remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-data-url",
+      "title": "A data URL",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "data:text/javascript,0",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-parent",
+      "title": "Leaves the build",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "../remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-inner-parent",
+      "title": "A .. segment inside",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "assets/../remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-dot",
+      "title": "A . segment",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "./remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-backslash",
+      "title": "A backslash",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "..\\remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-encoded-parent",
+      "title": "Percent-encoded ..",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "%2e%2e/remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-encoded-slash",
+      "title": "Percent-encoded slash",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "..%2fremoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-double-encoded",
+      "title": "Percent-encoded twice",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "%252e%252e/remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-empty-segment",
+      "title": "An empty segment",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "assets//remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-directory",
+      "title": "A slash at the end",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "assets/",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-query",
+      "title": "A query",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js?v=1",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "entry-newline",
+      "title": "A line feed",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js\n",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "integrity-missing",
+      "title": "No entry_integrity",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "integrity-sha384",
+      "title": "Another algorithm",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha384-62uBgnG6+YTGQNMl+obi6qVkdGZnlhGcgfthFhDiF516gWydfNbHtTpyulxi7Aeh",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "integrity-hex",
+      "title": "Hex, not base64",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-923fe53966c6cd9343e11af776cd4b05be315ea4b200b02e4d5dfb0f929b73bf",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "integrity-unpadded",
+      "title": "No padding",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "integrity-two-hashes",
+      "title": "Two hashes",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78= sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "interface-versions-missing",
+      "title": "No interface versions",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "interface-versions-zero",
+      "title": "Only 0",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          0
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "interface-versions-with-zero",
+      "title": "0 next to a valid version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1,
+          0
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-missing",
+      "title": "No @voidable/ui version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-range",
+      "title": "A range",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "^0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-prefix",
+      "title": "A leading v",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "v0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-partial",
+      "title": "No patch version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-leading-zero",
+      "title": "A leading zero",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.056.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "ui-version-word",
+      "title": "A word",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "latest",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-missing",
+      "title": "No @voidable/theme version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-range",
+      "title": "A range",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "^0.56.2",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-prefix",
+      "title": "A leading v",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "v0.56.2",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-partial",
+      "title": "No patch version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.56",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-leading-zero",
+      "title": "A leading zero",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.056.2",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "theme-version-word",
+      "title": "A word",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "latest",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "module-key-missing",
+      "title": "A module without a key",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "module-key-duplicate",
+      "title": "The same key twice",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access",
+            "min_shell_interface_version": 1
+          },
+          {
+            "key": "access",
+            "export_path": "./access-v2",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-missing",
+      "title": "No export_path",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-url",
+      "title": "A URL",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "https://cdn.example.com/access.js",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-other-host",
+      "title": "A URL without a scheme",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "//cdn.example.com/access.js",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-absolute",
+      "title": "An absolute path",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "/access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-bare",
+      "title": "No ./ at the start",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-parent",
+      "title": "A .. segment",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./../access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "export-encoded",
+      "title": "Percent-encoded ..",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./%2e%2e/access",
+            "min_shell_interface_version": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "module-minimum-missing",
+      "title": "No minimum interface version",
+      "valid": false,
+      "body": {
+        "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+        "asset_base_path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "entry_path": "remoteEntry.js",
+        "entry_integrity": "sha256-kj/lOWbGzZND4Rr3ds1LBb4xXqSyALAuTV37D5Kbc78=",
+        "supported_shell_interface_versions": [
+          1
+        ],
+        "built_with_voidable_ui": "0.56.2",
+        "built_with_voidable_theme": "0.12.0",
+        "modules": [
+          {
+            "key": "access",
+            "export_path": "./access"
+          }
+        ]
+      }
+    }
+  ],
+  "negotiation": [
+    {
+      "id": "first",
+      "title": "Version 1 on both sides",
+      "shell": [
+        1
+      ],
+      "bundle": [
+        1
+      ],
+      "minimum": 1,
+      "selected": 1
+    },
+    {
+      "id": "highest",
+      "title": "The highest common version",
+      "shell": [
+        1,
+        2,
+        3
+      ],
+      "bundle": [
+        2,
+        1
+      ],
+      "minimum": 1,
+      "selected": 2
+    },
+    {
+      "id": "order",
+      "title": "The order means nothing",
+      "shell": [
+        3,
+        1,
+        2
+      ],
+      "bundle": [
+        1,
+        3,
+        2
+      ],
+      "minimum": 1,
+      "selected": 3
+    },
+    {
+      "id": "old-shell",
+      "title": "An old Scope with a bundle that kept version 1",
+      "shell": [
+        1
+      ],
+      "bundle": [
+        1,
+        2
+      ],
+      "minimum": 1,
+      "selected": 1
+    },
+    {
+      "id": "new-shell",
+      "title": "A new Scope that kept version 1",
+      "shell": [
+        1,
+        2
+      ],
+      "bundle": [
+        1
+      ],
+      "minimum": 1,
+      "selected": 1
+    },
+    {
+      "id": "minimum",
+      "title": "The module needs a newer version than the common one",
+      "shell": [
+        1
+      ],
+      "bundle": [
+        1,
+        2
+      ],
+      "minimum": 2,
+      "selected": null
+    },
+    {
+      "id": "minimum-met",
+      "title": "The minimum itself is enough",
+      "shell": [
+        1,
+        2
+      ],
+      "bundle": [
+        1,
+        2
+      ],
+      "minimum": 2,
+      "selected": 2
+    },
+    {
+      "id": "minimum-not-in-bundle",
+      "title": "The minimum is a lower bound, not a supported version",
+      "shell": [
+        1,
+        2
+      ],
+      "bundle": [
+        1
+      ],
+      "minimum": 2,
+      "selected": null
+    },
+    {
+      "id": "above-minimum",
+      "title": "Above the minimum, which the bundle doesn't list",
+      "shell": [
+        1,
+        2,
+        3
+      ],
+      "bundle": [
+        3
+      ],
+      "minimum": 2,
+      "selected": 3
+    },
+    {
+      "id": "disjoint",
+      "title": "No common version",
+      "shell": [
+        1
+      ],
+      "bundle": [
+        2
+      ],
+      "minimum": 1,
+      "selected": null
+    },
+    {
+      "id": "gap",
+      "title": "No common version between those of the other side",
+      "shell": [
+        1,
+        3
+      ],
+      "bundle": [
+        2
+      ],
+      "minimum": 1,
+      "selected": null
+    }
+  ],
+  "voidable": [
+    {
+      "id": "exact",
+      "title": "The same version without a lower bound",
+      "built_with": "0.56.2",
+      "loaded": "0.56.2",
+      "compatible_since": null,
+      "compatible": true
+    },
+    {
+      "id": "newer-no-bound",
+      "title": "A newer patch without a lower bound",
+      "built_with": "0.56.2",
+      "loaded": "0.56.3",
+      "compatible_since": null,
+      "compatible": false
+    },
+    {
+      "id": "build-metadata-no-bound",
+      "title": "Exact means the same string",
+      "built_with": "1.0.0+a",
+      "loaded": "1.0.0+b",
+      "compatible_since": null,
+      "compatible": false
+    },
+    {
+      "id": "in-range",
+      "title": "Between the bounds",
+      "built_with": "0.56.2",
+      "loaded": "0.58.0",
+      "compatible_since": "0.55.0",
+      "compatible": true
+    },
+    {
+      "id": "at-lower-bound",
+      "title": "At the lower bound",
+      "built_with": "0.56.2",
+      "loaded": "0.58.0",
+      "compatible_since": "0.56.2",
+      "compatible": true
+    },
+    {
+      "id": "at-loaded",
+      "title": "Built with the loaded version",
+      "built_with": "0.58.0",
+      "loaded": "0.58.0",
+      "compatible_since": "0.56.2",
+      "compatible": true
+    },
+    {
+      "id": "too-old",
+      "title": "Before the lower bound",
+      "built_with": "0.56.1",
+      "loaded": "0.58.0",
+      "compatible_since": "0.56.2",
+      "compatible": false
+    },
+    {
+      "id": "too-new",
+      "title": "Newer than the loaded version",
+      "built_with": "0.58.1",
+      "loaded": "0.58.0",
+      "compatible_since": "0.56.2",
+      "compatible": false
+    },
+    {
+      "id": "numeric",
+      "title": "Numbers are compared as numbers",
+      "built_with": "0.9.0",
+      "loaded": "0.10.0",
+      "compatible_since": "0.8.0",
+      "compatible": true
+    },
+    {
+      "id": "prerelease-built",
+      "title": "A prerelease comes before its release",
+      "built_with": "1.0.0-rc.1",
+      "loaded": "1.0.0",
+      "compatible_since": "1.0.0",
+      "compatible": false
+    },
+    {
+      "id": "prerelease-order",
+      "title": "Prerelease numbers are compared as numbers",
+      "built_with": "1.0.0-rc.2",
+      "loaded": "1.0.0-rc.10",
+      "compatible_since": "1.0.0-rc.1",
+      "compatible": true
+    },
+    {
+      "id": "loaded-unknown",
+      "title": "The loaded version isn't known",
+      "built_with": "0.56.2",
+      "loaded": "",
+      "compatible_since": null,
+      "compatible": false
+    },
+    {
+      "id": "both-unknown",
+      "title": "Two unknown versions don't match",
+      "built_with": "",
+      "loaded": "",
+      "compatible_since": null,
+      "compatible": false
+    },
+    {
+      "id": "same-malformed",
+      "title": "Two equal malformed versions don't match",
+      "built_with": "latest",
+      "loaded": "latest",
+      "compatible_since": null,
+      "compatible": false
+    },
+    {
+      "id": "loaded-malformed",
+      "title": "A malformed loaded version",
+      "built_with": "0.56.2",
+      "loaded": "0.58",
+      "compatible_since": "0.55.0",
+      "compatible": false
+    },
+    {
+      "id": "built-malformed",
+      "title": "A malformed built version",
+      "built_with": "^0.56.2",
+      "loaded": "0.58.0",
+      "compatible_since": "0.55.0",
+      "compatible": false
+    },
+    {
+      "id": "bound-malformed",
+      "title": "A malformed lower bound, also for the same version",
+      "built_with": "0.56.2",
+      "loaded": "0.56.2",
+      "compatible_since": "0.5",
+      "compatible": false
+    },
+    {
+      "id": "bound-above-loaded",
+      "title": "A lower bound above the loaded version",
+      "built_with": "0.56.2",
+      "loaded": "0.56.2",
+      "compatible_since": "0.57.0",
+      "compatible": false
+    }
+  ],
+  "assets": {
+    "served": {
+      "build_id": "e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21",
+      "files": [
+        "assets/access-1a2b.js",
+        "remoteEntry.js"
+      ]
+    },
+    "requests": [
+      {
+        "id": "entry",
+        "title": "The entry script",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/remoteEntry.js",
+        "status": 200
+      },
+      {
+        "id": "chunk",
+        "title": "A lazy chunk",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/assets/access-1a2b.js",
+        "status": 200
+      },
+      {
+        "id": "superseded",
+        "title": "The same file of a superseded build",
+        "path": "/api/shared-ui/builds/48d10bf6b7213af2b98784a2c0788784da8a7ed1eb3866c27e42e1586599f29a/remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "uppercase-build",
+        "title": "The build ID in uppercase",
+        "path": "/api/shared-ui/builds/E3E68F8A6C7701FA9250920F7EE2CC40662A61F242017A4461ECFB218C8BAA21/remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "short-build",
+        "title": "A prefix of the build ID",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa/remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "latest",
+        "title": "No alias for the current build",
+        "path": "/api/shared-ui/builds/latest/remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "unknown-file",
+        "title": "An unknown file, without a fallback page",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/access",
+        "status": 404
+      },
+      {
+        "id": "root",
+        "title": "No index page",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/",
+        "status": 404
+      },
+      {
+        "id": "directory",
+        "title": "No directory listing",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/assets/",
+        "status": 404
+      },
+      {
+        "id": "parent",
+        "title": "A .. segment that leads to a file",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/assets/../remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "encoded-parent",
+        "title": "The same, percent-encoded",
+        "path": "/api/shared-ui/builds/e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/assets/%2e%2e/remoteEntry.js",
+        "status": 404
+      },
+      {
+        "id": "other-build-parent",
+        "title": "From a superseded build to the current one",
+        "path": "/api/shared-ui/builds/48d10bf6b7213af2b98784a2c0788784da8a7ed1eb3866c27e42e1586599f29a/../e3e68f8a6c7701fa9250920f7ee2cc40662a61f242017a4461ecfb218c8baa21/remoteEntry.js",
+        "status": 404
+      }
+    ]
+  }
+}

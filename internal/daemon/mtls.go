@@ -56,7 +56,7 @@ func NewMTLSServer(cfg ServerConfig, mtls MTLSConfig) (*http.Server, error) {
 		return nil, err
 	}
 
-	srv := newHTTPServer(mtls.Addr, requireClientCert(mtls.SANSuffix)(newMux(cfg)))
+	srv := newHTTPServer(mtls.Addr, requireClientCert(mtls.SANSuffix)(refuseUncleanSharedUI(newMux(cfg))))
 	srv.TLSConfig = &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		ClientAuth:     tls.RequireAndVerifyClientCert,

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Publish a packed @workfort/shared-ui tarball to npmjs.org (GitHub Actions OIDC Trusted Publishing; skips versions already published)"
+#
+# Usage: mise run release:npm-publish <tarball> [-- <extra npm publish args>]
+#
+# Used by .github/workflows/release.yml after "Verify release tarball". No
+# NPM_TOKEN: npm >= 11.5.1 exchanges the job's OIDC token (id-token: write)
+# for a short-lived publish token via the npmjs.org Trusted Publisher binding
+# (Work-Fort / Pylon / release.yml).
+#
+# Idempotent: asks the registry whether <name>@<version> (read from the
+# tarball's package.json) already exists first.
+#   404             -> package not published yet -> publish
+#   200             -> publish unless versions[<version>] exists (then skip)
+#   network / 5xx   -> retry, 3 attempts in total, then fail
+#   anything else   -> fail
+# Set NPM_REGISTRY_URL to check another registry (default registry.npmjs.org).
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo "usage: release:npm-publish <tarball> [npm publish args...]" >&2
+  exit 2
+fi
+tarball="$(realpath "$1")"
+shift
+[[ -f "$tarball" ]] || { echo "release:npm-publish: no such tarball: $tarball" >&2; exit 1; }
+
+min_npm="11.5.1"
+npm_version="$(npm --version)"
+if ! node -e '
+  const [have, want] = process.argv.slice(1).map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) {
+    if ((have[i] || 0) !== (want[i] || 0)) process.exit((have[i] || 0) > (want[i] || 0) ? 0 : 1);
+  }
+' "$npm_version" "$min_npm"; then
+  echo "release:npm-publish: npm $npm_version is older than $min_npm (needed for OIDC Trusted Publishing); check the npm pin in mise.toml" >&2
+  exit 1
+fi
+
+manifest="$(tar -xOzf "$tarball" package/package.json)"
+name="$(node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).name' <<<"$manifest")"
+version="$(node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' <<<"$manifest")"
+
+state="$(node --input-type=module - "${NPM_REGISTRY_URL:-https://registry.npmjs.org}" "$name" "$version" <<'JS_EOF'
+const [registry, name, version] = process.argv.slice(2);
+const url = `${registry.replace(/\/+$/, "")}/${encodeURIComponent(name)}`;
+const attempts = 3;
+for (let attempt = 1; attempt <= attempts; attempt++) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    console.error(`registry: GET ${url} failed (attempt ${attempt}/${attempts}): ${err.cause?.message ?? err.message}`);
+    if (attempt < attempts) { await new Promise((r) => setTimeout(r, 2_000 * attempt)); continue; }
+    process.exit(1);
+  }
+  if (res.status === 404) { console.log("absent"); process.exit(0); }
+  if (res.status === 200) {
+    const doc = await res.json();
+    console.log(Object.hasOwn(doc.versions || {}, version) ? "published" : "absent");
+    process.exit(0);
+  }
+  if (res.status >= 500 && attempt < attempts) {
+    console.error(`registry: GET ${url} -> HTTP ${res.status} (attempt ${attempt}/${attempts})`);
+    await new Promise((r) => setTimeout(r, 2_000 * attempt));
+    continue;
+  }
+  console.error(`registry: GET ${url} -> unexpected HTTP ${res.status}`);
+  process.exit(1);
+}
+JS_EOF
+)"
+
+if [[ "$state" == "published" ]]; then
+  echo "release:npm-publish: $name@$version is already on the registry; skipping publish"
+  exit 0
+fi
+
+echo "release:npm-publish: publishing $name@$version with npm $npm_version"
+npm publish "$tarball" --access public --provenance "$@"

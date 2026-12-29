@@ -38,6 +38,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/releasefeed"
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
+	"github.com/Work-Fort/Pylon/internal/infra/sharedui"
 	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
@@ -45,6 +46,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/routes"
 	"github.com/Work-Fort/Pylon/internal/telemetry"
 	"github.com/Work-Fort/Pylon/internal/updates"
+	"github.com/Work-Fort/Pylon/web"
 )
 
 type runOptions struct {
@@ -1348,6 +1350,13 @@ func run(opts runOptions) error {
 	mtlsAddr := mtlsAddr(opts)
 	if mtlsAddr != "" { // otherwise nothing keeps them current
 		issuers.report(&serverConfig, metrics)
+	}
+	// Without the bundle only the shared surfaces are missing, so a bad one
+	// doesn't stop Pylon.
+	if serverConfig.SharedUI, err = sharedui.Load(web.SharedUI()); err != nil {
+		log.Error("shared UI is not available", "err", err)
+	} else if serverConfig.SharedUI == nil {
+		log.Info("built without the shared UI")
 	}
 	srv, err := pylonDaemon.NewServer(serverConfig)
 	if err != nil {

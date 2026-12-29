@@ -5,12 +5,14 @@ starts with `flow jobs run`. It isn't Pylon: the image that runs Pylon is `ghcr.
 
 It holds what `mise run lint`, `mise run test` and `mise run e2e` need:
 
-- mise, and the tools `mise.toml` pins (Go and `golangci-lint`);
+- mise, and the tools `mise.toml` pins (Go and `golangci-lint`, and Node, npm and pnpm for the
+  [shared UI](../web/shared-ui/README.md));
 - `gcc` and the C library headers, because `go test -race` needs cgo;
 - `git`, `curl`, `bash` and `sh`.
 
-It has no source code, Go modules or secrets. The job brings a checkout, and Go downloads the modules from the Go module
-proxy; nothing else needs a network. The checks don't need root. There are no browsers, so `mise run e2e` skips the
+It has no source code, Go modules, npm packages or secrets. The job brings a checkout, Go downloads the modules from the
+Go module proxy, and `mise run e2e` first builds the shared UI with packages from the npm registry; nothing else needs a
+network. The checks don't need root. There are no browsers, so `mise run e2e` skips the
 [browser check](browser-check.md). `tests/container/local-init.sh` needs Docker and runs only in GitHub CI.
 
 The store tests on PostgreSQL need a server, so `mise run test` skips them. To run them, set `PYLON_TEST_DATABASE_URL` to
@@ -40,7 +42,7 @@ If the tag that `images/pylon-build/tag` prints isn't the one a job uses, that j
 the tools that differ when the job runs, which fails without access to their download sites.
 
 The workflow `.github/workflows/build-image.yml` runs when one of these files changes. It builds the image and runs the
-three checks in it, with no network after the module download, 4 CPUs and 8 GiB. On `master` it then publishes the image.
+three checks in it, with no network after the downloads, 4 CPUs and 8 GiB. On `master` it then publishes the image.
 
 So to change a tool's version, change `mise.toml`; keep exact versions there, not `latest`. To build the image yourself:
 

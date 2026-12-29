@@ -54,6 +54,9 @@ type ServerConfig struct {
 	RevocationLists []RevocationListReporter
 	// Combine is reported by the GET /v1/health combine check. Optional.
 	Combine CallReporter
+	// SharedUI is the packaged bundle of shared WorkFort UI. Without it, its
+	// routes answer 404. Optional.
+	SharedUI *domain.SharedUI
 }
 
 // NewServer creates and configures the HTTP server.
@@ -76,12 +79,12 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 		}
 	}
 
-	handler := requireBearerAuth(cfg.Validator, public)(mux)
+	handler := requireBearerAuth(cfg.Validator, public)(refuseUncleanSharedUI(mux))
 	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), handler), nil
 }
 
 // newMux builds the routes shared by all listeners. Authentication is applied
-// by the caller.
+// by the caller, around refuseUncleanSharedUI.
 func newMux(cfg ServerConfig) *http.ServeMux {
 	mux := http.NewServeMux()
 
@@ -103,6 +106,8 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 
 	// Any authenticated principal
 	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects))
+	mux.HandleFunc("GET /api/shared-ui/manifest", handleSharedUIManifest(cfg.SharedUI))
+	mux.HandleFunc("GET /api/shared-ui/builds/{build_id}/{path...}", handleSharedUIFile(cfg.SharedUI))
 	if cfg.Routes != nil {
 		mux.HandleFunc("POST /api/apps/launch", whileLaunching(cfg.Routes, handleAppLaunch(cfg.Routes)))
 		mux.HandleFunc("POST "+deprecatedLaunchPath, whileLaunching(cfg.Routes, handleDeprecatedLaunch(cfg.Routes)))

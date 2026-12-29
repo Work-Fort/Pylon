@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #MISE description="Run tests with coverage"
+#MISE wait_for=["build:shared-ui"]
 set -euo pipefail
 
 BUILD_DIR=build
