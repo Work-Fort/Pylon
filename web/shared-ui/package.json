@@ -40,8 +40,8 @@
   },
   "peerDependencies": {
     "@solidjs/web": "^2.0.5",
-    "@voidable/theme": "^0.73.0",
-    "@voidable/ui": "^0.73.0",
+    "@voidable/theme": ">=0.73.0 <1.0.0",
+    "@voidable/ui": ">=0.73.0 <1.0.0",
     "lit": "^3.3.0",
     "solid-js": "^2.0.5"
   },
