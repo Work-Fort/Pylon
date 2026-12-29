@@ -69,6 +69,7 @@ func TestAdminWireContract_Probe(t *testing.T) {
 			WSPaths: []string{"/ws"}, NotificationPath: &np, Version: "v1", UIHash: "beef", CommandsPath: "/c",
 			NotificationSounds: map[string]string{"default": "/s"}, Capabilities: []string{"workfort.policy.v1"},
 			CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/p"},
+			EntityPrefixes:      []string{"wi_"}, Icon: "flow",
 		}, Connected: true, UI: true, HasManifest: true, StatusCode: 267},
 		"http://down": {ProbeURL: "http://down/ui/health", Error: "refused \xff"},
 	}
@@ -88,6 +89,7 @@ func TestAdminWireContract_Probe(t *testing.T) {
 				UiHash: proto.String("beef"), CommandsPath: proto.String("/c"),
 				NotificationSounds: map[string]string{"default": "/s"}, Capabilities: []string{"workfort.policy.v1"},
 				CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/p"},
+				EntityPrefixes:      []string{"wi_"}, Icon: "flow",
 			},
 		}, `"ws_paths":["/ws"]`},
 		"http://down": {&pylonv1.ProbeServiceResponse{

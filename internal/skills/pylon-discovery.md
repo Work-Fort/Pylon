@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path and notification_sounds, and the ceremony_origins for hardware keys).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, and the ceremony_origins for hardware keys).
 ---
 
 # Pylon Service Discovery
@@ -69,6 +69,8 @@ registration order, served from cache (no probe per request).
 | `ui_hash` | string? | Hash of the UI bundle, for cache busting. |
 | `commands_path` | string? | Same-service path of the service's command catalog (e.g. `/api/commands`). Resolve it against `base_url`. |
 | `notification_sounds` | map? | Up to 8 `key -> /ui/...` paths of notification sounds, relative to `base_url`. |
+| `entity_prefixes` | string[]? | Up to 32 prefixes of the entity IDs the service resolves (e.g. `wi_`). Never present for a hosted service. |
+| `icon` | string? | Symbolic key of the service's icon (e.g. `git-branch`), never markup or a URL. Show a generic icon when it is absent or unknown. |
 | `project_id` | string? | Hive project of a hosted service; omitted for a fort-wide one. |
 | `route_id` | string? | ID of the route that opens a hosted service in its own browser tab. Only present when the caller can launch it now; never for a fort-wide service. |
 
@@ -104,6 +106,10 @@ Notes:
 - `notification_sounds` keys are 1-32 characters of `[a-z0-9_-]`; values must start with `/ui/`, follow the
   `commands_path` path rules and not end in `/`. Invalid entries are dropped one by one; more than 8 entries drops the
   whole map. Pylon forwards paths only and never fetches audio.
+- `entity_prefixes` match `^[a-z][a-z0-9]{0,30}_$`, without duplicates; invalid ones are dropped, and more than 32 distinct
+  ones drops the whole list. `icon` matches `^[a-z][a-z0-9-]{0,31}$`, else it is dropped.
+- To find the service for an entity ID, use `entity_prefixes`. Two services may claim the same prefix, and Pylon lists
+  both: skip the lookup then, also when one of them is not connected.
 - Fields are omitted, never `null`, when empty (`omitempty`), except `ws_paths` which may be `null`.
 
 ### CeremonyOrigin

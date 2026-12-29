@@ -103,6 +103,8 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 				NotificationSounds:  map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
 				Capabilities:        []string{"workfort.policy.v1"},
 				CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"},
+				EntityPrefixes:      []string{"wi_", "ins_"},
+				Icon:                "git-branch",
 			},
 			Connected: true,
 			UI:        true,
@@ -123,6 +125,8 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 		NotificationSounds:  map[string]string{"default": "/ui/sounds/ping.ogg", "mention": "/ui/sounds/mention.ogg"},
 		Capabilities:        []string{"workfort.policy.v1"},
 		CapabilityBasePaths: map[string]string{"workfort.policy.v1": "/api/v1/policy/shared"},
+		EntityPrefixes:      []string{"wi_", "ins_"},
+		Icon:                "git-branch",
 	}}}
 	if !proto.Equal(&got, want) {
 		t.Fatalf("ServiceList mismatch:\n got %v\nwant %v", &got, want)
@@ -143,7 +147,7 @@ func TestServicesWireContract_EmitsDefaultsForOlderScope(t *testing.T) {
 			t.Errorf("body must contain %s, got %s", want, body)
 		}
 	}
-	for _, absent := range []string{`"metadata"`, `"notification_sounds"`, `"capabilities"`, `"capability_base_paths"`} {
+	for _, absent := range []string{`"metadata"`, `"notification_sounds"`, `"capabilities"`, `"capability_base_paths"`, `"entity_prefixes"`, `"icon"`} {
 		if strings.Contains(body, absent) {
 			t.Errorf("body must not contain %s, got %s", absent, body)
 		}

@@ -52,7 +52,9 @@ types and `wire` marshaller rather than hand-written JSON so field names stay in
   "commands_path": "/api/commands",
   "notification_sounds": {"mention": "/ui/sounds/mention.ogg"},
   "capabilities": ["workfort.policy.v1"],
-  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"}
+  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"},
+  "entity_prefixes": ["mem_"],
+  "icon": "book"
 }
 ```
 
@@ -69,8 +71,11 @@ types and `wire` marshaller rather than hand-written JSON so field names stay in
 | `notification_sounds` | Optional map, at most 8 entries. Keys: 1-32 chars of `[a-z0-9_-]`. Values: start with `/ui/`, at least one segment after it, no trailing `/`, plus the `commands_path` rules. Invalid entries are dropped individually; more than 8 drops the whole map. |
 | `capabilities` | Optional list of shared contracts the service serves (e.g. `workfort.policy.v1`), at most 32. Trimmed; empty names are dropped; more than 32 drops the whole list. |
 | `capability_base_paths` | Optional map of capability name to the base path serving it, at most 32 entries. Non-empty paths following the `commands_path` rules. Invalid entries are dropped individually; more than 32 drops the whole map. |
+| `entity_prefixes` | Optional list of the prefixes of the entity IDs the service resolves (e.g. `wi_`), at most 32 distinct ones, each matching `^[a-z][a-z0-9]{0,30}_$`. Not trimmed. Duplicates and invalid entries are dropped; more than 32 distinct valid ones drops the whole list. Only fort-wide services can claim prefixes: Pylon never lists those of a service hosted for a project. |
+| `icon` | Optional symbolic icon key (e.g. `git-branch`) matching `^[a-z][a-z0-9-]{0,31}$`; never markup, a path or a URL. An invalid value is dropped. |
 
-A manifest that does not decode gives `connected: true` with an `invalid manifest` probe error.
+A manifest that does not decode gives `connected: true` with an `invalid manifest` probe error. The exceptions are
+`entity_prefixes` and `icon`: one with the wrong JSON type is dropped (logged) and the rest of the manifest is used.
 
 ## 3. Stability
 

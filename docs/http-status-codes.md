@@ -57,7 +57,9 @@ manifest:
     "mention": "/ui/sounds/mention.ogg"
   },
   "capabilities": ["workfort.policy.v1"],
-  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"}
+  "capability_base_paths": {"workfort.policy.v1": "/api/v1/policy/shared"},
+  "entity_prefixes": ["wi_"],
+  "icon": "git-branch"
 }
 ```
 
@@ -114,7 +116,25 @@ service-record fallback.
   warning, and the other field is kept.
 
 None of these drops fails the probe. A wrong JSON type (for example a number in
-`capabilities`) makes the whole manifest invalid, as for every other field.
+`capabilities`) makes the whole manifest invalid, as for every other field
+except `entity_prefixes` and `icon`.
+
+Optional `entity_prefixes` lists the prefixes of the entity IDs the service
+resolves (for example `wi_`), and `icon` is the symbolic key of its icon. Both
+are forwarded into `/api/services` entries (omitted when empty) and cached
+across disconnects like `capabilities`. There is no service-record fallback.
+
+- prefixes match `^[a-z][a-z0-9]{0,30}_$`; invalid entries are dropped with a
+  warning, and duplicates silently;
+- a manifest with more than 32 distinct valid prefixes has the whole list
+  dropped with a warning;
+- only fort-wide services can claim prefixes: `/api/services` never carries
+  those of a service hosted for a project;
+- `icon` matches `^[a-z][a-z0-9-]{0,31}$`, so it is never markup, a path or a
+  URL; an invalid value is dropped with a warning.
+
+Neither field ever fails the probe: one with the wrong JSON type is dropped with
+a warning and the rest of the manifest is used.
 
 ## Public Sign-In Discovery: Pylon → Scope
 
