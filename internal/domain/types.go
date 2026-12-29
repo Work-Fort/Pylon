@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package domain
 
+import "time"
+
 // HealthManifest is the JSON body returned by a service's GET /ui/health.
 type HealthManifest struct {
 	Name               string            `json:"name"`
@@ -98,6 +100,9 @@ type Claims struct {
 	// Machine is set when the token was issued to an OIDC client itself, not to
 	// a person who signed in through it.
 	Machine bool
+	// ExpiresAt is when the token expires. It is zero for a token without an
+	// expiry and for a client certificate.
+	ExpiresAt time.Time
 }
 
 // OIDCDiscovery is the public OIDC sign-in configuration served by GET /api/discovery.

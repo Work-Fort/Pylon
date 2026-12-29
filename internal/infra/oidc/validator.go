@@ -191,11 +191,12 @@ func extractClaims(tok jwt.Token) domain.Claims {
 	}
 
 	return domain.Claims{
-		Subject:  tok.Subject(),
-		Issuer:   tok.Issuer(),
-		Username: username,
-		Groups:   stringSliceClaim(tok, "groups"),
-		Machine:  isMachine(tok),
+		Subject:   tok.Subject(),
+		Issuer:    tok.Issuer(),
+		Username:  username,
+		Groups:    stringSliceClaim(tok, "groups"),
+		Machine:   isMachine(tok),
+		ExpiresAt: tok.Expiration(),
 	}
 }
 

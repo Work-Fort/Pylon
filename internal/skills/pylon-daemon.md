@@ -374,4 +374,15 @@ Test play: a launch with a `digest` other than the route's opens that build of t
 
 `authenticated` routes admit only effective members of the project's owning team, by OIDC subject (operators get no exception): 401 without a valid token, 403 for anyone else, and the upstream never sees refused requests. Membership comes from the last Hive sync. Nobody is a member before the first sync after a start, or once Hive hasn't confirmed the copy for 24 hours.
 
+Pylon checks this at the start of every request, and every 5 seconds while a request, event stream or WebSocket on an `authenticated` route stays open. When a check fails, Pylon closes the connection to the client and the one to the service, without a WebSocket close frame. Counted from the change itself, an open connection ends within:
+
+| Change | Ends within |
+|--------|-------------|
+| User removed from the team, or `required_role_id` revoked, while Pylon reaches Hive | about 35 seconds: 30 until the next Hive sync, and 5 until the next check |
+| Hive unreachable, route with `required_role_id` | 15 minutes and 5 seconds after the last successful sync |
+| Hive unreachable, route without a role | 24 hours and 5 seconds after the last successful sync |
+| The bearer token expires (`exp`) | 5 seconds after `exp` |
+
+So clients must reconnect with a fresh token when theirs expires: a new token doesn't extend a connection that is already open.
+
 Deleting or disabling a route, or changing its listener, upstream or access, closes its WebSocket connections at once and gives other requests 5 seconds to finish. Static bundles are cached up to 512 MiB in total; the least recently used go first. A bundle that doesn't match its digest is never served: the route turns `failed` at the first request and Pylon logs it, until the file is replaced.

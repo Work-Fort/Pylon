@@ -64,6 +64,39 @@ func endRequest(w http.ResponseWriter, cancel context.CancelFunc) {
 	rc.SetWriteDeadline(past) //nolint:errcheck // best effort
 }
 
+// watchRequest ends the request that w answers, also after an upgrade, once
+// lasts says no. It asks every interval. The caller calls done when the request
+// has been served; after that the connection is left alone.
+func watchRequest(w http.ResponseWriter, req *http.Request, interval time.Duration, lasts func(context.Context) bool) (out *http.Request, done func()) {
+	ctx, cancel := context.WithCancel(req.Context())
+	var (
+		mu     sync.Mutex // keeps the connection from serving the next request
+		served bool
+		timer  *time.Timer
+	)
+	mu.Lock()
+	defer mu.Unlock()
+	timer = time.AfterFunc(interval, func() {
+		ok := lasts(ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case served:
+		case ok:
+			timer.Reset(interval)
+		default:
+			endRequest(w, cancel)
+		}
+	})
+	return req.WithContext(ctx), func() {
+		mu.Lock()
+		defer mu.Unlock()
+		served = true
+		timer.Stop()
+		cancel()
+	}
+}
+
 // serve runs next while tracking the request. A retired route answers 404,
 // like any request no route matches.
 func (l *live) serve(next http.Handler, w http.ResponseWriter, r *http.Request) {

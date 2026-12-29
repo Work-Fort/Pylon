@@ -52,6 +52,8 @@ type Config struct {
 	KeyFile  string
 	// CACertFile is optional and adds to the system roots.
 	CACertFile string
+	// Now is time.Now if nil.
+	Now func() time.Time
 }
 
 type member struct{ kind, id string }
@@ -101,7 +103,10 @@ func New(cfg Config) (*Directory, error) {
 	if cfg.CertFile == "" || cfg.KeyFile == "" {
 		return nil, errors.New("hive client certificate and key are required")
 	}
-	return &Directory{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath, now: time.Now, loggedKinds: map[string]bool{}}, nil
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Directory{cfg: cfg, url: strings.TrimRight(cfg.URL, "/") + directoryPath, now: cfg.Now, loggedKinds: map[string]bool{}}, nil
 }
 
 // AllowsProject implements domain.ProjectAccess.

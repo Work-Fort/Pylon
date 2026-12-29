@@ -400,6 +400,11 @@ func (d *Daemon) SignJWTWithOptions(sub, iss string, aud []string, username, dis
 	return d.stub.SignJWTWithOptions(sub, iss, aud, username, displayName)
 }
 
+// SignJWTExpiring is SignJWT with a chosen expiry.
+func (d *Daemon) SignJWTExpiring(sub, username string, expiry time.Time) string {
+	return d.stub.signJWT(sub, d.stub.IssuerURL(), []string{defaultClientID}, username, "", expiry)
+}
+
 // StopFatal stops the daemon and fails the test if a data race was
 // detected.
 func (d *Daemon) StopFatal(t testing.TB) {

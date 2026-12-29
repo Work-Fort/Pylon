@@ -148,6 +148,9 @@ type plane struct {
 	tickets   *Tickets // nil refuses ticket routes
 	grace     time.Duration
 	udpIdle   time.Duration
+	// recheck is recheckInterval and now is time.Now, except in tests.
+	recheck time.Duration
+	now     func() time.Time
 	// challenge answers CAs on every https and tls listener, and on
 	// challengeAddrs also without one.
 	challenge      challengeSource
@@ -166,6 +169,7 @@ type plane struct {
 func newPlane(v domain.TokenValidator, a domain.ProjectAccess, roles domain.RoleAccess, b *Bundles, t *Tickets) *plane {
 	return &plane{
 		validator: v, projects: a, roles: roles, bundles: b, tickets: t, grace: shutdownGrace, udpIdle: udpIdle,
+		recheck: recheckInterval, now: time.Now,
 		listeners: map[string]routeListener{}, running: map[string]*running{},
 	}
 }
@@ -570,7 +574,8 @@ func (p *plane) routeHandler(t target, pinned *http.Transport) http.Handler {
 const identityHeaderPrefix = "x-workfort-"
 
 // requireMember admits only signed-in members of the team that owns the
-// project. With a roleID they must also hold that Hive role.
+// project. With a roleID they must also hold that Hive role. A request that stays
+// open, also after an upgrade, ends soon after any of this or the token does.
 func (p *plane) requireMember(projectID string, roleID *string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -586,14 +591,24 @@ func (p *plane) requireMember(projectID string, roleID *string, next http.Handle
 			return
 		}
 		claims.AuthMethod = domain.AuthOIDC
-		if p.projects == nil || !p.projects.AllowsProject(claims, projectID) {
+		if !p.admits(r.Context(), claims, projectID, roleID) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if roleID != nil && (p.roles == nil || !p.roles.HoldsRole(r.Context(), claims, *roleID)) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
+		r, done := watchRequest(w, r, p.recheck, func(ctx context.Context) bool {
+			expired := !claims.ExpiresAt.IsZero() && !p.now().Before(claims.ExpiresAt)
+			return !expired && p.admits(ctx, claims, projectID, roleID)
+		})
+		defer done()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// admits reports whether the caller is a member of the team that owns the
+// project and, with a roleID, holds that role. It says no when that isn't known.
+func (p *plane) admits(ctx context.Context, c domain.Claims, projectID string, roleID *string) bool {
+	if p.projects == nil || !p.projects.AllowsProject(c, projectID) {
+		return false
+	}
+	return roleID == nil || (p.roles != nil && p.roles.HoldsRole(ctx, c, *roleID))
 }
