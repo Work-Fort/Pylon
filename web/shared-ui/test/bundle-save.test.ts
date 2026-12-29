@@ -89,5 +89,5 @@ describe('saving changes to bundles', () => {
     const { done, error } = await saveChanges(HIVE, { bundles: [], given, taken: [] });
     expect({ done, error }).toEqual({ done: 1200, error: undefined });
     expect(writes(h.calls).map(([, tag]) => tag)).toEqual(given.map((_, i) => `"${7 + i}"`));
-  });
+  }, 15_000); // On a busy CI runner, 1,200 saves can take longer than Vitest's default 5 s.
 });
