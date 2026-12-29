@@ -103,6 +103,11 @@ func TestFlagValidation(t *testing.T) {
 		{"--endpoint-sources beats the environment",
 			map[string]string{"PYLON_ENDPOINT_SOURCES": "ci=operator"}, []string{issuer, client, "--endpoint-sources=ci=builds"}, accepted},
 
+		{"--mtls-issuer-policy-file with a CA bundle", nil, []string{issuer, client, "--mtls-issuer-policy-file=p", "--mtls-ca-cert=c"}, "cannot be combined with --mtls-ca-cert"},
+		{"--mtls-issuer-policy-file with a SAN suffix", nil, []string{issuer, client, "--mtls-issuer-policy-file=p", "--mtls-san-suffix=s"}, "cannot be combined with --mtls-ca-cert"},
+		{"missing issuer policy file from the environment",
+			map[string]string{"PYLON_MTLS_ISSUER_POLICY_FILE": "missing.yaml"}, []string{issuer, client}, "--mtls-issuer-policy-file: open missing.yaml"},
+
 		{"malformed --port", nil, []string{"--port=http"}, `invalid argument "http" for "--port" flag`},
 		{"unknown flag", nil, []string{"--nope"}, "unknown flag: --nope"},
 	}

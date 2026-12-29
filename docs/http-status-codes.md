@@ -824,7 +824,7 @@ after a restart.
 | Listener | Enabled by | Authentication |
 |----------|------------|----------------|
 | Public HTTP (`--bind`, `--port`) | always | OIDC bearer JWT, except `/v1/health`, `/api/discovery` and, with `--local-auth`, the [sign-in endpoints](local-auth.md) |
-| Mutual TLS | `--mtls-addr`, or `--mtls-port` on `--bind` | Client certificate chaining to `--mtls-ca-cert` (alias `--mtls-client-ca`), except `/v1/health` |
+| Mutual TLS | `--mtls-addr`, or `--mtls-port` on `--bind` | Client certificate chaining to `--mtls-ca-cert` (alias `--mtls-client-ca`), except `/v1/health`; or [issuer policies](#issuer-policies-of-client-certificates), without exception |
 | Metrics (plain HTTP) | `--metrics-addr` / `PYLON_METRICS_ADDR` (empty disables) | None; serves only `GET /metrics` |
 
 The mutual TLS listener also needs `--mtls-cert` and `--mtls-key`; renewed
@@ -834,6 +834,39 @@ client certificate on every connection, including health checks. With
 before that suffix (`ci.agents.example.com` is `ci`); without it, the
 certificate common name. A certificate with no usable identity gets `401`
 (without `WWW-Authenticate`).
+
+### Issuer policies of client certificates
+
+`--mtls-issuer-policy-file` (`PYLON_MTLS_ISSUER_POLICY_FILE`) replaces `--mtls-ca-cert`
+and `--mtls-san-suffix`. Its format is in the `pylon-daemon` skill. Each policy
+binds one issuing CA to a SAN suffix, to a class of callers (`agent`, `service` or
+`operator`) and to the CA's revocation list. A certificate must match exactly one.
+
+Pylon checks at the handshake, and all of it again for every request, `/v1/health`
+included, before any handler or role. So a refusal also reaches open HTTP/1.1 and
+HTTP/2 connections, and `--bootstrap-admin` and grants can't undo it.
+
+| Caller | New connection | Request on an open connection |
+|--------|----------------|-------------------------------|
+| Certificate that matches no policy or several: another issuer, also under the same root, no `clientAuth` usage, a wildcard or no usable name | handshake fails | `401` |
+| Revoked certificate, by issuer and serial number. A renewed one with another serial number passes | handshake fails | `401` |
+| Any certificate of an issuer whose configured revocation list is missing, invalid or stale | handshake fails | `401` |
+| `agent` that isn't explicitly active in Hive (disabled, without a state or not listed), or whose state Hive hasn't confirmed for 15 minutes; all its certificates | `403` | `403` |
+| `service` or `operator` that isn't in the `allowed_identities` of its policy | `403` | `403` |
+
+The bodies are `{"error": "..."}`, and the `401` has no `WWW-Authenticate`.
+
+A list is stale after its `NextUpdate`, or once it was issued longer ago than
+`crl_max_age`. A new list counts after at most `crl_refresh_interval` (1 minute by
+default) and 10 seconds for the download, and a change in Hive after at most 40
+seconds. A request in progress may take up to 30 seconds more. If the source can't
+be reached, the last copy counts until it is stale.
+
+`service` and `operator` callers don't depend on Hive, and each issuer only on its
+own list. An `operator` identity from its own CA therefore still works while Hive
+doesn't answer.
+
+### Endpoint sources
 
 `--endpoint-sources` (`PYLON_ENDPOINT_SOURCES`, config key `endpoint-sources`) lets
 certificates write endpoints without a role. It takes comma-separated `<name>=<source>`

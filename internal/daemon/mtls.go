@@ -27,11 +27,19 @@ type MTLSConfig struct {
 	// SANSuffix, when set, requires a DNS SAN of <name><suffix>. Otherwise
 	// the certificate common name identifies the caller.
 	SANSuffix string
+	// Policies, when set, replace ClientCAFile and SANSuffix: only certificates
+	// that match exactly one of them are accepted.
+	Policies []IssuerPolicy
+	// Agents is required with a policy of the class agent.
+	Agents domain.AgentAccess
 }
 
 // NewMTLSServer serves the same API as NewServer, authenticating callers by
 // client certificate instead of bearer token.
 func NewMTLSServer(cfg ServerConfig, mtls MTLSConfig) (*http.Server, error) {
+	if len(mtls.Policies) > 0 {
+		return newPolicyServer(cfg, mtls)
+	}
 	if mtls.CertFile == "" || mtls.KeyFile == "" || mtls.ClientCAFile == "" {
 		return nil, fmt.Errorf("mTLS listener requires a server certificate, key and client CA bundle")
 	}
@@ -135,14 +143,19 @@ func requireClientCert(suffix string) func(http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "client certificate has no usable identity")
 				return
 			}
-			ctx := ContextWithClaims(r.Context(), domain.Claims{
-				AuthMethod: domain.AuthMTLS,
-				Subject:    domain.AuthMTLS + ":" + name,
-				Username:   name,
-			})
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, withCertName(r, name))
 		})
 	}
+}
+
+// withCertName returns r as a request of the caller with this name in their
+// client certificate.
+func withCertName(r *http.Request, name string) *http.Request {
+	return r.WithContext(ContextWithClaims(r.Context(), domain.Claims{
+		AuthMethod: domain.AuthMTLS,
+		Subject:    domain.AuthMTLS + ":" + name,
+		Username:   name,
+	}))
 }
 
 // ListenAndServeTLS starts an mTLS server on its configured address.
