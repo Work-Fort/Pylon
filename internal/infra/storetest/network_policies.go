@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-package sqlite_test
+package storetest
 
 import (
-	"context"
 	"errors"
 	"net/netip"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -22,9 +20,9 @@ func netPolicy(name string, cidrs ...string) domain.NetworkPolicy {
 	return p
 }
 
-func TestNetworkPolicyRecords(t *testing.T) {
-	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
-	s := open(t, path)
+func testNetworkPolicyRecords(t *testing.T, newDB New) {
+	ctx, open := t.Context(), newDB(t)
+	s := open(t)
 	lab := netPolicy("lab", "10.1.0.0/16", "fd00::/8")
 	for _, p := range []domain.NetworkPolicy{lab, netPolicy("a", "127.0.0.1/32")} {
 		if err := s.CreateNetworkPolicy(ctx, p); err != nil {
@@ -40,7 +38,7 @@ func TestNetworkPolicyRecords(t *testing.T) {
 	}
 	s.Close()
 
-	s = open(t, path)
+	s = open(t)
 	if got, err := s.GetNetworkPolicy(ctx, "lab"); err != nil || !reflect.DeepEqual(got, lab) {
 		t.Errorf("got %+v, %v; want %+v", got, err, lab)
 	}
@@ -61,9 +59,9 @@ func TestNetworkPolicyRecords(t *testing.T) {
 	}
 }
 
-func TestImportNetworkPoliciesAfterCreate(t *testing.T) {
-	ctx := context.Background()
-	s := open(t, filepath.Join(t.TempDir(), "pylon.db"))
+func testImportNetworkPoliciesAfterCreate(t *testing.T, newDB New) {
+	ctx := t.Context()
+	s := newDB(t)(t)
 	if ok, err := s.ImportNetworkPolicies(ctx, nil); err != nil || ok {
 		t.Fatalf("empty import: %v %v", ok, err)
 	}

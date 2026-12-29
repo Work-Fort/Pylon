@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +23,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
+	"github.com/Work-Fort/Pylon/cmd/database"
 	"github.com/Work-Fort/Pylon/internal/applaunch"
 	"github.com/Work-Fort/Pylon/internal/ceremony"
 	"github.com/Work-Fort/Pylon/internal/certs"
@@ -38,7 +38,6 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
 	"github.com/Work-Fort/Pylon/internal/infra/releasefeed"
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
-	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
 	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
@@ -69,7 +68,7 @@ type runOptions struct {
 	bundleVersion string
 
 	localAuth       bool
-	dbPath          string
+	db              database.Database
 	bootstrapAdmin  string
 	mtlsPort        int
 	mtlsAddr        string
@@ -138,6 +137,7 @@ func resolveAppOriginDomain(flags *pflag.FlagSet) (value, name string) {
 
 func NewCmd() *cobra.Command {
 	var opts runOptions
+	var dbPath, databaseURL string
 
 	cmd := &cobra.Command{
 		Use:   "daemon",
@@ -195,7 +195,8 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.releaseFeed, "release-feed-url")
 			fromViper(&opts.telemetryURL, "telemetry-url")
 			fromViper(&opts.bundleVersion, "release-bundle-version")
-			fromViper(&opts.dbPath, "db-path", "db")
+			fromViper(&dbPath, "db-path", "db")
+			fromViper(&databaseURL, "database-url")
 			fromViper(&opts.bootstrapAdmin, "bootstrap-admin")
 			fromViper(&opts.mtlsAddr, "mtls-addr")
 			fromViper(&opts.mtlsCert, "mtls-cert")
@@ -239,8 +240,9 @@ func NewCmd() *cobra.Command {
 			if !cmd.Flags().Changed("mtls-port") {
 				opts.mtlsPort = viper.GetInt("mtls-port")
 			}
-			if opts.dbPath == "" {
-				opts.dbPath = filepath.Join(config.GlobalPaths.StateDir, "pylon.db")
+			var err error
+			if opts.db, err = database.Choose(dbPath, databaseURL); err != nil {
+				return err
 			}
 			if !cmd.Flags().Changed("local-auth") {
 				opts.localAuth = viper.GetBool("local-auth")
@@ -252,6 +254,9 @@ func NewCmd() *cobra.Command {
 				opts.localAppPublicPort = viper.GetInt("local-app-public-port")
 			}
 			if opts.localAuth {
+				if databaseURL != "" {
+					return errors.New("--local-auth cannot be combined with --database-url (PYLON_DATABASE_URL): single-host installs use SQLite")
+				}
 				if opts.oidcIssuer != "" || opts.oidcClientID != "" {
 					return errors.New("--local-auth cannot be combined with --oidc-issuer or --oidc-client-id")
 				}
@@ -319,7 +324,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.localAuth, "local-auth", false, "Sign in the single local user created by local-init, without a password or an external identity provider; the other --oidc-* flags do not apply")
 	cmd.Flags().IntVar(&opts.localAppPort, "local-app-port", 0, "With --local-auth: port that serves apps on ticket routes at http://<label>.localhost, using the Combine key of local-init --app-gateway; listens on --bind, and also on ::1 if that is 127.0.0.1 (0 disables)")
 	cmd.Flags().IntVar(&opts.localAppPublicPort, "local-app-public-port", 0, "Port at which browsers reach --local-app-port, if something forwards it (default: the same port)")
-	cmd.Flags().StringVar(&opts.dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
+	cmd.Flags().StringVar(&dbPath, "db-path", "", "SQLite database path (alias --db; default <XDG_STATE_HOME>/pylon/pylon.db)")
+	cmd.Flags().StringVar(&databaseURL, "database-url", "", "postgres:// or postgresql:// URL of an existing PostgreSQL database to use instead of SQLite; excludes --db-path and --local-auth. Prefer PYLON_DATABASE_URL if it holds a password, because other users can see command lines")
 	cmd.Flags().StringVar(&opts.bootstrapAdmin, "bootstrap-admin", "", "One-time bootstrap: comma-separated super admins to import into the database on the first start, ignored afterwards: [user:]<username>, sub:<id>, mtls:<name> or group:<name>")
 	cmd.Flags().IntVar(&opts.mtlsPort, "mtls-port", 0, "mTLS listen port on --bind (0 disables)")
 	cmd.Flags().StringVar(&opts.mtlsAddr, "mtls-addr", "", "mTLS listen address, overriding --bind and --mtls-port")
@@ -381,9 +387,9 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 		return fmt.Errorf("seed database: %w", err)
 	}
 	if seeded {
-		log.Info("seeded new database from startup configuration", "path", opts.dbPath, "services", len(records))
+		log.Info("seeded new database from startup configuration", "database", opts.db.String(), "services", len(records))
 	} else {
-		log.Info("using existing database; --poll-interval and --probe-timeout are ignored", "path", opts.dbPath)
+		log.Info("using existing database; --poll-interval and --probe-timeout are ignored", "database", opts.db.String())
 		if len(records) > 0 {
 			log.Warn("PYLON_SERVICES (or services in the config file) is ignored: services are kept in the database; change them with /api/admin/services")
 		}
@@ -1094,7 +1100,7 @@ func run(opts runOptions) error {
 			return err
 		}
 	}
-	store, err := sqlite.Open(daemonCtx, opts.dbPath)
+	store, err := opts.db.Open(daemonCtx)
 	if err != nil {
 		return err
 	}

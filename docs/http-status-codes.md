@@ -633,9 +633,19 @@ exported.
 
 ## Runtime store
 
-Services, settings, the fort theme and policy are stored in SQLite (`--db-path` / `--db`,
-default `<XDG_STATE_HOME>/pylon/pylon.db`). Keep that path on persistent
-storage.
+Services, settings, the fort theme, policy and everything else that Pylon keeps
+are stored in one database:
+
+- SQLite, by default: `--db-path` / `--db` (`PYLON_DB_PATH`), default
+  `<XDG_STATE_HOME>/pylon/pylon.db`. Pylon creates the file and its directory.
+  Keep that path on persistent storage.
+- PostgreSQL, with `--database-url` (`PYLON_DATABASE_URL`), a `postgres://` or
+  `postgresql://` URL of an existing database. Pylon creates and migrates the
+  tables at each start, and never logs the password.
+
+Both give the same answers and status codes. Pylon refuses to start with both,
+with an invalid URL, with an unreachable database, or with `--database-url` and
+`--local-auth`, whose single-host installs use SQLite only.
 
 The first start against a new database seeds it from the startup
 configuration: the `services` list, `--poll-interval`, `--probe-timeout`, and an

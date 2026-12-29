@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-package sqlite_test
+package storetest
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-func TestCeremonyOriginRevisionsAreNeverReused(t *testing.T) {
-	ctx, path := t.Context(), filepath.Join(t.TempDir(), "pylon.db")
-	s := open(t, path)
+func testCeremonyOriginRevisionsAreNeverReused(t *testing.T, newDB New) {
+	ctx, open := t.Context(), newDB(t)
+	s := open(t)
 	in := domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"}
 	create := func(o domain.CeremonyOrigin, revision int64) domain.CeremonyOrigin {
 		t.Helper()
@@ -55,7 +54,7 @@ func TestCeremonyOriginRevisionsAreNeverReused(t *testing.T) {
 
 	// The counter survives an empty table and a restart.
 	s.Close()
-	s = open(t, path)
+	s = open(t)
 	if list, err := s.ListCeremonyOrigins(ctx); err != nil || len(list) != 0 {
 		t.Errorf("list = %v, %v", list, err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/Work-Fort/Pylon/cmd/database"
 	"github.com/Work-Fort/Pylon/internal/config"
 )
 
@@ -19,6 +20,17 @@ import (
 // always fails: the CA bundle for probes does not exist, which stops a valid
 // command line before it contacts the issuer, opens the database or listens.
 func execute(t *testing.T, env map[string]string, args ...string) error {
+	t.Helper()
+	db := filepath.Join(t.TempDir(), "pylon.db")
+	err := executeOnly(t, env, append([]string{"--db-path=" + db}, args...)...)
+	if _, statErr := os.Stat(db); !os.IsNotExist(statErr) {
+		t.Errorf("database exists (stat error %v)", statErr)
+	}
+	return err
+}
+
+// executeOnly is execute without choosing a database.
+func executeOnly(t *testing.T, env map[string]string, args ...string) error {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, config.EnvPrefix+"_") {
@@ -32,18 +44,13 @@ func execute(t *testing.T, env map[string]string, args ...string) error {
 	t.Cleanup(viper.Reset)
 	config.InitViper()
 
-	dir := t.TempDir()
-	db := filepath.Join(dir, "pylon.db")
 	cmd := NewCmd()
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
-	cmd.SetArgs(append([]string{"--db-path=" + db, "--probe-ca-cert=" + filepath.Join(dir, "missing.pem")}, args...))
+	cmd.SetArgs(append([]string{"--probe-ca-cert=" + filepath.Join(t.TempDir(), "missing.pem")}, args...))
 	err := cmd.ExecuteContext(t.Context())
 	if err == nil {
 		t.Fatal("daemon command succeeded")
-	}
-	if _, statErr := os.Stat(db); !os.IsNotExist(statErr) {
-		t.Errorf("database exists (stat error %v)", statErr)
 	}
 	return err
 }
@@ -195,6 +202,47 @@ func TestWebhookSecretNeedsNexusIdentity(t *testing.T) {
 	}
 }
 
+func TestDatabaseFlags(t *testing.T) {
+	const secret = "s3cr3t"
+	const dsn = "postgres://workfort:" + secret + "@db:5432/pylon?sslmode=disable"
+	const both, local, invalid = "--database-url (PYLON_DATABASE_URL) cannot be combined with --db-path", "--local-auth cannot be combined with --database-url", "--database-url: not a valid"
+	oidc := []string{"--oidc-issuer=https://id.example.com", "--oidc-client-id=pylon"}
+	for _, tt := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"neither", nil, oidc, accepted},
+		{"--db-path", nil, append([]string{"--db-path=/data/pylon.db"}, oidc...), accepted},
+		{"--database-url", nil, append([]string{"--database-url=" + dsn}, oidc...), accepted},
+		{"PYLON_DATABASE_URL", map[string]string{"PYLON_DATABASE_URL": dsn}, oidc, accepted},
+		{"postgresql scheme", map[string]string{"PYLON_DATABASE_URL": "postgresql" + strings.TrimPrefix(dsn, "postgres")}, oidc, accepted},
+		{"empty --database-url beats the environment", map[string]string{"PYLON_DATABASE_URL": dsn, "PYLON_DB_PATH": "/data/pylon.db"},
+			append([]string{"--database-url="}, oidc...), accepted},
+
+		{"both flags", nil, append([]string{"--database-url=" + dsn, "--db-path=/data/pylon.db"}, oidc...), both},
+		{"both flags, --db", nil, append([]string{"--database-url=" + dsn, "--db=/data/pylon.db"}, oidc...), both},
+		{"both in the environment", map[string]string{"PYLON_DATABASE_URL": dsn, "PYLON_DB_PATH": "/data/pylon.db"}, oidc, both},
+		{"PYLON_DB", map[string]string{"PYLON_DATABASE_URL": dsn, "PYLON_DB": "/data/pylon.db"}, oidc, both},
+		{"flag and environment", map[string]string{"PYLON_DB_PATH": "/data/pylon.db"}, append([]string{"--database-url=" + dsn}, oidc...), both},
+
+		{"--local-auth", nil, []string{"--local-auth", "--database-url=" + dsn}, local},
+		{"--local-auth from the environment", map[string]string{"PYLON_LOCAL_AUTH": "true", "PYLON_DATABASE_URL": dsn}, nil, local},
+
+		{"another scheme", nil, append([]string{"--database-url=mysql://u:" + secret + "@db/pylon"}, oidc...), invalid},
+		{"no scheme", nil, append([]string{"--database-url=host=db password=" + secret}, oidc...), invalid},
+		{"unescaped password", nil, append([]string{"--database-url=postgres://u:" + secret + "/#@db/pylon"}, oidc...), invalid},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := executeOnly(t, tt.env, tt.args...)
+			if !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), secret) {
+				t.Errorf("error = %v, want %q and no password", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestFlagAliases(t *testing.T) {
 	flags := NewCmd().Flags()
 	if err := flags.Parse([]string{"--db=/tmp/a.db", "--mtls-client-ca=/tmp/ca.pem"}); err != nil {
@@ -214,9 +262,13 @@ func TestRunRefusesMalformedServices(t *testing.T) {
 	viper.Set("services", []any{map[string]any{"url": "https://ok.example.com"}, "https://b.example.com"})
 
 	db := filepath.Join(t.TempDir(), "pylon.db")
-	err := run(runOptions{
+	chosen, err := database.Choose(db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = run(runOptions{
 		localAuth:    true,
-		dbPath:       db,
+		db:           chosen,
 		pollInterval: config.DefaultPollInterval,
 		probeTimeout: config.DefaultProbeTimeout,
 		probeCACert:  filepath.Join(t.TempDir(), "missing.pem"), // stops a run that accepts the services
