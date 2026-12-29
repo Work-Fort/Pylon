@@ -37,6 +37,19 @@ type ServiceConfig struct {
 	// CommandsPath is an optional fallback commands_path advertised when the
 	// service's health response does not carry one.
 	CommandsPath string `mapstructure:"commands_path"`
+	// SeedKey tells the service apart from the others in every startup
+	// configuration of the same fort, so that pylon reconcile-restore finds it
+	// again after its addresses changed. Without it, Name is the key.
+	SeedKey string `mapstructure:"seed_key"`
+}
+
+// Key returns what identifies the service across startup configurations, or ""
+// if nothing does.
+func (s ServiceConfig) Key() string {
+	if key := strings.TrimSpace(s.SeedKey); key != "" {
+		return key
+	}
+	return strings.TrimSpace(s.Name)
 }
 
 // Paths holds XDG-compliant directory paths.
@@ -104,6 +117,7 @@ var defaults = map[string]any{
 	"log-stderr":                false,
 	"config":                    "",
 	"fort-name":                 "",
+	"public-url":                "",
 	"oidc-issuer":               "",
 	"oidc-client-id":            "",
 	"oidc-audiences":            "",
@@ -272,7 +286,7 @@ func ParseCSV(s string) []string {
 
 // Services returns the configured services from YAML or PYLON_SERVICES env.
 // Each PYLON_SERVICES item is pipe-delimited:
-// "<url>[|<probe_url>[|<health_path>[|<name>]]]".
+// "<url>[|<probe_url>[|<health_path>[|<name>[|<seed_key>]]]]".
 func Services() ([]ServiceConfig, error) {
 	return decodeServices(viper.GetViper())
 }
@@ -288,20 +302,48 @@ func decodeServices(v *viper.Viper) ([]ServiceConfig, error) {
 	}
 
 	for _, entry := range ParseCSV(raw) {
-		parts := strings.SplitN(entry, "|", 4)
-		svc := ServiceConfig{URL: strings.TrimSpace(parts[0])}
-		if len(parts) > 1 {
-			svc.ProbeURL = strings.TrimSpace(parts[1])
-		}
-		if len(parts) > 2 {
-			svc.HealthPath = strings.TrimSpace(parts[2])
-		}
-		if len(parts) > 3 {
-			svc.Name = strings.TrimSpace(parts[3])
-		}
-		if svc.URL != "" {
+		if svc := parseService(entry); svc.URL != "" {
 			services = append(services, svc)
 		}
+	}
+	return services, nil
+}
+
+func parseService(entry string) ServiceConfig {
+	var svc ServiceConfig
+	fields := []*string{&svc.URL, &svc.ProbeURL, &svc.HealthPath, &svc.Name, &svc.SeedKey}
+	for i, part := range strings.SplitN(entry, "|", len(fields)) {
+		*fields[i] = strings.TrimSpace(part)
+	}
+	return svc
+}
+
+// ServicesStrict is Services for a command that must not skip anything: it
+// refuses entries without a URL or with too many fields. raw, in the format of
+// PYLON_SERVICES, replaces the configured services unless it is empty.
+func ServicesStrict(raw string) ([]ServiceConfig, error) {
+	if raw == "" {
+		var isStr bool
+		if raw, isStr = viper.Get("services").(string); !isStr {
+			services, err := Services()
+			for i := range services {
+				if strings.TrimSpace(services[i].URL) == "" && err == nil {
+					err = fmt.Errorf("services: entry %d has no url", i+1)
+				}
+			}
+			return services, err
+		}
+	}
+	var services []ServiceConfig
+	for i, entry := range ParseCSV(raw) {
+		svc := parseService(entry)
+		if svc.URL == "" {
+			return nil, fmt.Errorf("services: entry %d has no url", i+1)
+		}
+		if strings.Count(entry, "|") > 4 {
+			return nil, fmt.Errorf("services: entry %d has more than 5 fields", i+1)
+		}
+		services = append(services, svc)
 	}
 	return services, nil
 }

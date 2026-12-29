@@ -12,7 +12,11 @@ import (
 
 // ListRoutes returns every route, newest first.
 func (s *Store) ListRoutes(ctx context.Context) ([]domain.RouteRecord, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return listRoutes(ctx, s.db)
+}
+
+func listRoutes(ctx context.Context, q querier) ([]domain.RouteRecord, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT id, project_id, body, created_at FROM routes ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list routes: %w", err)

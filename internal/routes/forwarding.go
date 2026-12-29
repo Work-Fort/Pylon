@@ -146,6 +146,11 @@ func CheckServiceHosts(ctx context.Context, store domain.RouteStore, urls ...str
 	if err != nil {
 		return err
 	}
+	return CheckForwardingHosts(recs, urls...)
+}
+
+// CheckForwardingHosts is CheckServiceHosts for the stored routes recs.
+func CheckForwardingHosts(recs []domain.RouteRecord, urls ...string) error {
 	addresses := addressesOf(urls...)
 	for _, rec := range recs {
 		r, err := parse(rec)

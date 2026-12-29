@@ -4,9 +4,7 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -108,17 +106,6 @@ func writeStoreError(w http.ResponseWriter, err error) {
 
 // --- Services ---
 
-func checkHTTPURL(field, value string) error {
-	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("%s must be an absolute http or https URL", field)
-	}
-	if u.User != nil {
-		return fmt.Errorf("%s must not contain credentials", field)
-	}
-	return nil
-}
-
 func (a *Admin) decodeService(w http.ResponseWriter, r *http.Request) (domain.ServiceRecord, bool) {
 	var in pylonv1.ServiceSpec
 	if !readAdminProto(w, r, &in) {
@@ -135,9 +122,9 @@ func (a *Admin) decodeService(w http.ResponseWriter, r *http.Request) (domain.Se
 
 		CommandsPath: strings.TrimSpace(in.GetCommandsPath()),
 	}
-	err := checkHTTPURL("url", svc.URL)
+	err := domain.CheckHTTPURL("url", svc.URL)
 	if err == nil && svc.ProbeURL != "" {
-		err = checkHTTPURL("probe_url", svc.ProbeURL)
+		err = domain.CheckHTTPURL("probe_url", svc.ProbeURL)
 	}
 	if err == nil {
 		err = domain.ValidateCommandsPath(svc.CommandsPath)
@@ -314,10 +301,10 @@ func (a *Admin) probeService(w http.ResponseWriter, r *http.Request) {
 	case target.URL == "" && target.ProbeURL == "":
 		err = errors.New("url or probe_url is required")
 	case target.URL != "":
-		err = checkHTTPURL("url", target.URL)
+		err = domain.CheckHTTPURL("url", target.URL)
 	}
 	if err == nil && target.ProbeURL != "" {
-		err = checkHTTPURL("probe_url", target.ProbeURL)
+		err = domain.CheckHTTPURL("probe_url", target.ProbeURL)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

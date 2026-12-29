@@ -22,6 +22,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--bind` | `127.0.0.1` | Bind address of the main (bearer) listener. |
 | `--port` | `18000` | Main listener port. |
 | `--fort-name` | | Deprecated one-time import of the `fort_name` setting (see section 3). |
+| `--public-url` | | First value of the `public_url` setting, an `https` origin such as `https://fort.example.com` (seed only). |
 | `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
 | `--oidc-client-id` | | Public client ID advertised to Scope; required unless `--local-auth`. |
 | `--oidc-audiences` | | Extra accepted JWT audiences (CSV). |
@@ -96,7 +97,7 @@ other's writes. Nothing copies a SQLite database to PostgreSQL. Single-host inst
 `local-secret`) use SQLite only.
 
 The first start on an empty database seeds it from the startup configuration: services, `poll-interval`,
-`probe-timeout`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them
+`probe-timeout`, `public-url`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them
 through the management API (`pylon skills show pylon-admin`). If startup services are still given, Pylon logs one warning
 that they are ignored.
 
@@ -114,7 +115,8 @@ ignores the flag, also when the setting was emptied. Each start with such a flag
 names the setting and the API: remove the flag. While the setting `public_url` is empty, `app_domain` isn't imported, and
 the warning says so (not with `--local-auth`).
 
-Pylon can't find out its own public address, so a `super_admin` sets it after the first start:
+Pylon can't find out its own public address. Give it to the first start with `--public-url` (`PYLON_PUBLIC_URL`; a value
+that isn't an `https` origin fails that start), or let a `super_admin` set it later:
 `pylon settings set public_url https://fort.example.com`. Until then, Pylon logs a warning at every start, only super admins
 can add or enable routes, and `app_domain` can't be set (`pylon skills show pylon-admin`, section 3).
 
@@ -123,7 +125,54 @@ An import that isn't valid fails the start. A stored `app_domain` that no longer
 the setting or the options change.
 
 Startup services come from the `services:` list in YAML (`url`, `probe_url`, `health_path`, `name`, `label`, `route`,
-`display`, `commands_path`) or from `PYLON_SERVICES`, a CSV of `<url>[|<probe_url>[|<health_path>[|<name>]]]`.
+`display`, `commands_path`) or from `PYLON_SERVICES`, a CSV of `<url>[|<probe_url>[|<health_path>[|<name>[|<seed_key>]]]]`.
+
+### After a restore at another host name
+
+A restored database still has the addresses of the fort it was dumped from, and starts ignore the new ones in
+`PYLON_SERVICES` and `PYLON_PUBLIC_URL`. Run `pylon reconcile-restore` once, after restoring the database and **before
+the daemon starts**, with the daemon's environment:
+
+```sh
+docker compose run --rm pylon reconcile-restore --dry-run   # shows changes and conflicts, writes nothing
+docker compose run --rm pylon reconcile-restore
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--db-path`, `--database-url` | `PYLON_DB_PATH`, `PYLON_DATABASE_URL` | The restored database, which must exist. The flag of one beats the environment of the other. |
+| `--services` | `PYLON_SERVICES`, or `services` in YAML | Services with their new addresses. Each needs a seed key or a name. |
+| `--public-url` | `PYLON_PUBLIC_URL` | New `public_url`. Without one, the setting stays. |
+| `--oidc-issuer` | `PYLON_OIDC_ISSUER` | Issuer the daemon will start with. Only checked: it is never stored. |
+| `--dry-run` | | Write nothing, not even a schema migration. |
+| `--map`, `--old-public-url` | | For older databases, see below. |
+
+The first start stores with each service its **seed key** and the addresses it was given. The key is the fifth field of
+`PYLON_SERVICES` (`seed_key` in YAML), or else the name, and must stay the same in every environment of the fort. By it,
+the command finds the service again, also after an operator renamed it.
+
+- **What changes**: `url` and `probe_url` of those services, and `public_url` if the first start set it. IDs,
+  `health_path`, names, services that operators added, grants, themes, routes and all else stay. A given service that is
+  not in the catalog is not added; the output notes it.
+- **Conflicts**: an address that is neither the seeded nor the new one was changed since, and is not overwritten. The
+  result must also pass the rules for hosts: ceremony origins, `app_domain`, routes that forward `Authorization`, and
+  enabled routes on the new `public_url`, for all services and the issuer. Otherwise the command lists every conflict,
+  writes nothing and exits with 1, also with `--dry-run`. All changes are one transaction.
+- **Again**: a second run finds the new addresses, prints `Nothing to change.` and exits with 0.
+
+To get past a conflict, choose an address that fits, or leave a changed service out of `--services`: it keeps its address.
+
+A database seeded by a Pylon that didn't store seed keys, or a service seeded without key and name, says nothing about
+where a service came from, and a matching name or host proves nothing. Look up the IDs (the conflicts list them), verify
+them, and pass the stored addresses along; the command checks that they are still the same:
+
+```sh
+pylon reconcile-restore --old-public-url https://old.example.com \
+  --map 'flow=svc_0123456789abcdef|https://old.example.com/flow|http://old-flow:8080'
+```
+
+`--map` is `<seed_key>=<service_id>|<old_url>[|<old_probe_url>]`, once for each service. After that, the database has the
+seed keys, and later restores need neither flag.
 
 ## 4. Listeners
 

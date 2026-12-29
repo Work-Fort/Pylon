@@ -55,6 +55,11 @@ Writes apply to the live registry at once. Without `?wait` the poller probes asy
 (any Go boolean) the new target is probed before the response, so a following `GET /api/services` already shows its
 manifest.
 
+After restoring the database at another host name, don't move the seeded services one by one: before the daemon starts,
+`pylon reconcile-restore` changes their `url` and `probe_url`, and a seeded `public_url`, in one transaction. A service or
+`public_url` that was changed here since is a conflict there, and is never overwritten; the name, label and other fields
+can differ. Services created here are never touched (`pylon skills show pylon-daemon`, section 3).
+
 `POST /api/admin/services/probe` dry-runs one probe without touching the catalog: needs `url` or `probe_url` and
 returns `{probe_url, connected, ui, status_code?, manifest?, error?}`.
 
@@ -87,7 +92,7 @@ and `{"route_private_addresses":{}}` empties it. If any value isn't valid, the a
 Only a `super_admin` can set, change or empty `public_url` and `app_domain`; anyone else gets `403`, and nothing in the
 request is applied. Repeating the stored value is fine for operators.
 
-**Set `public_url` right after the installation or the upgrade.** While it is empty, Pylon doesn't know its own address
+**Set `public_url` right after the installation (or give the first start `--public-url`) or the upgrade.** While it is empty, Pylon doesn't know its own address
 and logs a warning at every start. Then:
 
 - `app_domain` can't be set (`400`). A stored one keeps working.

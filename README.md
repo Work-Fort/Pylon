@@ -37,7 +37,11 @@ The flags `--fort-name`, `--route-private-addrs`, `--app-origin-domain` and
 one-time imports. At a start, Pylon copies the value into the database only if
 that setting was never set there. After that it ignores the flag and logs a
 warning. The startup services (`PYLON_SERVICES`, or `services` in the config
-file) seed only an empty database.
+file) and `--public-url` (`PYLON_PUBLIC_URL`) seed only an empty database.
+
+After restoring a database at another host name, run `pylon reconcile-restore`
+once with the daemon's environment, before the daemon starts. It moves the
+seeded addresses and nothing else (`pylon skills show pylon-daemon`, section 3).
 
 ## TLS routes
 

@@ -14,6 +14,7 @@ import (
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
+	reconcilerestoreCmd "github.com/Work-Fort/Pylon/cmd/reconcilerestore"
 	routecertsCmd "github.com/Work-Fort/Pylon/cmd/routecerts"
 	settingsCmd "github.com/Work-Fort/Pylon/cmd/settings"
 	skillsCmd "github.com/Work-Fort/Pylon/cmd/skills"
@@ -124,6 +125,7 @@ func init() {
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
+	rootCmd.AddCommand(reconcilerestoreCmd.NewCmd())
 	rootCmd.AddCommand(routecertsCmd.NewCmd())
 	rootCmd.AddCommand(settingsCmd.NewCmd())
 	rootCmd.AddCommand(skillsCmd.NewCmd())

@@ -45,6 +45,37 @@ func testSeedOnceAndPersist(t *testing.T, newDB New) {
 	}
 }
 
+// Only Seed says that a service came from the startup configuration, and no later
+// write changes what it said.
+func testSeedOwnership(t *testing.T, newDB New) {
+	ctx := t.Context()
+	s := newDB(t)(t)
+	_, err := s.Seed(ctx, domain.Seed{
+		Services: []domain.ServiceRecord{{SeedKey: "a", Name: "a", URL: "https://a.example.com", ProbeURL: "http://a"}, {URL: "https://b.example.com"}},
+		Settings: domain.Settings{PollInterval: "10s", ProbeTimeout: "5s"},
+	})
+	must(t, err)
+	c, err := s.CreateService(ctx, domain.ServiceRecord{SeedKey: "c", SeededURL: "x", SeededProbeURL: "y", URL: "https://c.example.com"})
+	must(t, err)
+	services, err := s.ListServices(ctx)
+	must(t, err)
+	for i, want := range [][3]string{{"a", "https://a.example.com", "http://a"}, {"", "https://b.example.com", ""}, {}} {
+		if got := services[i]; [3]string{got.SeedKey, got.SeededURL, got.SeededProbeURL} != want {
+			t.Errorf("service %d = %+v, want %q", i, got, want)
+		}
+	}
+	if c != services[2] {
+		t.Errorf("CreateService = %+v, stored %+v", c, services[2])
+	}
+
+	got, err := s.UpdateService(ctx, domain.ServiceRecord{ID: services[0].ID, Name: "renamed", URL: "https://moved.example.com", SeedKey: "z", SeededURL: "x"})
+	must(t, err)
+	if stored, err := s.GetService(ctx, got.ID); err != nil || stored != got || got.URL != "https://moved.example.com" ||
+		got.SeedKey != "a" || got.SeededURL != "https://a.example.com" || got.SeededProbeURL != "http://a" {
+		t.Errorf("after an update: %+v, stored %+v, %v", got, stored, err)
+	}
+}
+
 func testServiceConflictsAndNotFound(t *testing.T, newDB New) {
 	ctx := t.Context()
 	s := newDB(t)(t)

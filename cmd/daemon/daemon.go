@@ -53,6 +53,7 @@ type runOptions struct {
 	bind          string
 	port          int
 	fortName      string
+	publicURL     string
 	oidcIssuer    string
 	oidcClientID  string
 	oidcAudiences string
@@ -191,6 +192,7 @@ func NewCmd() *cobra.Command {
 					}
 				}
 			}
+			fromViper(&opts.publicURL, "public-url")
 			fromViper(&opts.metricsAddr, "metrics-addr")
 			fromViper(&opts.releaseFeed, "release-feed-url")
 			fromViper(&opts.telemetryURL, "telemetry-url")
@@ -275,6 +277,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.bind, "bind", "127.0.0.1", "Bind address")
 	cmd.Flags().IntVar(&opts.port, "port", 18000, "Listen port")
 	cmd.Flags().StringVar(&opts.fortName, "fort-name", "", "Deprecated one-time import of the fort_name setting, the display name advertised in discovery: "+importedOnce)
+	cmd.Flags().StringVar(&opts.publicURL, "public-url", "", "Where people and clients reach Pylon, such as https://fort.example: stored as the public_url setting on the first start, and ignored after that (see pylon settings, and pylon reconcile-restore for a restored database)")
 	cmd.Flags().StringVar(&opts.oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (required without --local-auth)")
 	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope (required without --local-auth)")
 	cmd.Flags().StringVar(&opts.oidcAudiences, "oidc-audiences", "", "Comma-separated additional accepted OIDC JWT audiences")
@@ -369,6 +372,7 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 			Display:    svc.Display,
 
 			CommandsPath: strings.TrimSpace(svc.CommandsPath),
+			SeedKey:      svc.Key(),
 		}
 	}
 	seeded, err := store.Seed(ctx, domain.Seed{
@@ -376,6 +380,7 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 		Settings: domain.Settings{
 			PollInterval: opts.pollInterval,
 			ProbeTimeout: opts.probeTimeout,
+			PublicURL:    strings.TrimSpace(opts.publicURL),
 		},
 		Grants: []domain.Grant{{
 			PrincipalType: domain.PrincipalGroup,
@@ -389,7 +394,7 @@ func seedStore(ctx context.Context, store domain.Store, services []config.Servic
 	if seeded {
 		log.Info("seeded new database from startup configuration", "database", opts.db.String(), "services", len(records))
 	} else {
-		log.Info("using existing database; --poll-interval and --probe-timeout are ignored", "database", opts.db.String())
+		log.Info("using existing database; --poll-interval, --probe-timeout and --public-url are ignored", "database", opts.db.String())
 		if len(records) > 0 {
 			log.Warn("PYLON_SERVICES (or services in the config file) is ignored: services are kept in the database; change them with /api/admin/services")
 		}
@@ -424,6 +429,11 @@ func readSettings(ctx context.Context, store domain.SettingsStore, opts runOptio
 	s.Settings, err = store.GetSettings(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
 		s.seeded = false
+		if s.PublicURL = strings.TrimSpace(opts.publicURL); s.PublicURL != "" {
+			if err := domain.CheckPublicURL(s.PublicURL); err != nil {
+				return s, fmt.Errorf("--public-url: %w", err)
+			}
+		}
 	} else if err != nil {
 		return s, fmt.Errorf("read settings: %w", err)
 	}

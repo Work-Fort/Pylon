@@ -53,7 +53,7 @@ func run(t *testing.T, env map[string]string, args ...string) error {
 }
 
 func TestCommandsAreRegistered(t *testing.T) {
-	for _, path := range []string{"daemon", "local-init", "local-secret", "local-secret reset", "skills"} {
+	for _, path := range []string{"daemon", "local-init", "local-secret", "local-secret reset", "reconcile-restore", "skills"} {
 		cmd, _, err := rootCmd.Find(strings.Fields(path))
 		if err != nil {
 			t.Errorf("%s: %v", path, err)

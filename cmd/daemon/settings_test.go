@@ -136,6 +136,26 @@ func TestAppDomainFlagNeedsPublicURL(t *testing.T) {
 	}
 }
 
+// Only the first start takes --public-url.
+func TestPublicURLIsSeededOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pylon.db")
+	store, err := sqlite.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSettings(t.Context(), store, runOptions{publicURL: "http://fort.example"}); err == nil || !strings.Contains(err.Error(), "--public-url: public_url must be") {
+		t.Errorf("not an https origin: %v", err)
+	}
+	store.Close()
+	flags := runOptions{publicURL: " https://fort.example ", appOriginDomain: "apps.example", appOriginFlag: originFlag}
+	for range 2 {
+		if got, logged := settingsStart(t, path, nil, flags); got.PublicURL != "https://fort.example" || got.AppDomain != "apps.example" || strings.Contains(logged, "public_url is empty") {
+			t.Errorf("settings = %+v, log %s", got, logged)
+		}
+		flags.publicURL = "http://ignored.example"
+	}
+}
+
 func TestStartupServicesIgnoredWithWarning(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pylon.db")
 	services := []config.ServiceConfig{{URL: "https://wiki.fort.example"}}

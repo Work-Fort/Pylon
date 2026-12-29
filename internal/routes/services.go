@@ -3,6 +3,7 @@ package routes
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/url"
 	"slices"
@@ -69,9 +70,15 @@ func (g *Registry) checkPublicURL(ctx context.Context, raw string) error {
 	if err != nil {
 		return err
 	}
+	return checkOwnAddress(g.binds, all, own)
+}
+
+// checkOwnAddress refuses the addresses own for Pylon itself if enabled routes
+// are on them.
+func checkOwnAddress(binds Binds, all []*pylonv1.Route, own []serviceAddress) error {
 	var ids []string
 	for _, r := range all {
-		if !disabledRoute(r) && g.onService(r, own) {
+		if !disabledRoute(r) && onService(binds, r, own) {
 			ids = append(ids, r.GetId())
 		}
 	}
@@ -82,10 +89,30 @@ func (g *Registry) checkPublicURL(ctx context.Context, raw string) error {
 		Message: "Enabled routes are on the address of public_url. Disable or delete them first: " + strings.Join(ids, ", ") + "."}
 }
 
+// CheckNewPublicURL refuses the public_url in s, which isn't in use yet, if
+// enabled routes in recs are on its address.
+func CheckNewPublicURL(recs []domain.RouteRecord, s domain.Settings) error {
+	binds, err := NewBinds(s.RoutePrivateAddresses)
+	if err != nil {
+		return fmt.Errorf("stored route_private_addresses: %w", err)
+	}
+	all := make([]*pylonv1.Route, len(recs))
+	for i, rec := range recs {
+		if all[i], err = parse(rec); err != nil {
+			return err
+		}
+	}
+	return checkOwnAddress(binds, all, addressesOf(s.PublicURL))
+}
+
 // onService reports whether r can answer for one of the services: it has the
 // host of one, on any port and path, or takes a whole tcp port that one uses.
 // Pylon doesn't know where a host name leads, so for tcp any name counts.
 func (g *Registry) onService(r *pylonv1.Route, services []serviceAddress) bool {
+	return onService(g.binds, r, services)
+}
+
+func onService(binds Binds, r *pylonv1.Route, services []serviceAddress) bool {
 	l := r.GetListener()
 	return slices.ContainsFunc(services, func(s serviceAddress) bool {
 		if l.GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_TCP {
@@ -99,7 +126,7 @@ func (g *Registry) onService(r *pylonv1.Route, services []serviceAddress) bool {
 		if ip == nil {
 			return true
 		}
-		addrs, err := g.binds.Addresses(l.GetBind())
+		addrs, err := binds.Addresses(l.GetBind())
 		return err != nil || slices.Contains(addrs, ip.String())
 	})
 }
