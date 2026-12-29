@@ -2,9 +2,11 @@
 package httpprober
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -170,9 +172,45 @@ func decodeManifest(body io.Reader) (domain.HealthManifest, error) {
 	}
 	var pb commonv1.ServiceManifest
 	if err := wire.Unmarshal(raw, &pb); err != nil {
-		return domain.HealthManifest{}, err
+		rest, ok := withoutMalformedMetadata(raw)
+		if !ok {
+			return domain.HealthManifest{}, err
+		}
+		pb.Reset()
+		if err := wire.Unmarshal(rest, &pb); err != nil {
+			return domain.HealthManifest{}, err
+		}
 	}
 	return manifestFromProto(&pb), nil
+}
+
+// withoutMalformedMetadata returns the manifest raw without those of its
+// entity_prefixes and icon fields that don't decode, such as ones of the wrong
+// JSON type, so that they can't invalidate the rest of it. It reports false if
+// there are none.
+func withoutMalformedMetadata(raw []byte) ([]byte, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, false
+	}
+	dropped := false
+	for _, key := range []string{"entity_prefixes", "entityPrefixes", "icon"} {
+		value, ok := fields[key]
+		if !ok {
+			continue
+		}
+		field := slices.Concat([]byte(`{"`+key+`":`), value, []byte("}"))
+		if err := wire.Unmarshal(field, &commonv1.ServiceManifest{}); err != nil {
+			log.Warn("dropping malformed field from health manifest", "field", key)
+			delete(fields, key)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return nil, false
+	}
+	rest, err := json.Marshal(fields)
+	return rest, err == nil
 }
 
 // manifestFromProto maps the shared wire manifest onto domain.HealthManifest.
@@ -204,6 +242,8 @@ func manifestFromProto(pb *commonv1.ServiceManifest) domain.HealthManifest {
 	m.NotificationSounds = notificationSounds(pb.GetName(), pb.GetNotificationSounds())
 	m.Capabilities = capabilities(pb.GetName(), pb.GetCapabilities())
 	m.CapabilityBasePaths = capabilityBasePaths(pb.GetName(), pb.GetCapabilityBasePaths())
+	m.EntityPrefixes = entityPrefixes(pb.GetName(), pb.GetEntityPrefixes())
+	m.Icon = icon(pb.GetName(), pb.GetIcon())
 	return m
 }
 
@@ -284,4 +324,49 @@ func capabilityBasePaths(service string, raw map[string]string) map[string]strin
 		return nil
 	}
 	return out
+}
+
+// entityPrefixes validates the manifest's entity_prefixes and drops invalid
+// ones and duplicates, keeping the order. More than domain.MaxEntityPrefixes
+// distinct prefixes drops the whole list. None of this fails the probe.
+func entityPrefixes(service string, raw []string) []string {
+	var out []string
+	var firstErr error
+	invalid := 0
+	seen := make(map[string]bool)
+	for _, p := range raw {
+		if err := domain.ValidateEntityPrefix(p); err != nil {
+			invalid++
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	// One warning for all of them: their number is bounded only by the size of
+	// the manifest.
+	if invalid > 0 {
+		log.Warn("dropping invalid entity_prefixes entries from health manifest",
+			"service", service, "entries", invalid, "first_err", firstErr)
+	}
+	if len(out) > domain.MaxEntityPrefixes {
+		log.Warn("dropping entity_prefixes from health manifest: too many entries",
+			"service", service, "entries", len(out), "max", domain.MaxEntityPrefixes)
+		return nil
+	}
+	return out
+}
+
+// icon returns the manifest's icon key, or "" with a warning if it is invalid.
+func icon(service, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if err := domain.ValidateIcon(raw); err != nil {
+		log.Warn("dropping invalid icon from health manifest", "service", service, "err", err)
+		return ""
+	}
+	return raw
 }

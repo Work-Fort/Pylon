@@ -289,3 +289,31 @@ func TestCapabilitiesJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityPrefixesAndIconJSON(t *testing.T) {
+	const body = `{"name":"flow","entity_prefixes":["wi_","ins_"],"icon":"workflow"}`
+	want := []string{"wi_", "ins_"}
+	var svc client.Service
+	if err := json.Unmarshal([]byte(body), &svc); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(svc.EntityPrefixes, want) || svc.Icon != "workflow" {
+		t.Errorf("Service = %+v", svc)
+	}
+	var hm client.HealthManifest
+	if err := json.Unmarshal([]byte(body), &hm); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(hm.EntityPrefixes, want) || hm.Icon != "workflow" {
+		t.Errorf("HealthManifest = %+v", hm)
+	}
+	for _, v := range []any{client.Service{Name: "bare"}, client.HealthManifest{Name: "bare"}} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "entity_prefixes") || strings.Contains(string(raw), "icon") {
+			t.Errorf("empty fields must be omitted: %s", raw)
+		}
+	}
+}

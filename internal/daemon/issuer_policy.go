@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -21,9 +23,11 @@ import (
 type IssuerPolicy struct {
 	// Name stands for the policy in the log.
 	Name string
-	// Issuer is the CA that signs the client certificates itself. Certificates
-	// of a CA above, below or next to it don't match.
-	Issuer *x509.Certificate
+	// Issuers returns the current certificates of the CA that signs the client
+	// certificates itself: several while it moves to a new one. Certificates of
+	// a CA above, below or next to it don't match. It is called for every
+	// handshake and request, and what it returns must not be changed.
+	Issuers func() []*x509.Certificate
 	// SANSuffix is required: the DNS SAN <id><suffix> identifies the caller.
 	SANSuffix string
 	// Class is domain.ClassAgent, ClassService or ClassOperator.
@@ -42,9 +46,13 @@ type certVerifier struct {
 }
 
 func newCertVerifier(policies []IssuerPolicy, agents domain.AgentAccess) (*certVerifier, error) {
-	seen := map[string]string{}
-	for _, p := range policies {
-		if p.Issuer == nil || !p.Issuer.BasicConstraintsValid || !p.Issuer.IsCA {
+	seen := map[string]int{}
+	for i, p := range policies {
+		var issuers []*x509.Certificate
+		if p.Issuers != nil {
+			issuers = p.Issuers()
+		}
+		if len(issuers) == 0 || slices.ContainsFunc(issuers, func(c *x509.Certificate) bool { return !c.BasicConstraintsValid || !c.IsCA }) {
 			return nil, fmt.Errorf("issuer policy %q: the issuer must be a CA certificate", p.Name)
 		}
 		suffix := strings.ToLower(strings.TrimPrefix(p.SANSuffix, "."))
@@ -66,12 +74,15 @@ func newCertVerifier(policies []IssuerPolicy, agents domain.AgentAccess) (*certV
 		default:
 			return nil, fmt.Errorf("issuer policy %q: unknown class %q", p.Name, p.Class)
 		}
-		// Every certificate that matches one of two such policies would match both.
-		key := string(p.Issuer.RawSubject) + "\x00" + string(p.Issuer.RawSubjectPublicKeyInfo) + "\x00" + suffix
-		if other, dup := seen[key]; dup {
-			return nil, fmt.Errorf("issuer policies %q and %q have the same issuer and SAN suffix", other, p.Name)
+		// Every certificate of an issuer in two such policies would match both.
+		// Where a later reload causes that, verify refuses those certificates.
+		for _, c := range issuers {
+			key := string(c.RawSubject) + "\x00" + string(c.RawSubjectPublicKeyInfo) + "\x00" + suffix
+			if other, dup := seen[key]; dup && other != i {
+				return nil, fmt.Errorf("issuer policies %q and %q have the same issuer and SAN suffix", policies[other].Name, p.Name)
+			}
+			seen[key] = i
 		}
-		seen[key] = p.Name
 	}
 	return &certVerifier{policies: policies, agents: agents, now: time.Now}, nil
 }
@@ -93,7 +104,7 @@ func (v *certVerifier) verify(leaf *x509.Certificate) (*IssuerPolicy, string, er
 	for i := range v.policies {
 		p := &v.policies[i]
 		name, ok := certName(leaf, p.SANSuffix)
-		if !ok || !v.issuedBy(leaf, p.Issuer) {
+		if !ok || !v.issuedBy(leaf, p.Issuers()) {
 			continue
 		}
 		if match != nil {
@@ -112,12 +123,14 @@ func (v *certVerifier) verify(leaf *x509.Certificate) (*IssuerPolicy, string, er
 	return match, id, nil
 }
 
-// issuedBy reports whether issuer itself signed leaf, and leaf is valid now. The
-// only root is the issuer, and there are no intermediates, so no other chain
-// counts.
-func (v *certVerifier) issuedBy(leaf, issuer *x509.Certificate) bool {
+// issuedBy reports whether one of issuers itself signed leaf, and leaf is valid
+// now. The only roots are the issuers, and there are no intermediates, so no
+// other chain counts.
+func (v *certVerifier) issuedBy(leaf *x509.Certificate, issuers []*x509.Certificate) bool {
 	roots := x509.NewCertPool()
-	roots.AddCert(issuer)
+	for _, c := range issuers {
+		roots.AddCert(c)
+	}
 	chains, err := leaf.Verify(x509.VerifyOptions{
 		Roots: roots, CurrentTime: v.now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	})
@@ -183,17 +196,96 @@ func newPolicyServer(cfg ServerConfig, mtls MTLSConfig) (*http.Server, error) {
 	if _, err := certs.get(nil); err != nil {
 		return nil, err
 	}
-	pool := x509.NewCertPool()
-	for _, p := range mtls.Policies {
-		pool.AddCert(p.Issuer)
-	}
-	srv := newHTTPServer(mtls.Addr, v.require(newMux(cfg)))
-	srv.TLSConfig = &tls.Config{
+	base := &tls.Config{
 		MinVersion:       tls.VersionTLS12,
 		ClientAuth:       tls.RequireAndVerifyClientCert,
-		ClientCAs:        pool,
+		ClientCAs:        v.clientCAs(),
 		GetCertificate:   certs.get,
 		VerifyConnection: v.verifyConnection,
+		// The server adds these only to its own copy, not to those below.
+		NextProtos: []string{"h2", "http/1.1"},
+	}
+	srv := newHTTPServer(mtls.Addr, v.require(newMux(cfg)))
+	srv.TLSConfig = base.Clone()
+	srv.TLSConfig.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		c := base.Clone()
+		c.ClientCAs = v.clientCAs()
+		return c, nil
 	}
 	return srv, nil
+}
+
+// clientCAs returns the current issuers of all policies.
+func (v *certVerifier) clientCAs() *x509.CertPool {
+	pool := x509.NewCertPool()
+	for _, p := range v.policies {
+		for _, c := range p.Issuers() {
+			pool.AddCert(c)
+		}
+	}
+	return pool
+}
+
+// warnAgain is how often a lasting failure to reload is logged.
+const warnAgain = 15 * time.Minute
+
+// IssuerReloader has the CA certificates of an issuer policy. It reads their
+// file again when that changes, so that the CA can move to a new certificate
+// without a restart.
+type IssuerReloader struct {
+	name, path string
+	read       func(path string) ([]*x509.Certificate, error)
+
+	mu       sync.Mutex
+	certs    []*x509.Certificate
+	info     os.FileInfo // of the file that certs are from
+	warned   string      // the last failure, empty after a success
+	warnedAt time.Time
+}
+
+// NewIssuerReloader reads the file at path with read, which must validate it.
+// name stands for the policy in the log.
+func NewIssuerReloader(name, path string, read func(path string) ([]*x509.Certificate, error)) (*IssuerReloader, error) {
+	r := &IssuerReloader{name: name, path: path, read: read}
+	if err := r.reload(); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Issuers returns the certificates in the file now. While it can't be read or
+// isn't valid, they are the last ones that were.
+func (r *IssuerReloader) Issuers() []*x509.Certificate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.reload()
+	switch {
+	case err == nil:
+		r.warned = ""
+	case err.Error() != r.warned || time.Since(r.warnedAt) >= warnAgain:
+		log.Warn("issuer CA reload failed; keeping the previous certificates", "policy", r.name, "err", err)
+		r.warned, r.warnedAt = err.Error(), time.Now()
+	}
+	return r.certs
+}
+
+// reload reads the file if it isn't the one that was read last.
+func (r *IssuerReloader) reload() error {
+	// Before reading, so that a write after this counts as another change.
+	info, err := os.Stat(r.path)
+	if err != nil {
+		return err
+	}
+	if r.info != nil && os.SameFile(info, r.info) && info.Size() == r.info.Size() && info.ModTime().Equal(r.info.ModTime()) {
+		return nil
+	}
+	certs, err := r.read(r.path)
+	if err != nil {
+		return err
+	}
+	if r.info != nil {
+		log.Info("reloaded the issuer CA", "policy", r.name, "certificates", len(certs))
+	}
+	r.certs, r.info = certs, info
+	return nil
 }

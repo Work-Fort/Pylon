@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,8 +44,10 @@ const (
 type Config struct {
 	// Name stands for the issuer in the log.
 	Name string
-	// Issuer is the certificate of the CA that must have signed the list.
-	Issuer *x509.Certificate
+	// Issuers returns the current certificates of the CA. One of them must have
+	// signed the list. There are several while the CA moves to a new one, and
+	// the list of any of them then covers all certificates of the CA.
+	Issuers func() []*x509.Certificate
 	// URL and File locate the list, in DER or PEM. With both, the newest valid
 	// list counts.
 	URL  string
@@ -61,6 +65,7 @@ type Config struct {
 
 // list is one verified revocation list.
 type list struct {
+	signer     string   // the public key that signed it
 	number     *big.Int // nil if it has none
 	thisUpdate time.Time
 	nextUpdate time.Time
@@ -75,14 +80,17 @@ type List struct {
 	client *http.Client
 
 	mu   sync.RWMutex
-	list *list
+	list *list // the newest
+	// held has the last list of each key, with l.list. Each key numbers its
+	// lists on its own, and what one of them revoked stays revoked.
+	held map[string]*list
 }
 
 var _ domain.CertRevocation = (*List)(nil)
 
 // New validates cfg. It doesn't read the list yet.
 func New(cfg Config) (*List, error) {
-	if cfg.Issuer == nil {
+	if cfg.Issuers == nil {
 		return nil, errors.New("the issuer of the revocation list is required")
 	}
 	if cfg.URL == "" && cfg.File == "" {
@@ -97,7 +105,7 @@ func New(cfg Config) (*List, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	l := &List{cfg: cfg}
+	l := &List{cfg: cfg, held: map[string]*list{}}
 	if cfg.URL == "" {
 		return l, nil
 	}
@@ -115,19 +123,28 @@ func New(cfg Config) (*List, error) {
 
 // CheckSerial implements domain.CertRevocation.
 func (l *List) CheckSerial(serial *big.Int) error {
+	issuers := l.cfg.Issuers()
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if l.list == nil || serial == nil {
 		return domain.ErrRevocationUnknown
 	}
 	// A revocation is final, however old the list is.
-	if l.list.revoked[serial.String()] {
-		return domain.ErrCertRevoked
+	for _, c := range l.held {
+		if c.revoked[serial.String()] {
+			return domain.ErrCertRevoked
+		}
 	}
-	if l.fresh(l.list) != nil {
+	// A key that the CA gave up, maybe because it leaked, clears nothing.
+	if !hasKey(issuers, l.list.signer) || l.fresh(l.list) != nil {
 		return domain.ErrRevocationUnknown
 	}
 	return nil
+}
+
+// hasKey reports whether one of issuers has this public key.
+func hasKey(issuers []*x509.Certificate, key string) bool {
+	return slices.ContainsFunc(issuers, func(c *x509.Certificate) bool { return string(c.RawSubjectPublicKeyInfo) == key })
 }
 
 // fresh returns why the list doesn't count now, or nil.
@@ -197,7 +214,8 @@ func (l *List) take(data []byte, err error) error {
 	if err != nil {
 		return err
 	}
-	c, err := parse(data, l.cfg.Issuer)
+	issuers := l.cfg.Issuers()
+	c, err := parse(data, issuers)
 	if err != nil {
 		return err
 	}
@@ -206,11 +224,16 @@ func (l *List) take(data []byte, err error) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if old := l.list; old != nil && (c.thisUpdate.Before(old.thisUpdate) ||
-		(c.number != nil && old.number != nil && c.number.Cmp(old.number) < 0)) {
+	// Only the time compares lists of different keys: a new key may start its
+	// numbers again.
+	if l.list != nil && c.thisUpdate.Before(l.list.thisUpdate) {
 		return errOlder
 	}
-	l.list = c
+	if old := l.held[c.signer]; old != nil && c.number != nil && old.number != nil && c.number.Cmp(old.number) < 0 {
+		return errOlder
+	}
+	maps.DeleteFunc(l.held, func(key string, _ *list) bool { return !hasKey(issuers, key) })
+	l.list, l.held[c.signer] = c, c
 	return nil
 }
 
@@ -254,8 +277,8 @@ func (l *List) download(ctx context.Context) ([]byte, error) {
 	return readAll(resp.Body)
 }
 
-// parse verifies that data is a complete list that issuer signed.
-func parse(data []byte, issuer *x509.Certificate) (*list, error) {
+// parse verifies that data is a complete list that one of issuers signed.
+func parse(data []byte, issuers []*x509.Certificate) (*list, error) {
 	if block, _ := pem.Decode(data); block != nil {
 		if block.Type != "X509 CRL" {
 			return nil, fmt.Errorf("the revocation list is a PEM block of type %q, not X509 CRL", block.Type)
@@ -266,11 +289,9 @@ func parse(data []byte, issuer *x509.Certificate) (*list, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse revocation list: %w", err)
 	}
-	if !bytes.Equal(crl.RawIssuer, issuer.RawSubject) {
-		return nil, errors.New("the revocation list is from another issuer")
-	}
-	if err := crl.CheckSignatureFrom(issuer); err != nil {
-		return nil, fmt.Errorf("verify revocation list: %w", err)
+	signer, err := findSigner(crl, issuers)
+	if err != nil {
+		return nil, err
 	}
 	if crl.ThisUpdate.IsZero() || crl.NextUpdate.IsZero() {
 		return nil, errors.New("the revocation list has no update times")
@@ -278,7 +299,7 @@ func parse(data []byte, issuer *x509.Certificate) (*list, error) {
 	if err := checkExtensions(crl.Extensions); err != nil {
 		return nil, err
 	}
-	c := &list{number: crl.Number, thisUpdate: crl.ThisUpdate, nextUpdate: crl.NextUpdate, revoked: make(map[string]bool, len(crl.RevokedCertificateEntries))}
+	c := &list{signer: string(signer.RawSubjectPublicKeyInfo), number: crl.Number, thisUpdate: crl.ThisUpdate, nextUpdate: crl.NextUpdate, revoked: make(map[string]bool, len(crl.RevokedCertificateEntries))}
 	for _, e := range crl.RevokedCertificateEntries {
 		for _, ext := range e.Extensions {
 			if ext.Critical {
@@ -289,6 +310,23 @@ func parse(data []byte, issuer *x509.Certificate) (*list, error) {
 		c.revoked[e.SerialNumber.String()] = true
 	}
 	return c, nil
+}
+
+// findSigner returns the one of issuers that signed crl. A CA may keep its name
+// with a new key.
+func findSigner(crl *x509.RevocationList, issuers []*x509.Certificate) (*x509.Certificate, error) {
+	err := errors.New("the revocation list is from another issuer")
+	for _, c := range issuers {
+		if !bytes.Equal(crl.RawIssuer, c.RawSubject) {
+			continue
+		}
+		sigErr := crl.CheckSignatureFrom(c)
+		if sigErr == nil {
+			return c, nil
+		}
+		err = fmt.Errorf("verify revocation list: %w", sigErr)
+	}
+	return nil, err
 }
 
 var (

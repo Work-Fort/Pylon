@@ -114,6 +114,8 @@ func manifestOf(m *commonv1.ServiceManifest) *HealthManifest {
 		NotificationSounds:  m.GetNotificationSounds(),
 		Capabilities:        m.GetCapabilities(),
 		CapabilityBasePaths: m.GetCapabilityBasePaths(),
+		EntityPrefixes:      m.GetEntityPrefixes(),
+		Icon:                m.GetIcon(),
 	}
 }
 

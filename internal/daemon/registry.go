@@ -290,6 +290,7 @@ func (r *Registry) Services() []domain.ServiceEntry {
 			e.NotificationSounds = maps.Clone(e.NotificationSounds)
 			e.Capabilities = slices.Clone(e.Capabilities)
 			e.CapabilityBasePaths = maps.Clone(e.CapabilityBasePaths)
+			e.EntityPrefixes = slices.Clone(e.EntityPrefixes)
 			out = append(out, e)
 		}
 	}
@@ -466,6 +467,12 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 			display = "nav"
 		}
 	}
+	// Entity prefixes are global to the fort, so only a fort-wide service may
+	// claim them. A hosted one could otherwise take over or block lookups.
+	var prefixes []string
+	if t.ProjectID == "" {
+		prefixes = slices.Clone(manifest.EntityPrefixes)
+	}
 	return domain.ServiceEntry{
 		Name:                name,
 		Label:               label,
@@ -484,6 +491,8 @@ func (r *Registry) entry(t domain.ServiceTarget, pr domain.ProbeResult) domain.S
 		NotificationSounds:  maps.Clone(manifest.NotificationSounds),
 		Capabilities:        slices.Clone(manifest.Capabilities),
 		CapabilityBasePaths: maps.Clone(manifest.CapabilityBasePaths),
+		EntityPrefixes:      prefixes,
+		Icon:                manifest.Icon,
 		ProjectID:           t.ProjectID,
 	}
 }
@@ -519,6 +528,7 @@ func cloneManifest(m domain.HealthManifest) domain.HealthManifest {
 	m.NotificationSounds = maps.Clone(m.NotificationSounds)
 	m.Capabilities = slices.Clone(m.Capabilities)
 	m.CapabilityBasePaths = maps.Clone(m.CapabilityBasePaths)
+	m.EntityPrefixes = slices.Clone(m.EntityPrefixes)
 	return m
 }
 
