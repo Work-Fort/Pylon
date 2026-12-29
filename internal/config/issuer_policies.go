@@ -19,7 +19,8 @@ import (
 
 // IssuerPolicy is an entry of --mtls-issuer-policy-file.
 type IssuerPolicy struct {
-	// Name stands for the entry in errors and the log.
+	// Name stands for the entry in errors, the log, the health check and the
+	// metrics. LoadIssuerPolicies makes it unique.
 	Name string `yaml:"name"`
 	// CAFile has the certificate of the CA that signs the client certificates
 	// itself. While that CA moves to a new certificate, it has both.
@@ -77,11 +78,17 @@ func LoadIssuerPolicies(path string) ([]IssuerPolicy, error) {
 	if len(doc.Issuers) == 0 {
 		return nil, fmt.Errorf("%q has no issuers", path)
 	}
+	names := map[string]bool{}
 	for i := range doc.Issuers {
 		p := &doc.Issuers[i]
+		p.Name = strings.ToValidUTF8(p.Name, "\uFFFD") // !!binary can be anything
 		if p.Name == "" {
 			p.Name = fmt.Sprintf("issuers[%d]", i)
 		}
+		for base, n := p.Name, 2; names[p.Name]; n++ {
+			p.Name = fmt.Sprintf("%s#%d", base, n)
+		}
+		names[p.Name] = true
 		if err := p.check(); err != nil {
 			return nil, fmt.Errorf("%q: %s: %w", path, p.Name, err)
 		}

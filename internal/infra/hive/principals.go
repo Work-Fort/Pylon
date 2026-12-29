@@ -41,6 +41,10 @@ type Principals struct {
 	mu        sync.RWMutex
 	snap      *agents
 	checkedAt time.Time
+	// failure is the class of the last sync's error, or "" if it succeeded.
+	failure string
+	// failures counts the failed syncs.
+	failures uint64
 }
 
 var _ domain.AgentAccess = (*Principals)(nil)
@@ -58,7 +62,19 @@ func NewPrincipals(cfg Config) (*Principals, error) {
 func (p *Principals) AgentActive(id string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.snap != nil && within(p.cfg.Now().Sub(p.checkedAt), agentAccessStaleAfter) && p.snap.active[id]
+	return p.fresh() && p.snap.active[id]
+}
+
+// fresh reports whether there is a copy that still counts. The caller holds mu.
+func (p *Principals) fresh() bool {
+	return p.snap != nil && within(p.cfg.Now().Sub(p.checkedAt), agentAccessStaleAfter)
+}
+
+// SyncStatus reports how the sync is doing, without contacting Hive.
+func (p *Principals) SyncStatus() domain.SyncStatus {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return domain.SyncStatus{LastSync: p.checkedAt, Fresh: p.fresh(), Failure: p.failure, Failures: p.failures}
 }
 
 // Run syncs until ctx is done.
@@ -96,23 +112,36 @@ func (p *Principals) Sync(ctx context.Context) error {
 
 	// The answer is at least as recent as the request.
 	at := p.cfg.Now()
-	body, err := p.cfg.get(ctx, p.url, etag, "Hive refuses Pylon's client certificate")
-	if err != nil {
-		return err
-	}
-	var snap *agents
-	if body != nil {
-		if snap, err = parsePrincipals(body); err != nil {
-			return failure.As(failure.Malformed, err)
-		}
-	}
+	snap, err := p.fetch(ctx, etag)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err != nil {
+		// Pylon shutting down says nothing about Hive.
+		if ctx.Err() == nil {
+			p.failure = failure.Class(err)
+			p.failures++
+		}
+		return err
+	}
+	p.failure = ""
 	if snap != nil {
 		p.snap = snap
 	}
 	p.checkedAt = at
 	return nil
+}
+
+// fetch returns the current directory, or nil if it still has the given ETag.
+func (p *Principals) fetch(ctx context.Context, etag string) (*agents, error) {
+	body, err := p.cfg.get(ctx, p.url, etag, "Hive refuses Pylon's client certificate")
+	if err != nil || body == nil {
+		return nil, err
+	}
+	snap, err := parsePrincipals(body)
+	if err != nil {
+		return nil, failure.As(failure.Malformed, err)
+	}
+	return snap, nil
 }
 
 // parsePrincipals validates a whole response, so a broken one never replaces a

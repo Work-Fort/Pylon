@@ -60,8 +60,20 @@ func NewMetrics(version string, db Pinger, registry *Registry) *Metrics {
 }
 
 // ObserveTeamSync adds the metrics of the Hive team sync. Call it once.
-func (m *Metrics) ObserveTeamSync(teams TeamSync) {
+func (m *Metrics) ObserveTeamSync(teams SyncReporter) {
 	m.reg.MustRegister(teamSyncCollector{teams})
+}
+
+// ObservePrincipalSync adds the metrics of the sync of Hive's principals, which
+// says which agents may act. Call it once.
+func (m *Metrics) ObservePrincipalSync(principals SyncReporter) {
+	m.reg.MustRegister(principalSyncCollector{principals})
+}
+
+// ObserveRevocationLists adds the metrics of the issuers' revocation lists.
+// Their names must differ. Call it once.
+func (m *Metrics) ObserveRevocationLists(lists []RevocationListReporter) {
+	m.reg.MustRegister(crlCollector{lists})
 }
 
 // CertificateExpiries lists the enabled routes that have a certificate, also
@@ -123,11 +135,7 @@ func (c *stateCollector) Collect(ch chan<- prometheus.Metric) {
 		for _, s := range c.registry.ServiceStatuses() {
 			ch <- prometheus.MustNewConstMetric(serviceUpDesc, prometheus.GaugeValue, boolValue(s.Connected), s.Name)
 		}
-		var last float64
-		if t := c.registry.PollStatus().LastPoll; !t.IsZero() {
-			last = float64(t.UnixNano()) / 1e9
-		}
-		ch <- prometheus.MustNewConstMetric(lastPollDesc, prometheus.GaugeValue, last)
+		ch <- prometheus.MustNewConstMetric(lastPollDesc, prometheus.GaugeValue, unixValue(c.registry.PollStatus().LastPoll))
 	}
 	if c.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
@@ -144,7 +152,7 @@ var (
 )
 
 // teamSyncCollector reports the state of the Hive team sync at scrape time.
-type teamSyncCollector struct{ teams TeamSync }
+type teamSyncCollector struct{ teams SyncReporter }
 
 func (c teamSyncCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- lastSyncDesc
@@ -153,12 +161,64 @@ func (c teamSyncCollector) Describe(ch chan<- *prometheus.Desc) {
 
 func (c teamSyncCollector) Collect(ch chan<- prometheus.Metric) {
 	st := c.teams.SyncStatus()
-	var last float64
-	if !st.LastSync.IsZero() {
-		last = float64(st.LastSync.UnixNano()) / 1e9
-	}
-	ch <- prometheus.MustNewConstMetric(lastSyncDesc, prometheus.GaugeValue, last)
+	ch <- prometheus.MustNewConstMetric(lastSyncDesc, prometheus.GaugeValue, unixValue(st.LastSync))
 	ch <- prometheus.MustNewConstMetric(syncErrorsDesc, prometheus.CounterValue, float64(st.Failures))
+}
+
+var (
+	principalSyncDesc = prometheus.NewDesc("pylon_hive_principal_sync_last_success_timestamp_seconds",
+		"Unix time Hive last confirmed which agents are active; 0 before the first successful sync.", nil, nil)
+	principalFreshDesc = prometheus.NewDesc("pylon_hive_principal_sync_fresh",
+		"Whether the copy of Hive's principals still counts (1) or every agent certificate is refused (0).", nil, nil)
+	principalFailuresDesc = prometheus.NewDesc("pylon_hive_principal_sync_failures_total",
+		"Syncs of Hive's principals that failed.", nil, nil)
+)
+
+// principalSyncCollector reports the state of the principal sync at scrape time.
+type principalSyncCollector struct{ principals SyncReporter }
+
+func (c principalSyncCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- principalSyncDesc
+	ch <- principalFreshDesc
+	ch <- principalFailuresDesc
+}
+
+func (c principalSyncCollector) Collect(ch chan<- prometheus.Metric) {
+	st := c.principals.SyncStatus()
+	ch <- prometheus.MustNewConstMetric(principalSyncDesc, prometheus.GaugeValue, unixValue(st.LastSync))
+	ch <- prometheus.MustNewConstMetric(principalFreshDesc, prometheus.GaugeValue, boolValue(st.Fresh))
+	ch <- prometheus.MustNewConstMetric(principalFailuresDesc, prometheus.CounterValue, float64(st.Failures))
+}
+
+var (
+	crlSyncDesc = prometheus.NewDesc("pylon_mtls_crl_last_success_timestamp_seconds",
+		"Unix time a source last had the issuer's current revocation list; 0 before the first.", []string{"issuer"}, nil)
+	crlNextUpdateDesc = prometheus.NewDesc("pylon_mtls_crl_next_update_timestamp_seconds",
+		"Unix time the issuer's revocation list in use expires (NextUpdate); 0 without one.", []string{"issuer"}, nil)
+	crlFreshDesc = prometheus.NewDesc("pylon_mtls_crl_fresh",
+		"Whether the issuer's revocation list counts (1) or all its certificates are refused (0).", []string{"issuer"}, nil)
+	crlFailuresDesc = prometheus.NewDesc("pylon_mtls_crl_failures_total",
+		"Refreshes of the issuer's revocation list in which a source failed.", []string{"issuer"}, nil)
+)
+
+// crlCollector reports the state of the revocation lists at scrape time.
+type crlCollector struct{ lists []RevocationListReporter }
+
+func (c crlCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- crlSyncDesc
+	ch <- crlNextUpdateDesc
+	ch <- crlFreshDesc
+	ch <- crlFailuresDesc
+}
+
+func (c crlCollector) Collect(ch chan<- prometheus.Metric) {
+	for _, l := range c.lists {
+		st := l.SyncStatus()
+		ch <- prometheus.MustNewConstMetric(crlSyncDesc, prometheus.GaugeValue, unixValue(st.LastSync), st.Issuer)
+		ch <- prometheus.MustNewConstMetric(crlNextUpdateDesc, prometheus.GaugeValue, unixValue(st.NextUpdate), st.Issuer)
+		ch <- prometheus.MustNewConstMetric(crlFreshDesc, prometheus.GaugeValue, boolValue(st.Fresh), st.Issuer)
+		ch <- prometheus.MustNewConstMetric(crlFailuresDesc, prometheus.CounterValue, float64(st.Failures), st.Issuer)
+	}
 }
 
 var certificateExpiryDesc = prometheus.NewDesc("pylon_route_certificate_expiry_seconds",
@@ -175,6 +235,14 @@ func (c certificateCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(certificateExpiryDesc, prometheus.GaugeValue,
 			time.Until(e.NotAfter).Seconds(), e.Route.ID, e.Route.ProjectID)
 	}
+}
+
+// unixValue is t in Unix seconds, or 0 for the zero time.
+func unixValue(t time.Time) float64 {
+	if t.IsZero() {
+		return 0
+	}
+	return float64(t.UnixNano()) / 1e9
 }
 
 func boolValue(b bool) float64 {

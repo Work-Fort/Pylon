@@ -604,10 +604,19 @@ connected. It uses the same contract as Flow and Hive:
 | `database` | The registry database answers a query within 2s | `error` (`"ping failed"`; the detail is logged) |
 | `prober` | The last full poll of all services completed within 2 × poll interval + probe timeout (3 × poll interval when the probe timeout is 0), or the first poll is still within that window | `warning`: the poll loop is stalled |
 | `hive_directory` (only with `--hive-url`) | The last sync of Hive's team directory succeeded, and is less than 24 hours old | `warning`: the sync is failing, but the last copy still counts (for the roles that routes require, only for 15 minutes). `error`: no sync has succeeded yet, or the copy is stale (24 hours), so nobody has project access through Hive |
+| `hive_principals` (only with an `agent` [issuer policy](#issuer-policies-of-client-certificates)) | The last sync of Hive's principals succeeded, and is less than 15 minutes old | `warning`: the sync is failing, but the last copy still counts. `error`: no sync has succeeded yet, or the copy is stale (15 minutes), so the mutual TLS listener refuses every agent |
+| `mtls_crl:<name>` (one for each [issuer policy](#issuer-policies-of-client-certificates) with a revocation list) | The last refresh of the list succeeded, and the list is current | `warning`: a source of the list is failing, but the list in use still counts. `error`: there is no list yet, or it is stale (past its `NextUpdate` or `crl_max_age`) or its signer isn't in `ca_file` any more, so every certificate of this issuer is refused |
 | `combine` (only with `--combine-url`) | The most recent call to Combine succeeded, or there was none yet (`"not called yet"`) | `warning`: the most recent call failed. Not an `error`: Combine only serves launched apps, and the result stays until the next call |
 
 Pylon syncs with Hive every 30 seconds. `/v1/health` is `503` from the start
 until the first sync succeeds, which usually takes less than a second.
+
+The same goes for `hive_principals` and `mtls_crl:<name>`, where revocation lists are
+read every `crl_refresh_interval`. Both checks exist only with
+`--mtls-issuer-policy-file` and the mutual TLS listener. `<name>` is the `name` of the
+policy, so it is visible without authentication. The message of a list also has its
+`NextUpdate`. One `error` makes all of Pylon `503`, although the public listener and
+other issuers still work.
 
 The `combine` check never calls Combine itself. It reports the last call that
 Pylon made to open an app, serve a file or pass on app state, so a `warning`
@@ -615,7 +624,7 @@ stays until the next call succeeds. Combine refusing a user or a request of an
 app is not a failure, but Combine refusing Pylon itself is. Calls that the
 browser gave up don't count.
 
-The messages of both checks give the age of the result and the kind of the
+The messages of these checks give the age of the result and the kind of the
 failure, such as `timeout`, `unreachable` or `status 403`, but no addresses. The
 detail is in the log.
 
@@ -643,12 +652,20 @@ bound.
 | `pylon_database_up` | gauge | 1 when the registry database answered a ping at scrape time, else 0 |
 | `pylon_hive_directory_last_sync_timestamp_seconds` | gauge | Unix time Hive last confirmed the team directory; 0 before the first successful sync. Only with `--hive-url` |
 | `pylon_hive_directory_sync_errors_total` | counter | Syncs of the Hive team directory that failed. Only with `--hive-url` |
+| `pylon_hive_principal_sync_last_success_timestamp_seconds` | gauge | Unix time Hive last confirmed which agents are active; 0 before the first successful sync. This and the next two only with an `agent` issuer policy |
+| `pylon_hive_principal_sync_fresh` | gauge | 1 while that copy counts (15 minutes), else 0: every agent is refused |
+| `pylon_hive_principal_sync_failures_total` | counter | Syncs of Hive's principals that failed |
+| `pylon_mtls_crl_last_success_timestamp_seconds{issuer}` | gauge | Unix time a source last had the current revocation list of the issuer policy; 0 before the first. This and the next three only for issuer policies with a list |
+| `pylon_mtls_crl_next_update_timestamp_seconds{issuer}` | gauge | Unix time the list in use expires (`NextUpdate`); 0 without one. `crl_max_age` can make it stale sooner |
+| `pylon_mtls_crl_fresh{issuer}` | gauge | 1 while the list counts, else 0: every certificate of the issuer is refused |
+| `pylon_mtls_crl_failures_total{issuer}` | counter | Refreshes in which a source of the list failed, also when the other source worked |
 | `pylon_route_certificate_expiry_seconds{route_id,project_id}` | gauge | Seconds until the certificate of an enabled route expires; negative once it has. Only with `--route-secret-file` |
 | `pylon_build_info{version}` | gauge | Always 1, labelled with the running release |
 
 `service` is the advertised service name, or the service record ID when the
 service has none yet; a name shared by several records gets `#<id>` appended
-for all but the first. The standard `go_*` and `process_*` metrics are also
+for all but the first. `issuer` is the `name` of the issuer policy, or `issuers[<index>]`
+without one; a repeated name gets `#2`, `#3` and so on. The standard `go_*` and `process_*` metrics are also
 exported.
 
 ## Runtime store

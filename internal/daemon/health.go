@@ -25,9 +25,14 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// TeamSync reports on the sync of Hive's team directory.
-type TeamSync interface {
+// SyncReporter reports on the sync of a directory of Hive.
+type SyncReporter interface {
 	SyncStatus() domain.SyncStatus
+}
+
+// RevocationListReporter reports on the revocation list of one issuer.
+type RevocationListReporter interface {
+	SyncStatus() domain.RevocationListStatus
 }
 
 // CallReporter reports on the most recent call to another service, without
@@ -52,12 +57,14 @@ const (
 
 // Health computes Pylon's own health on every request.
 type Health struct {
-	version  string
-	db       Pinger
-	registry *Registry
-	teams    TeamSync     // nil skips the check
-	combine  CallReporter // nil skips the check
-	now      func() time.Time
+	version    string
+	db         Pinger
+	registry   *Registry
+	teams      SyncReporter             // nil skips the check
+	principals SyncReporter             // nil skips the check
+	crls       []RevocationListReporter // one check each
+	combine    CallReporter             // nil skips the check
+	now        func() time.Time
 }
 
 // NewHealth returns the health checker. The database check is skipped when db
@@ -84,7 +91,13 @@ func (h *Health) Report(ctx context.Context) *pylonv1.PylonHealth {
 		report.Services = summary
 	}
 	if h.teams != nil {
-		report.Checks = append(report.Checks, h.checkTeams())
+		report.Checks = append(report.Checks, h.checkSync("hive_directory", h.teams.SyncStatus()))
+	}
+	if h.principals != nil {
+		report.Checks = append(report.Checks, h.checkSync("hive_principals", h.principals.SyncStatus()))
+	}
+	for _, l := range h.crls {
+		report.Checks = append(report.Checks, h.checkCRL(l.SyncStatus()))
 	}
 	if h.combine != nil {
 		report.Checks = append(report.Checks, h.checkCombine())
@@ -143,10 +156,9 @@ func (h *Health) checkProber() *pylonv1.PylonHealthCheck {
 	return healthCheck("prober", SeverityOK, fmt.Sprintf("last poll %s ago", age.Round(time.Second)))
 }
 
-// checkTeams reports a failing sync as a warning while the last copy still
-// counts, and as an error once nobody has project access through it.
-func (h *Health) checkTeams() *pylonv1.PylonHealthCheck {
-	st := h.teams.SyncStatus()
+// checkSync reports a failing sync as a warning while the last copy still
+// counts, and as an error once nobody has access through it.
+func (h *Health) checkSync(name string, st domain.SyncStatus) *pylonv1.PylonHealthCheck {
 	severity, message := SeverityOK, ""
 	age := h.now().Sub(st.LastSync).Round(time.Second)
 	switch {
@@ -162,7 +174,17 @@ func (h *Health) checkTeams() *pylonv1.PylonHealthCheck {
 	if st.Failure != "" {
 		message = fmt.Sprintf("sync failing: %s; %s", st.Failure, message)
 	}
-	return healthCheck("hive_directory", severity, message)
+	return healthCheck(name, severity, message)
+}
+
+// checkCRL is checkSync for a revocation list. Without one that counts, all
+// certificates of the issuer are refused.
+func (h *Health) checkCRL(st domain.RevocationListStatus) *pylonv1.PylonHealthCheck {
+	c := h.checkSync("mtls_crl:"+st.Issuer, st.SyncStatus)
+	if !st.NextUpdate.IsZero() {
+		c.Message = optional(c.GetMessage() + "; next update due " + st.NextUpdate.UTC().Format(time.RFC3339))
+	}
+	return c
 }
 
 // checkCombine reports a failed last call as a warning: Combine only serves

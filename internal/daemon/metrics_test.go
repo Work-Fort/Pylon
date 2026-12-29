@@ -180,6 +180,35 @@ func TestMetrics_TeamSync(t *testing.T) {
 	)
 }
 
+func TestMetrics_IssuerPolicies(t *testing.T) {
+	m := NewMetrics("", nil, nil)
+	if out := scrape(t, m); strings.Contains(out, "pylon_hive_principal") || strings.Contains(out, "pylon_mtls_crl") {
+		t.Error("metrics of issuer policies reported without any")
+	}
+	// Failing with a copy that still counts, and a list that was never read.
+	m.ObservePrincipalSync(stubTeams{LastSync: time.Unix(1000, 0), Fresh: true, Failure: "timeout", Failures: 2})
+	m.ObserveRevocationLists([]RevocationListReporter{
+		stubCRL{domain.RevocationListStatus{SyncStatus: domain.SyncStatus{LastSync: time.Unix(1000, 0), Fresh: true}, Issuer: "agents", NextUpdate: time.Unix(2000, 0)}},
+		stubCRL{domain.RevocationListStatus{SyncStatus: domain.SyncStatus{Failure: "timeout", Failures: 3}, Issuer: "ops"}},
+	})
+	wantLines(t, scrape(t, m),
+		`pylon_hive_principal_sync_last_success_timestamp_seconds 1000`,
+		`pylon_hive_principal_sync_fresh 1`,
+		`pylon_hive_principal_sync_failures_total 2`,
+		`pylon_mtls_crl_last_success_timestamp_seconds{issuer="agents"} 1000`,
+		`pylon_mtls_crl_next_update_timestamp_seconds{issuer="agents"} 2000`,
+		`pylon_mtls_crl_fresh{issuer="agents"} 1`,
+		`pylon_mtls_crl_failures_total{issuer="agents"} 0`,
+		`pylon_mtls_crl_last_success_timestamp_seconds{issuer="ops"} 0`,
+		`pylon_mtls_crl_next_update_timestamp_seconds{issuer="ops"} 0`,
+		`pylon_mtls_crl_fresh{issuer="ops"} 0`,
+		`pylon_mtls_crl_failures_total{issuer="ops"} 3`,
+	)
+	m = NewMetrics("", nil, nil)
+	m.ObservePrincipalSync(stubTeams{})
+	wantLines(t, scrape(t, m), `pylon_hive_principal_sync_last_success_timestamp_seconds 0`, `pylon_hive_principal_sync_fresh 0`)
+}
+
 type expiries []domain.CertificateExpiry
 
 func (e expiries) Expiries() []domain.CertificateExpiry { return e }

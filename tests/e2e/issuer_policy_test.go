@@ -50,7 +50,13 @@ func (ca testCA) intermediate(t *testing.T, name string) testCA {
 // crl returns the CA's revocation list with these serials.
 func (ca testCA) crl(t *testing.T, number int64, serials ...*big.Int) []byte {
 	t.Helper()
-	list := &x509.RevocationList{Number: big.NewInt(number), ThisUpdate: time.Now().Add(-time.Second), NextUpdate: time.Now().Add(time.Hour)}
+	return ca.crlUntil(t, number, time.Now().Add(time.Hour), serials...)
+}
+
+// crlUntil is crl with a NextUpdate.
+func (ca testCA) crlUntil(t *testing.T, number int64, next time.Time, serials ...*big.Int) []byte {
+	t.Helper()
+	list := &x509.RevocationList{Number: big.NewInt(number), ThisUpdate: time.Now().Add(-time.Second), NextUpdate: next}
 	for _, s := range serials {
 		list.RevokedCertificateEntries = append(list.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: s, RevocationTime: time.Now()})
 	}
@@ -238,7 +244,7 @@ issuers:
 	hive.Store(2)
 	d.StopFatal(t)
 	addr2 := freeAddr(t)
-	d2 := startDaemon(t, harness.WithArgs(append(hiveArgs,
+	d2 := startDaemon(t, harness.WithUnhealthyStart(), harness.WithArgs(append(hiveArgs,
 		"--bootstrap-admin", "mtls:agt_ops,mtls:recovery",
 		"--mtls-addr", addr2, "--mtls-cert", writeFile(t, "server.crt", certPEM), "--mtls-key", writeFile(t, "server.key", keyPEM),
 		"--mtls-issuer-policy-file", policies)...))

@@ -163,12 +163,62 @@ type stubCalls domain.CallStatus
 
 func (s stubCalls) LastCall() domain.CallStatus { return domain.CallStatus(s) }
 
+type stubCRL struct{ st domain.RevocationListStatus }
+
+func (s stubCRL) SyncStatus() domain.RevocationListStatus { return s.st }
+
+func TestHealth_IssuerPolicies(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	crl := func(st domain.SyncStatus, next time.Time) stubCRL {
+		return stubCRL{domain.RevocationListStatus{SyncStatus: st, Issuer: "ops", NextUpdate: next}}
+	}
+	healthy := stubCRL{domain.RevocationListStatus{SyncStatus: domain.SyncStatus{LastSync: ago(time.Second), Fresh: true}, Issuer: "agents", NextUpdate: now.Add(time.Hour)}}
+	healthyCheck := healthCheck("mtls_crl:agents", SeverityOK, "last sync 1s ago; next update due 2026-12-23T13:00:00Z")
+	for _, tt := range []struct {
+		name       string
+		principals SyncReporter
+		crls       []RevocationListReporter
+		want       []*pylonv1.PylonHealthCheck
+		wantCode   int
+	}{
+		{"no policies", nil, nil, nil, http.StatusOK},
+		{"principals synced", stubTeams{LastSync: ago(12 * time.Second), Fresh: true}, nil,
+			[]*pylonv1.PylonHealthCheck{healthCheck("hive_principals", SeverityOK, "last sync 12s ago")}, http.StatusOK},
+		{"principals failing", stubTeams{LastSync: ago(time.Minute), Fresh: true, Failure: "timeout"}, nil,
+			[]*pylonv1.PylonHealthCheck{healthCheck("hive_principals", SeverityWarning, "sync failing: timeout; last copy is 1m0s old")}, StatusDegraded},
+		{"principals not synced", stubTeams{}, nil,
+			[]*pylonv1.PylonHealthCheck{healthCheck("hive_principals", SeverityError, "not synced yet")}, http.StatusServiceUnavailable},
+		{"principals stale", stubTeams{LastSync: ago(15 * time.Minute), Failure: "status 502"}, nil,
+			[]*pylonv1.PylonHealthCheck{healthCheck("hive_principals", SeverityError, "sync failing: status 502; last copy is stale (15m0s old)")}, http.StatusServiceUnavailable},
+		{"lists read", nil, []RevocationListReporter{healthy}, []*pylonv1.PylonHealthCheck{healthyCheck}, http.StatusOK},
+		{"one list failing", nil, []RevocationListReporter{healthy, crl(domain.SyncStatus{LastSync: ago(time.Minute), Fresh: true, Failure: "unreachable"}, now.Add(time.Minute))},
+			[]*pylonv1.PylonHealthCheck{healthyCheck, healthCheck("mtls_crl:ops", SeverityWarning, "sync failing: unreachable; last copy is 1m0s old; next update due 2026-12-23T12:01:00Z")}, StatusDegraded},
+		{"one list missing", nil, []RevocationListReporter{healthy, crl(domain.SyncStatus{Failure: "file unreadable"}, time.Time{})},
+			[]*pylonv1.PylonHealthCheck{healthyCheck, healthCheck("mtls_crl:ops", SeverityError, "sync failing: file unreadable; not synced yet")}, http.StatusServiceUnavailable},
+		{"one list expired since the last sync", nil, []RevocationListReporter{healthy, crl(domain.SyncStatus{LastSync: ago(time.Minute)}, ago(time.Second))},
+			[]*pylonv1.PylonHealthCheck{healthyCheck, healthCheck("mtls_crl:ops", SeverityError, "last copy is stale (1m0s old); next update due 2026-12-23T11:59:59Z")}, http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewHealth("", nil, nil)
+			h.principals, h.crls, h.now = tt.principals, tt.crls, func() time.Time { return now }
+			code, r := getHealth(t, h)
+			if code != tt.wantCode {
+				t.Errorf("status = %d, want %d", code, tt.wantCode)
+			}
+			if !proto.Equal(&pylonv1.PylonHealth{Checks: r.Checks}, &pylonv1.PylonHealth{Checks: tt.want}) {
+				t.Errorf("checks = %+v, want %+v", r.Checks, tt.want)
+			}
+		})
+	}
+}
+
 func TestHealth_HiveDirectoryAndCombine(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	for _, tt := range []struct {
 		name     string
-		teams    TeamSync
+		teams    SyncReporter
 		combine  CallReporter
 		want     *pylonv1.PylonHealthCheck
 		wantCode int

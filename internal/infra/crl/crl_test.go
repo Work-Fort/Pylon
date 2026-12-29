@@ -306,3 +306,72 @@ func TestIssuerRotation(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncStatus(t *testing.T) {
+	issuer, ctx, start := newCA(t, "a", signs), context.Background(), time.Now().Truncate(time.Second)
+	issuers := []*x509.Certificate{issuer.cert}
+	now, status, served := start, http.StatusBadGateway, []byte(nil)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		w.Write(served) //nolint:errcheck // test
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	caFile, file := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "a.crl")
+	write(t, caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	l, err := New(Config{Name: "agents", Issuers: func() []*x509.Certificate { return issuers }, URL: srv.URL, File: file, CACertFile: caFile, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(when string, next time.Time, w domain.SyncStatus) {
+		t.Helper()
+		got := l.SyncStatus()
+		if got.SyncStatus != w || got.Issuer != "agents" || !got.NextUpdate.Equal(next) {
+			t.Errorf("%s: %+v, want %+v and next update %s", when, got, w, next)
+		}
+	}
+	sync := func(ctx context.Context) {
+		l.Sync(ctx) //nolint:errcheck // the status is what counts
+	}
+
+	want("before the first sync", time.Time{}, domain.SyncStatus{})
+	sync(ctx)
+	want("no source works", time.Time{}, domain.SyncStatus{Failure: "file unreadable", Failures: 1})
+	write(t, file, []byte("not a list"))
+	sync(ctx)
+	want("not a list", time.Time{}, domain.SyncStatus{Failure: "invalid revocation list", Failures: 2})
+	write(t, file, issuer.crl(t, 1, start, nil))
+	sync(ctx)
+	want("one of two sources works", start.Add(time.Hour), domain.SyncStatus{LastSync: start, Fresh: true, Failure: "status 502", Failures: 3})
+
+	// The URL has a newer list than the file from here on.
+	now = start.Add(time.Minute)
+	status, served = http.StatusOK, issuer.crl(t, 2, now, nil)
+	sync(ctx)
+	next, read := now.Add(time.Hour), now
+	want("both work", next, domain.SyncStatus{LastSync: read, Fresh: true, Failures: 3})
+	now = now.Add(time.Minute)
+	status = http.StatusNotFound
+	sync(ctx)
+	want("only the lagging source answers", next, domain.SyncStatus{LastSync: read, Fresh: true, Failure: "status 404", Failures: 4})
+
+	now = next
+	want("expired", next, domain.SyncStatus{LastSync: read, Failure: "status 404", Failures: 4})
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	sync(stopped)
+	want("shutting down", next, domain.SyncStatus{LastSync: read, Failure: "status 404", Failures: 4})
+	write(t, file, served)
+	sync(ctx)
+	want("only an expired list", next, domain.SyncStatus{LastSync: read, Failure: "revocation list expired", Failures: 5})
+
+	// The list isn't stale, but its signer is no issuer any more.
+	now = next.Add(-time.Minute)
+	issuers = []*x509.Certificate{newCA(t, "a", signs).cert}
+	want("signer removed", next, domain.SyncStatus{LastSync: read, Failure: "revocation list expired", Failures: 5})
+	issuers = []*x509.Certificate{issuer.cert}
+
+	l.cfg.MaxAge = 30 * time.Minute
+	sync(ctx)
+	want("over the maximum age", next, domain.SyncStatus{LastSync: read, Failure: "revocation list too old", Failures: 6})
+}
