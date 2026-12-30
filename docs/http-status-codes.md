@@ -936,6 +936,12 @@ HTTP/2 connections, and `--bootstrap-admin` and grants can't undo it.
 
 The bodies are `{"error": "..."}`, and the `401` has no `WWW-Authenticate`.
 
+With any `class: agent` policy, the `--hive-cert` identity must have Hive's global
+`directory:read` capability (`team: "*"`). Without it, Hive (v0.134.0 and later) answers
+`GET /v1/directory/principals` with `200` and an empty list. Pylon then refuses every
+agent certificate with `403`, even though the sync itself succeeds and the
+`hive_principals` health check stays `ok`.
+
 A list is stale after its `NextUpdate`, or once it was issued longer ago than
 `crl_max_age`. A new list counts after at most `crl_refresh_interval` (1 minute by
 default) and 10 seconds for the download, and a change in Hive after at most 40
