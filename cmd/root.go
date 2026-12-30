@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/charmbracelet/log"
 	"github.com/spf13/cobra"
@@ -14,8 +15,10 @@ import (
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
+	policyCmd "github.com/Work-Fort/Pylon/cmd/policy"
 	reconcilerestoreCmd "github.com/Work-Fort/Pylon/cmd/reconcilerestore"
 	routecertsCmd "github.com/Work-Fort/Pylon/cmd/routecerts"
+	servicesCmd "github.com/Work-Fort/Pylon/cmd/services"
 	settingsCmd "github.com/Work-Fort/Pylon/cmd/settings"
 	skillsCmd "github.com/Work-Fort/Pylon/cmd/skills"
 	"github.com/Work-Fort/Pylon/internal/config"
@@ -27,17 +30,7 @@ var rootCmd = &cobra.Command{
 	Use:   "pylon",
 	Short: "Pylon service registry daemon",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		// These run once, as root: they log to stderr and must not leave
-		// root-owned directories or log files for the daemon to trip over.
-		// The skills commands only print embedded docs and need no config, and
-		// the settings commands talk to a daemon that has its own.
-		parent := ""
-		if cmd.Parent() != nil {
-			parent = cmd.Parent().Name()
-		}
-		oneShot := cmd.Name() == localinitCmd.Name || parent == localsecretCmd.Name ||
-			cmd.Name() == skillsCmd.Name || parent == skillsCmd.Name ||
-			parent == settingsCmd.Name
+		oneShot := isOneShot(cmd)
 		if !oneShot {
 			if err := config.InitDirs(); err != nil {
 				return err
@@ -92,6 +85,24 @@ var rootCmd = &cobra.Command{
 	},
 }
 
+// oneShotCommands need no config, directories or log file, and neither do their
+// subcommands. local-init and local-secret run once, as root: they log to stderr
+// and must not leave root-owned directories or log files for the daemon to trip
+// over. The skills commands only print embedded docs. The others talk to a
+// daemon that has its own config.
+var oneShotCommands = []string{
+	localinitCmd.Name, localsecretCmd.Name, skillsCmd.Name,
+	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
+}
+
+// isOneShot reports whether cmd is one of oneShotCommands or below one.
+func isOneShot(cmd *cobra.Command) bool {
+	for cmd.HasParent() && cmd.Parent().HasParent() {
+		cmd = cmd.Parent()
+	}
+	return cmd.HasParent() && slices.Contains(oneShotCommands, cmd.Name())
+}
+
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %s\n", err)
@@ -125,8 +136,10 @@ func init() {
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
+	rootCmd.AddCommand(policyCmd.NewCmd())
 	rootCmd.AddCommand(reconcilerestoreCmd.NewCmd())
 	rootCmd.AddCommand(routecertsCmd.NewCmd())
+	rootCmd.AddCommand(servicesCmd.NewCmd())
 	rootCmd.AddCommand(settingsCmd.NewCmd())
 	rootCmd.AddCommand(skillsCmd.NewCmd())
 }
