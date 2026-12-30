@@ -39,10 +39,11 @@ export const Checker: Component<{ world: World; unsaved: boolean }> = (props) =>
   const title = () => (origin() === 'partly' ? 'Only in some places' : current()?.title ?? 'Everyone who can');
   /** Teams that give this, but whose members Hive doesn't list. */
   const unknown = createMemo(() => props.world.unknownTeams.filter((t) => props.world.direct(t.id).some((r) => r.capability === cap())));
+  const about = () => `${cap().description}${cap().explicitOnly ? ` ${BY_NAME_ONLY}` : ''}`;
   return (
     <div class="stack">
       <div class="question">
-        <void-field label="Capability" helper={`${cap().description}${cap().explicitOnly ? ` ${BY_NAME_ONLY}` : ''}`}>
+        <void-field label="Capability">
           <void-combobox
             prop:value={cap().name}
             ref={voidOn('void-combobox', 'void-change', (e) => { if (e.detail.value) { setPicked(e.detail.value); reset(); } })}
@@ -64,6 +65,7 @@ export const Checker: Component<{ world: World; unsaved: boolean }> = (props) =>
               </For>
             </void-combobox-content>
           </void-combobox>
+          <Show when={about()}><void-field-helper>{about()}</void-field-helper></Show>
         </void-field>
         <WhereFields
           service={service()} value={where()} keys={cap().scopeKeys} onChange={(s) => { setWhere(s); reset(); }}

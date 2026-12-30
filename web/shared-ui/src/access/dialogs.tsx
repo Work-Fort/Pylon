@@ -244,8 +244,9 @@ export const ReviewDialog: Component<{
       /></Show>
       <Show when={props.source?.length}><SourceLines groups={props.source!} /></Show>
       <Show when={props.hasNote}>
-        <void-field label="Note" helper="Shown in the history. Optional.">
+        <void-field label="Note">
           <void-input prop:value={note()} ref={voidOn('void-input', 'void-input', (e) => setNote(e.detail.value))} />
+          <void-field-helper>Shown in the history. Optional.</void-field-helper>
         </void-field>
       </Show>
     </Dialog>
