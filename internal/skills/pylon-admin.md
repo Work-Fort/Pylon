@@ -69,6 +69,18 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicatio
   -d '{"name":"hive","url":"https://hive.example.com","probe_url":"http://hive:8080"}'
 ```
 
+The same with the CLI. Sign in as in section 3, but the flag for the daemon's address is `--pylon-url`, because `--url`
+is the service's. `update` reads the service first and changes only the given fields. `--json` prints the API's answer.
+
+```sh
+pylon services list
+pylon services get svc_4c1d
+pylon services create --name hive --url https://hive.example.com --probe-url http://hive:8080 --wait   # super_admin
+pylon services update svc_4c1d --label Hive --route /hive
+pylon services delete svc_4c1d                                                                         # super_admin
+pylon services probe --url https://hive.example.com
+```
+
 ## 3. Settings (`operator`; `public_url` and `app_domain`: `super_admin`)
 
 Bodies are `pylon.v1` `Settings` and `PatchSettingsRequest` (settings.proto). They live in the database; the flags of
@@ -252,6 +264,17 @@ An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interpret
 - Removing the last super admin grant or membership is refused with `409`, except with `--local-auth`. A group counts
   only if it has a member stored in Pylon.
 - `bootstrap_admins` lists only super admins without a grant: the local user with `--local-auth`, otherwise nobody.
+
+The same with the CLI. Sign in as in section 3. `--json` prints the API's answer.
+
+```sh
+pylon policy grants list
+pylon policy grants create --type user --principal alice --role operator
+pylon policy grants delete grt_4c1d
+pylon policy groups list
+pylon policy groups add-member admins --type user --principal alice
+pylon policy groups remove-member admins alice --type user
+```
 
 A Go client for the routes of sections 2 to 5 is in `github.com/Work-Fort/Pylon/client/go`.
 

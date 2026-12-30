@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package apitest runs the real management API for tests of the commands that
+// use it, so that they meet the daemon's own permission rules.
+package apitest
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Work-Fort/Pylon/internal/daemon"
+	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+)
+
+// Tokens of the callers that the API knows.
+const (
+	User     = "user"     // no role
+	Operator = "operator" // from the group "operators"
+	Super    = "super"    // the user "root", the only super admin
+)
+
+// API is a running management API.
+type API struct {
+	Store domain.Store
+
+	mu     sync.Mutex
+	sent   []string
+	probed []string
+}
+
+type validator map[string]domain.Claims
+
+func (v validator) Validate(_ context.Context, raw string) (domain.Claims, error) {
+	if c, ok := v[raw]; ok {
+		return c, nil
+	}
+	return domain.Claims{}, domain.ErrInvalidToken
+}
+
+// Probe answers for every address but http://down.example.com.
+func (a *API) Probe(_ context.Context, url string) domain.ProbeResult {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.probed = append(a.probed, url)
+	if url == "http://down.example.com" {
+		return domain.ProbeResult{ProbeURL: url, Error: "connection refused"}
+	}
+	return domain.ProbeResult{
+		ProbeURL: url, Connected: true, UI: true, StatusCode: http.StatusOK, HasManifest: true,
+		Manifest: domain.HealthManifest{Name: "probed", Label: "Pro\x1bbed", Route: "/probed"},
+	}
+}
+
+// Start runs the API until the test ends, and sets PYLON_URL to it.
+func Start(t *testing.T, bootstrap ...domain.PrincipalRef) *API {
+	t.Helper()
+	ctx := t.Context()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pylon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() }) //nolint:errcheck // test
+	if _, err := store.Seed(ctx, domain.Seed{
+		Settings: domain.Settings{PollInterval: "1h", ProbeTimeout: "1s"},
+		Grants: []domain.Grant{
+			{PrincipalType: domain.PrincipalGroup, Principal: "operators", Role: domain.RoleNameOperator},
+			{PrincipalType: domain.PrincipalUser, Principal: "root", Role: domain.RoleNameSuperAdmin},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &API{Store: store}
+	registry := daemon.NewRegistry(api, nil)
+	admin := daemon.NewAdmin(store, registry, bootstrap)
+	if err := admin.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	server, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Validator: validator{
+		User:     {Subject: "1", Username: "alice"},
+		Operator: {Subject: "2", Username: "oscar", Groups: []string{"operators"}},
+		Super:    {Subject: "3", Username: "root"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		line := r.Method + " " + r.RequestURI
+		if len(body) > 0 {
+			line += " " + string(body)
+		}
+		api.mu.Lock()
+		api.sent = append(api.sent, line)
+		api.mu.Unlock()
+		server.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("PYLON_URL", srv.URL)
+	return api
+}
+
+// Sent returns the requests since the last call: method, address and body.
+func (a *API) Sent() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sent := a.sent
+	a.sent = nil
+	return sent
+}
+
+// Probed returns the addresses probed since the last call.
+func (a *API) Probed() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	probed := a.probed
+	a.probed = nil
+	return probed
+}
+
+// Run executes cmd with a bearer token, and returns what it prints.
+func Run(t *testing.T, cmd *cobra.Command, token string, args ...string) (string, error) {
+	t.Helper()
+	t.Setenv("PYLON_TOKEN", token)
+	var out bytes.Buffer
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetOut(&out)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}

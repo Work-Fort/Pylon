@@ -3,12 +3,15 @@ package cmd
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/log"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Pylon/internal/config"
@@ -53,7 +56,8 @@ func run(t *testing.T, env map[string]string, args ...string) error {
 }
 
 func TestCommandsAreRegistered(t *testing.T) {
-	for _, path := range []string{"daemon", "local-init", "local-secret", "local-secret reset", "reconcile-restore", "skills"} {
+	for _, path := range []string{"daemon", "local-init", "local-secret", "local-secret reset", "reconcile-restore", "skills",
+		"services list", "policy grants list", "policy groups list", "settings get"} {
 		cmd, _, err := rootCmd.Find(strings.Fields(path))
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -74,6 +78,67 @@ func TestOneShotCommandsRejectMissingFlags(t *testing.T) {
 		t.Run(tt.command, func(t *testing.T) {
 			err := run(t, nil, strings.Fields(tt.command)...)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+			entries, err := os.ReadDir(os.Getenv("HOME"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("home contains %v, want nothing", entries)
+			}
+		})
+	}
+}
+
+// Commands that only talk to a daemon use none of its directories or config,
+// at any depth.
+func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "{}") //nolint:errcheck // test
+	}))
+	defer srv.Close()
+	missing := filepath.Join(t.TempDir(), "missing.yaml") // reading the config would fail
+
+	// By command, the arguments and the error; "" is success.
+	commands := map[string]struct{ args, want string }{
+		"settings get":                {"", ""},
+		"settings set":                {"fort_name x", ""},
+		"services list":               {"", ""},
+		"services get":                {"x", ""},
+		"services create":             {"", "not set"},
+		"services update":             {"x", "at least one of the flags"},
+		"services delete":             {"x", ""},
+		"services probe":              {"", "at least one of the flags"},
+		"policy grants list":          {"", ""},
+		"policy grants create":        {"", "not set"},
+		"policy grants delete":        {"x", ""},
+		"policy groups list":          {"", ""},
+		"policy groups add-member":    {"g", "not set"},
+		"policy groups remove-member": {"g x", "not set"},
+	}
+	var check func(cmd *cobra.Command)
+	check = func(cmd *cobra.Command) {
+		for _, sub := range cmd.Commands() {
+			check(sub)
+		}
+		name := strings.TrimPrefix(cmd.CommandPath(), "pylon ")
+		if _, ok := commands[name]; !ok && cmd.Runnable() {
+			t.Errorf("%s isn't tested here", name)
+		}
+	}
+	for _, name := range []string{"services", "policy", "settings"} {
+		cmd, _, err := rootCmd.Find([]string{name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(cmd)
+	}
+
+	for name, tt := range commands {
+		t.Run(name, func(t *testing.T) {
+			err := run(t, map[string]string{"PYLON_CONFIG": missing, "PYLON_URL": srv.URL}, strings.Fields(name+" "+tt.args)...)
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
 			entries, err := os.ReadDir(os.Getenv("HOME"))
