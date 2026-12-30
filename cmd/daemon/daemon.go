@@ -57,6 +57,7 @@ type runOptions struct {
 	fortName      string
 	publicURL     string
 	oidcIssuer    string
+	oidcJWKSURL   string
 	oidcClientID  string
 	oidcAudiences string
 	oidcScopes    string
@@ -159,6 +160,9 @@ func NewCmd() *cobra.Command {
 			if !cmd.Flags().Changed("oidc-issuer") {
 				opts.oidcIssuer = viper.GetString("oidc-issuer")
 			}
+			if !cmd.Flags().Changed("oidc-jwks-url") {
+				opts.oidcJWKSURL = viper.GetString("oidc-jwks-url")
+			}
 			if !cmd.Flags().Changed("oidc-client-id") {
 				opts.oidcClientID = viper.GetString("oidc-client-id")
 			}
@@ -257,20 +261,23 @@ func NewCmd() *cobra.Command {
 			if !cmd.Flags().Changed("local-app-public-port") {
 				opts.localAppPublicPort = viper.GetInt("local-app-public-port")
 			}
+			opts.oidcIssuer = strings.TrimSpace(opts.oidcIssuer)
+			opts.oidcJWKSURL = strings.TrimSpace(opts.oidcJWKSURL)
+			opts.oidcClientID = strings.TrimSpace(opts.oidcClientID)
 			if opts.localAuth {
 				if databaseURL != "" {
 					return errors.New("--local-auth cannot be combined with --database-url (PYLON_DATABASE_URL): single-host installs use SQLite")
 				}
-				if opts.oidcIssuer != "" || opts.oidcClientID != "" {
-					return errors.New("--local-auth cannot be combined with --oidc-issuer or --oidc-client-id")
+				if opts.oidcIssuer != "" || opts.oidcJWKSURL != "" || opts.oidcClientID != "" {
+					return errors.New("--local-auth cannot be combined with --oidc-issuer, --oidc-jwks-url or --oidc-client-id")
 				}
 				return run(opts)
 			}
 			if opts.oidcIssuer == "" {
 				return fmt.Errorf("--oidc-issuer is required")
 			}
-			if opts.oidcClientID == "" {
-				return fmt.Errorf("--oidc-client-id is required")
+			if opts.oidcClientID == "" && len(config.ParseCSV(opts.oidcAudiences)) == 0 {
+				return errors.New("at least one OIDC audience (--oidc-client-id or --oidc-audiences) is required")
 			}
 			return run(opts)
 		},
@@ -281,8 +288,9 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.fortName, "fort-name", "", "Deprecated one-time import of the fort_name setting, the display name advertised in discovery: "+importedOnce)
 	cmd.Flags().StringVar(&opts.publicURL, "public-url", "", "Where people and clients reach Pylon, such as https://fort.example: stored as the public_url setting on the first start, and ignored after that (see pylon settings, and pylon reconcile-restore for a restored database)")
 	cmd.Flags().StringVar(&opts.oidcIssuer, "oidc-issuer", "", "OIDC issuer URL (required without --local-auth)")
-	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope (required without --local-auth)")
-	cmd.Flags().StringVar(&opts.oidcAudiences, "oidc-audiences", "", "Comma-separated additional accepted OIDC JWT audiences")
+	cmd.Flags().StringVar(&opts.oidcJWKSURL, "oidc-jwks-url", "", "Optional http(s) URL to fetch the JWKS from directly, instead of finding it through the OIDC discovery of --oidc-issuer")
+	cmd.Flags().StringVar(&opts.oidcClientID, "oidc-client-id", "", "Public OIDC client ID advertised to Scope and accepted as a JWT audience; without it Pylon only validates tokens and offers no sign-in (required without --local-auth and --oidc-audiences)")
+	cmd.Flags().StringVar(&opts.oidcAudiences, "oidc-audiences", "", "Comma-separated accepted OIDC JWT audiences, in addition to --oidc-client-id if that is set")
 	cmd.Flags().StringVar(&opts.oidcScopes, "oidc-scopes", "openid,profile,email,groups", "Comma-separated OIDC scopes advertised in discovery")
 	cmd.Flags().StringVar(&opts.oidcCACert, "oidc-ca-cert", "", "Optional PEM CA certificate bundle for OIDC discovery/JWKS requests")
 	cmd.Flags().StringVar(&opts.probeCACert, "probe-ca-cert", "", "Optional PEM CA certificate bundle for HTTPS service probes (defaults to --oidc-ca-cert)")
@@ -606,9 +614,12 @@ type signIn struct {
 }
 
 // externalSignIn relies on the identity provider given with --oidc-issuer.
+// Without a client ID Pylon only validates tokens: discovery then has no client
+// ID and no scopes, so that clients don't offer sign-in.
 func externalSignIn(ctx context.Context, opts runOptions) (signIn, error) {
 	validator, err := oidc.New(ctx, oidc.Config{
 		IssuerURL:     opts.oidcIssuer,
+		JWKSURL:       opts.oidcJWKSURL,
 		ClientID:      opts.oidcClientID,
 		Audiences:     config.ParseCSV(opts.oidcAudiences),
 		CACertPath:    opts.oidcCACert,
@@ -617,9 +628,11 @@ func externalSignIn(ctx context.Context, opts runOptions) (signIn, error) {
 	if err != nil {
 		return signIn{}, fmt.Errorf("init OIDC validator: %w", err)
 	}
-	scopes := config.ParseCSV(opts.oidcScopes)
-	if len(scopes) == 0 {
-		scopes = []string{"openid", "profile", "email", "groups"}
+	scopes := []string{} // not nil, which JSON encodes as null
+	if opts.oidcClientID != "" {
+		if scopes = config.ParseCSV(opts.oidcScopes); len(scopes) == 0 {
+			scopes = []string{"openid", "profile", "email", "groups"}
+		}
 	}
 	return signIn{
 		validator: validator,

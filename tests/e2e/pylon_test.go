@@ -244,6 +244,53 @@ func TestDiscovery(t *testing.T) {
 	}
 }
 
+// With --oidc-jwks-url and only --oidc-audiences, Pylon validates tokens of an
+// issuer it can't reach, and offers no sign-in.
+func TestValidationOnly(t *testing.T) {
+	const issuer, audience = "http://127.0.0.1:1", "https://fort.example"
+	stub := harness.StartOIDCStub()
+	defer stub.Stop()
+	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0",
+		harness.WithOIDCIssuerOverride(issuer),
+		harness.WithAudiences(audience),
+		harness.WithArgs("--oidc-client-id=", "--oidc-jwks-url", stub.IssuerURL()+"/jwks"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.StopFatal(t)
+
+	resp, err := http.Get("http://" + d.Addr() + "/api/discovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"oidc":{"issuer_url":"` + issuer + `","client_id":"","scopes":[]}}`
+	if got := strings.TrimSpace(string(body)); resp.StatusCode != http.StatusOK || got != want {
+		t.Errorf("discovery = %d %s, want 200 %s", resp.StatusCode, got, want)
+	}
+
+	for aud, status := range map[string]int{audience: http.StatusOK, "https://other.example": http.StatusUnauthorized, "": http.StatusUnauthorized} {
+		req, err := http.NewRequest("GET", "http://"+d.Addr()+"/api/services", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+stub.SignJWTWithOptions("u1", issuer, []string{aud}, "u1", "U1"))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Errorf("audience %q: status %d, want %d", aud, resp.StatusCode, status)
+		}
+	}
+}
+
 func TestServices_Unauthenticated(t *testing.T) {
 	d, err := harness.StartDaemon(pylonBin, "127.0.0.1:0")
 	if err != nil {

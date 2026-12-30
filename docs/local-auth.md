@@ -29,7 +29,7 @@ The issuer, audience, client ID, signing key and user all come from the database
 - `local-init` did not initialize the database,
 - the database has no client secret, because it is from `v0.8.0` or `v0.9.0` (fix it with
   [`pylon local-secret reset`](#replace-the-secret)),
-- `--oidc-issuer` or `--oidc-client-id` is also set, or
+- `--oidc-issuer`, `--oidc-jwks-url` or `--oidc-client-id` is also set, or
 - the issuer is not `http(s)://<host>[:<port>]` with a loopback host (`localhost`, `127.0.0.0/8` or `::1`), or has a
   path or a trailing slash.
 

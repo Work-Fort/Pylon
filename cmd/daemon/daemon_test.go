@@ -2,8 +2,11 @@
 package daemon
 
 import (
+	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +17,8 @@ import (
 
 	"github.com/Work-Fort/Pylon/cmd/database"
 	"github.com/Work-Fort/Pylon/internal/config"
+	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
+	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
 // execute runs the daemon command with only env and args as configuration. It
@@ -60,6 +65,8 @@ const accepted = "configure prober"
 
 func TestFlagValidation(t *testing.T) {
 	const issuer, client = "--oidc-issuer=https://id.example.com", "--oidc-client-id=pylon"
+	const jwks, audiences = "--oidc-jwks-url=https://id.example.com/v1/jwks", "--oidc-audiences=https://fort.example"
+	const noAudience = "at least one OIDC audience (--oidc-client-id or --oidc-audiences) is required"
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -67,7 +74,13 @@ func TestFlagValidation(t *testing.T) {
 		want string
 	}{
 		{"no issuer", nil, nil, "--oidc-issuer is required"},
-		{"no client ID", nil, []string{issuer}, "--oidc-client-id is required"},
+		{"blank issuer", nil, []string{"--oidc-issuer= ", client}, "--oidc-issuer is required"},
+		{"no audience", nil, []string{issuer, jwks}, noAudience},
+		{"blank client ID and audiences", nil, []string{issuer, "--oidc-client-id= ", "--oidc-audiences= , ,"}, noAudience},
+		{"audiences without a client ID", nil, []string{issuer, jwks, audiences}, accepted},
+		{"audiences without a client ID from the environment", map[string]string{
+			"PYLON_OIDC_ISSUER": "https://id.example.com", "PYLON_OIDC_JWKS_URL": "https://id.example.com/v1/jwks",
+			"PYLON_OIDC_AUDIENCES": "https://fort.example"}, nil, accepted},
 		{"valid", nil, []string{issuer, client}, accepted},
 		{"issuer and client ID from the environment",
 			map[string]string{"PYLON_OIDC_ISSUER": "https://id.example.com", "PYLON_OIDC_CLIENT_ID": "pylon"}, nil, accepted},
@@ -75,6 +88,9 @@ func TestFlagValidation(t *testing.T) {
 		{"--local-auth", nil, []string{"--local-auth"}, accepted},
 		{"--local-auth with issuer", nil, []string{"--local-auth", issuer}, "--local-auth cannot be combined with"},
 		{"--local-auth with client ID", nil, []string{"--local-auth", client}, "--local-auth cannot be combined with"},
+		{"--local-auth with JWKS URL", nil, []string{"--local-auth", jwks}, "--local-auth cannot be combined with"},
+		{"--local-auth with JWKS URL from the environment",
+			map[string]string{"PYLON_OIDC_JWKS_URL": "https://id.example.com/v1/jwks"}, []string{"--local-auth"}, "--local-auth cannot be combined with"},
 		{"--local-auth from the environment with issuer",
 			map[string]string{"PYLON_LOCAL_AUTH": "true"}, []string{issuer}, "--local-auth cannot be combined with"},
 		{"--local-auth=false beats the environment",
@@ -122,6 +138,51 @@ func TestFlagValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := execute(t, tt.env, tt.args...); !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// Without a client ID, discovery keeps its oidc object but offers no sign-in.
+func TestExternalSignInDiscovery(t *testing.T) {
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"jwks_uri":%q}`, srv.URL+"/v1/jwks")
+	})
+	mux.HandleFunc("GET /v1/jwks", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"keys":[]}`)
+	})
+	srv = httptest.NewServer(mux)
+	defer srv.Close()
+
+	const passport = "https://passport.example"
+	for name, tc := range map[string]struct {
+		opts runOptions
+		want string
+	}{
+		"audiences only": {
+			runOptions{oidcIssuer: passport, oidcJWKSURL: srv.URL + "/v1/jwks", oidcAudiences: "https://fort.example", oidcScopes: "openid,profile"},
+			`{"oidc":{"issuer_url":"https://passport.example","client_id":"","scopes":[]}}`,
+		},
+		"client ID and JWKS URL": {
+			runOptions{oidcIssuer: passport, oidcJWKSURL: srv.URL + "/v1/jwks", oidcClientID: "pylon", oidcAudiences: "https://fort.example", oidcScopes: "openid,profile"},
+			`{"oidc":{"issuer_url":"https://passport.example","client_id":"pylon","scopes":["openid","profile"]}}`,
+		},
+		"client ID, default scopes": {
+			runOptions{oidcIssuer: srv.URL, oidcClientID: "pylon"},
+			`{"oidc":{"issuer_url":"` + srv.URL + `","client_id":"pylon","scopes":["openid","profile","email","groups"]}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			auth, err := externalSignIn(t.Context(), tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			pylonDaemon.HandleDiscovery(domain.DiscoveryResponse{OIDC: auth.discovery})(rec, httptest.NewRequest("GET", "/api/discovery", nil))
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.want {
+				t.Errorf("discovery = %s, want %s", got, tc.want)
 			}
 		})
 	}

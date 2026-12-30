@@ -74,7 +74,7 @@ pylon daemon --local-auth --db /data/pylon.db
 
 Also `PYLON_LOCAL_AUTH=true` or `local-auth: true` in the config file. Issuer, audience (`workfort-local`), client ID
 (`workfort-app`), signing key and user come from the database. The daemon refuses to start when the database was not
-initialized by `local-init`, has no client secret, `--oidc-issuer`/`--oidc-client-id` is also set, or the issuer is
+initialized by `local-init`, has no client secret, `--oidc-issuer`/`--oidc-jwks-url`/`--oidc-client-id` is also set, or the issuer is
 not a loopback `http(s)://<host>[:<port>]`. Other `--oidc-*` flags and `--jwks-cache-file` are ignored.
 
 Extra public endpoints (main listener only, not mTLS):
