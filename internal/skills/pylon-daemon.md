@@ -59,7 +59,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--route-cert-dir` | | Directory of `<host>.crt` and `<host>.key` files, only for HTTPS and TLS `terminate` routes stored before routes had a `certificate` field. They can be updated without adding one as long as their host stays the same. A renewed pair is used from the next handshake, without a restart; open connections stay. Without a certificate those routes stay `pending`, and a first certificate is picked up at the next route change or restart. |
 | `--bundle-dir` | | Static bundles for routes, as `<project_id>/<app_id>/<digest>.tar`; empty refuses static bundle routes. Not used for `ticket` routes, which use `--combine-url`. |
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project and which roles people hold. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
-| `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive, and `usage:read` for usage telemetry. |
+| `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive, `usage:read` for usage telemetry, and global `directory:read` (`team: "*"`) for `class: agent` issuer policies (see Issuer policies). |
 | `--hive-ca-cert` | | CA bundle for Hive, added to the system roots. |
 | `--sharkfin-url`, `--flow-url` | | `https://` URLs of Sharkfin and Flow. Pylon asks them, and Hive, for usage ranges, only while an operator has usage telemetry on. Empty: reports leave those ranges out. |
 | `--sharkfin-cert`, `--sharkfin-key`, `--flow-cert`, `--flow-key` | | PEM client certificates and keys presented to them; required with the URL. Grant the identity `usage:read` for the whole fort in Sharkfin and Flow, and in Hive for `--hive-url`. |
@@ -225,6 +225,9 @@ issuers:
 - **Class `agent`**: Hive must list `<id>` as an agent with `AGENT_ACCESS_STATE_ACTIVE`. Everything else is refused: disabled,
   no state (an older Hive), not listed, or no answer from Hive for 15 minutes. Needs `--hive-url`; Pylon syncs
   `GET /v1/directory/principals` every 30s. An agent is never treated as a service instead.
+  The `--hive-cert` identity must have Hive's **global** `directory:read` capability (`team: "*"`). Without it, Hive (v0.134.0
+  and later) answers `200` with an empty list, so Pylon refuses **every** agent certificate with `403`, while the sync
+  succeeds and `hive_principals` stays `ok`.
 - **Classes `service` and `operator`**: `<id>` must be in `allowed_identities`. They don't depend on Hive, so give
   the people who repair the fort an `operator` identity from a CA of its own.
 - **Revocation list** (`crl_url`, `crl_file` or both, DER or PEM): a full RFC 5280 list signed by a certificate in `ca_file`. With both,
