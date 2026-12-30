@@ -163,15 +163,21 @@ func TestRedirectOrigin(t *testing.T) {
 }
 
 func TestCancelAndTimeout(t *testing.T) {
-	arrived := make(chan struct{}, 2)
-	f := serve(t, func(_ http.ResponseWriter, r *http.Request) {
+	arrived := make(chan struct{}, 2) // one for each request, so that no handler blocks on it
+	release := make(chan struct{})
+	f := serve(t, func(http.ResponseWriter, *http.Request) {
 		arrived <- struct{}{}
-		<-r.Context().Done()
+		<-release // not the request's context: returning on a cancel would answer 200
 	})
+	t.Cleanup(func() { close(release) }) // runs before the server's Close, which waits for the handlers
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	go func() {
-		<-arrived
-		cancel()
+		select {
+		case <-arrived:
+			cancel()
+		case <-ctx.Done():
+		}
 	}()
 	if _, err := f.Releases(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
@@ -182,6 +188,28 @@ func TestCancelAndTimeout(t *testing.T) {
 	f.client.Timeout = 100 * time.Millisecond
 	if _, err := f.Releases(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("slow server: %v", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestCancelledWithEmptyAnswer has the answer of a server that saw the cancel
+// first: a 200 without a body.
+func TestCancelledWithEmptyAnswer(t *testing.T) {
+	f, err := New("https://example.com/feed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+	})
+	if _, err := f.Releases(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want %v", err, context.Canceled)
 	}
 }
 
