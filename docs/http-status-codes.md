@@ -333,21 +333,23 @@ token is opaque: never send a WorkFort credential to the host of such a route.
 
 | Status | `RouteError` code | When creating, changing or enabling the route |
 |--------|-------------------|---------|
-| 422 | `invalid_route` | The route isn't an `https` listener with `open` access and a `service_endpoint` |
+| 422 | `invalid_route` | The route isn't an `http` listener, or an `https` listener that ends TLS, with `open` access and a `service_endpoint`. Never with `tls_mode` `passthrough` |
 | 403 | `open_access_denied` | The caller isn't a super admin |
 | 403 | `forbidden` | `public_url` is empty, so Pylon can't keep the route off its own host (not with `--local-auth`) |
 | 409 | `listener_conflict` | Another route uses the host, on any port or path, or it is the host of `public_url`, the issuer, a service or a ceremony origin, or is `app_domain` or above or below it. Also for another route that comes later |
-| 403 | `upstream_not_allowed` | The hop to the endpoint isn't protected: it needs an `https://` endpoint or `service_endpoint.protocol` `https`, with a certificate that Pylon can verify, or the address `127.0.0.1` or `::1`. Names such as `localhost` don't count as loopback |
 
 Later changes can't get around this:
 
-- A new address for the endpoint gets `403 upstream_not_allowed` if the hop would be
-  unprotected. For an endpoint of source `operator`, only a super admin can set one
+- For an endpoint of source `operator`, only a super admin can set a new address
   (`403 forbidden`).
-- If Nexus reports an unprotected address, the route answers `503` and forwards nothing
-  until the endpoint is protected again.
 - A service on the route's host gets `409`, and so does `public_url`. If `app_domain`
   moves there or `public_url` is emptied, the route becomes `failed` and isn't served.
+
+Plain HTTP is allowed, but others on the network can then read the header. Pylon logs a
+warning, each time it applies its routes, for every such route it serves on an `http` listener or
+with an `http://` hop to the endpoint. A hop to `127.0.0.1` or `::1` doesn't count; names such as
+`localhost` do, because Pylon doesn't know where they lead. To avoid it, use an `https`
+listener, and an `https://` endpoint or `service_endpoint.protocol` `https`.
 
 A request with more than one `Authorization` header gets `400` and never reaches the
 service.
@@ -403,7 +405,7 @@ certificate it accepts. They belong to the route, so moving the endpoint
 |--------|-------------------|---------|
 | 422 | `invalid_route` | `tls_ca_source` is unknown, or `INTERNAL` without a `tls_server_name` |
 | 422 | `invalid_route` | Either field is set, `SYSTEM` included, but Pylon doesn't open TLS to the service: `service_endpoint.protocol` must be `https` behind `http` and `https` listeners, and `tls` behind `tcp` and `tls` ones. Never with `tls_mode` `passthrough` |
-| 422 | `invalid_route` | `tls_server_name` isn't a lowercase host name with at least two labels, or is an IP address, or has a wildcard, underscore, port or trailing dot |
+| 422 | `invalid_route` | `tls_server_name` isn't a lowercase host name (a single label such as `ledger` is fine), or is an IP address, or has a wildcard, underscore, port or trailing dot |
 | 422 | `invalid_route` | `INTERNAL`, but Pylon runs without `--route-upstream-ca-cert` |
 | 403 | `forbidden` | The caller isn't an operator, and the stored or the new route has a `tls_server_name` or `INTERNAL`. Every update counts, also one that only renames or disables the route, and so does deleting it. A caller who may not see the route gets `404` |
 | 403 | `open_access_denied` | The caller isn't a super admin, and the stored or the new route also has `open` access |

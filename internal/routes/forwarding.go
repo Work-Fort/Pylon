@@ -3,14 +3,12 @@ package routes
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/ceremony"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -19,8 +17,7 @@ import (
 // A route with Access.forward_authorization passes the Authorization header on
 // to an app that signs its callers in itself. To Pylon the token is opaque, so
 // it keeps such a route on a host of its own, away from every host that clients
-// send WorkFort credentials to, and never sends the header in plain text to
-// another computer.
+// send WorkFort credentials to. Plain http is allowed, with a warning in the log.
 
 const forwardField = "route.access.forward_authorization"
 
@@ -40,33 +37,14 @@ func validateForwarding(r *pylonv1.Route) *Error {
 		return nil
 	}
 	switch {
-	case p != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS || !terminates(r.GetListener()):
-		return invalid(forwardField, "Only an https listener can forward the Authorization header.")
+	case !isHTTP(p) || r.GetListener().GetTlsMode() == pylonv1.TlsMode_TLS_MODE_PASSTHROUGH:
+		return invalid(forwardField, "Only an http listener, or an https listener that ends tls, can forward the Authorization header.")
 	case r.GetAccess().GetMode() != pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN:
 		return invalid(forwardField, "Only a route with open access can forward the Authorization header.")
 	case r.GetUpstream().GetServiceEndpoint() == nil:
 		return invalid(forwardField, "Only a route to a service endpoint can forward the Authorization header.")
 	}
 	return nil
-}
-
-// checkForwarding refuses a route that forwards the Authorization header from a
-// host that isn't the app's own, or over an unprotected hop.
-func (g *Registry) checkForwarding(ctx context.Context, r *pylonv1.Route) error {
-	if !forwardsAuthorization(r) {
-		return nil
-	}
-	if err := g.checkAppHost(ctx, r); err != nil {
-		return err
-	}
-	e, err := g.store.GetEndpoint(ctx, r.GetUpstream().GetServiceEndpoint().GetEndpointId())
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil // takes no traffic
-	}
-	if err != nil {
-		return err
-	}
-	return checkHop(r, e)
 }
 
 // checkAppHost refuses, also for super admins, a route that forwards the
@@ -97,45 +75,25 @@ func (g *Registry) checkAppHost(ctx context.Context, r *pylonv1.Route) error {
 	return nil
 }
 
-var errUnprotectedHop = &Error{Code: CodeUpstreamNotAllowed, Field: "route.upstream.service_endpoint.endpoint_id",
-	Message: "A route that forwards the Authorization header needs an endpoint with https, or one at 127.0.0.1 or ::1."}
-
-// checkHop returns errUnprotectedHop if r would forward the Authorization header
-// to e, unless Pylon checks the certificate of the service or reaches it over
-// loopback. Names don't count as loopback, because Pylon doesn't know where they
-// lead. An endpoint without an address gets no traffic, so it passes.
-func checkHop(r *pylonv1.Route, e domain.Endpoint) error {
-	if !forwardsAuthorization(r) || e.Address() == "" {
-		return nil
+// warnPlaintext logs a warning if t forwards the Authorization header over plain
+// http: from the client, or to a service on another computer. Names don't count
+// as loopback, because Pylon doesn't know where they lead.
+func warnPlaintext(t target) {
+	if !forwardsAuthorization(t.route) {
+		return
 	}
-	u, err := url.Parse(e.URL)
-	if err != nil {
-		return fmt.Errorf("endpoint %s: %w", e.ID, err)
+	listener := t.route.GetListener().GetProtocol() == pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTP
+	upstream := false
+	if t.endpoint != nil {
+		h := t.endpoint.Hostname()
+		upstream = proxyURL(t).Scheme == "http" && h != "127.0.0.1" && h != "::1"
 	}
-	if h := u.Hostname(); proxyURL(target{route: r, endpoint: u}).Scheme == "https" || h == "127.0.0.1" || h == "::1" {
-		return nil
+	if !listener && !upstream {
+		return
 	}
-	return errUnprotectedHop
-}
-
-// checkEndpointHops refuses an address of e that a route which forwards the
-// Authorization header to e can't use. The caller holds mu.
-func (g *Registry) checkEndpointHops(ctx context.Context, e domain.Endpoint) error {
-	all, err := g.all(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range all {
-		if r.GetUpstream().GetServiceEndpoint().GetEndpointId() != e.ID {
-			continue
-		}
-		if err := checkHop(r, e); errors.Is(err, errUnprotectedHop) {
-			return &Error{Code: errUnprotectedHop.Code, Message: errUnprotectedHop.Message, Field: "endpoint.address"}
-		} else if err != nil {
-			return err
-		}
-	}
-	return nil
+	log.Warn("route forwards the Authorization header over plaintext HTTP, where others on the network can read it",
+		"route", t.route.GetId(), "endpoint", t.route.GetUpstream().GetServiceEndpoint().GetEndpointId(),
+		"plaintext_listener", listener, "plaintext_upstream", upstream)
 }
 
 // CheckServiceHosts returns domain.ErrAppHost if one of urls, of which some may

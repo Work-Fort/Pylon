@@ -177,10 +177,11 @@ answer as `expected_destination_revision`, also if the feature is on already:
 Two fields of `/v1/routes`, both off by default, for an app that signs its callers in itself:
 
 - `access.forward_authorization`: passes the client's `Authorization` header on. Only a `super_admin` can set it, and only
-  on an HTTPS route with `open` access to a `service_endpoint`. The route needs a host that nothing else uses: no other
-  route, service, sign-in provider or ceremony origin, not Pylon's own, and not related to `app_domain`. The endpoint must
-  use `https` with a certificate that Pylon can verify, or be at `127.0.0.1` or `::1`. Only a `super_admin` can then move an
-  endpoint of source `operator`. If Nexus moves its endpoint to an unprotected address, the route answers `503`.
+  on an HTTP or HTTPS route (never `passthrough`) with `open` access to a `service_endpoint`. The route needs a host that
+  nothing else uses: no other route, service, sign-in provider or ceremony origin, not Pylon's own, and not related to
+  `app_domain`. Only a `super_admin` can then move an endpoint of source `operator`. On an HTTP listener, or with a plain
+  `http://` endpoint other than `127.0.0.1` or `::1`, others on the network can read the header: Pylon serves the route and
+  logs a warning.
 - `upstream.service_endpoint.preserve_host`: sends the route's own host (and a port other than the default) as `Host` and
   `X-Forwarded-Host`, on HTTP and HTTPS routes. Whoever may change the route may set it.
 
@@ -200,8 +201,8 @@ Two fields of `upstream.service_endpoint` in `/v1/routes` say which certificate 
 an explicit `protocol`: `ROUTE_PROTOCOL_HTTPS` behind HTTP and HTTPS routes, `ROUTE_PROTOCOL_TLS` behind TCP and TLS
 routes, and never `passthrough` (`422` otherwise).
 
-- `tls_server_name`: the name the certificate must have, such as `ledger-7f3a.upstream.example`. Use one that only this
-  installation of the service has.
+- `tls_server_name`: the name the certificate must have, such as `ledger-7f3a.upstream.example`, or a single label such as
+  `ledger` or `localhost`. Use one that only this installation of the service has.
 - `tls_ca_source`: `UPSTREAM_CA_SOURCE_INTERNAL` trusts only the CAs in `--route-upstream-ca-cert`, and needs a
   `tls_server_name`. The certificate must have that exact DNS name, not a wildcard.
 

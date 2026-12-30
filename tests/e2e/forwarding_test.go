@@ -45,10 +45,8 @@ func TestRoutes_ForwardAuthorizationAndPreserveHost(t *testing.T) {
 	f := newFort(t)
 	f.run(t, nil, func(s session) {
 		setPublicURL(t, s.d, "https://pylon.test")
-		for id, url := range map[string]string{"ep_app": app.URL, "ep_far": "http://192.0.2.1:80"} {
-			call(t, http.DefaultClient, s.token, "POST", "http://"+s.d.Addr()+"/api/admin/endpoints",
-				`{"id":"`+id+`","project_id":"prj","url":"`+url+`"}`, http.StatusCreated)
-		}
+		call(t, http.DefaultClient, s.token, "POST", "http://"+s.d.Addr()+"/api/admin/endpoints",
+			`{"id":"ep_app","project_id":"prj","url":"`+app.URL+`"}`, http.StatusCreated)
 	})
 	// A route from before certificates were issued uses --route-cert-dir, so this
 	// needs no CA server.
@@ -100,9 +98,8 @@ func TestRoutes_ForwardAuthorizationAndPreserveHost(t *testing.T) {
 			name, route, code string
 			status            int
 		}{
-			{"plain http", route("HTTP", "ep_app", forward), "invalid_route", http.StatusUnprocessableEntity},
 			{"authenticated", route("HTTPS", "ep_app", `"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED","forward_authorization":true`), "invalid_route", http.StatusUnprocessableEntity},
-			{"unprotected hop", route("HTTPS", "ep_far", forward), "upstream_not_allowed", http.StatusForbidden},
+			{"passthrough", strings.Replace(route("HTTPS", "ep_app", forward), `"listener":{`, `"listener":{"tls_mode":"TLS_MODE_PASSTHROUGH",`, 1), "invalid_route", http.StatusUnprocessableEntity},
 		} {
 			out := call(t, http.DefaultClient, s.token, "PATCH", api+"/rte_app", `{"base_revision":"1","route":`+tc.route+`}`, tc.status)
 			if code := routeCode(t, out); code != tc.code {
