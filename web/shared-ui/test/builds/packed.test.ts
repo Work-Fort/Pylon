@@ -36,9 +36,9 @@ describe('its dependencies', () => {
     expect(Object.keys(pkg.peerDependencies).sort()).toEqual(['@solidjs/web', '@voidable/theme', '@voidable/ui', 'lit', 'solid-js']);
     expect(code).not.toMatch(/customElements\s*\.\s*define/);
   });
-  it('accepts every 0.x of Voidable from 0.73.0', () => {
+  it('accepts every 0.x of Voidable from 0.79.0', () => {
     // A caret would stop at the next 0.x minor version.
-    expect(pkg.peerDependencies).toMatchObject({ '@voidable/theme': '>=0.73.0 <1.0.0', '@voidable/ui': '>=0.73.0 <1.0.0' });
+    expect(pkg.peerDependencies).toMatchObject({ '@voidable/theme': '>=0.79.0 <1.0.0', '@voidable/ui': '>=0.79.0 <1.0.0' });
   });
   it('is only found by its public name', () => {
     expect(Object.keys(pkg.exports)).toEqual(['./access']);

@@ -167,8 +167,9 @@ export const HolderPicker: Component<{ world: World; label: string; value: strin
       when={props.value}
       fallback={
         <div class="holder-picker">
-          <void-field label={props.label} helper={helper()}>
+          <void-field label={props.label}>
             <void-input type="search" ref={voidOn('void-input', 'void-input', (e) => setQuery(e.detail.value))} />
+            <Show when={helper()}><void-field-helper>{helper()}</void-field-helper></Show>
           </void-field>
           <Show when={found().length}>
             <void-list aria-label={`Matches for ${query()}`}>
@@ -232,7 +233,7 @@ export const WhereFields: Component<{
         <div class="pair">
           <For each={props.service.scopeKeys}>
             {(k) => (
-              <void-field label={k.label || k.key} helper={k.valueSyntax === 'glob' ? undefined : k.description}>
+              <void-field label={k.label || k.key}>
                 <void-combobox
                   allow-custom placeholder={!props.off && !usable(k.key) ? 'Doesn’t apply here' : 'Everything'}
                   prop:value={props.value[k.key] ?? ''} prop:disabled={!usable(k.key)}
@@ -245,6 +246,7 @@ export const WhereFields: Component<{
                     <For each={suggestions(k.examples, k.key)}>{(v) => <void-option value={v}>{v}</void-option>}</For>
                   </void-combobox-content>
                 </void-combobox>
+                <Show when={k.valueSyntax !== 'glob' && k.description}><void-field-helper>{k.description}</void-field-helper></Show>
               </void-field>
             )}
           </For>
