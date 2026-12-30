@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,12 @@ const (
 
 // Config configures the OIDC JWKS bearer token validator.
 type Config struct {
-	IssuerURL       string
+	IssuerURL string
+	// JWKSURL is where to fetch the JWKS. If empty, the discovery document of
+	// the issuer says where; if set, that document is never read.
+	JWKSURL string
+	// ClientID is accepted as an audience, like each of Audiences. At least
+	// one of them must be set.
 	ClientID        string
 	Audiences       []string
 	CACertPath      string
@@ -44,6 +50,7 @@ type Config struct {
 // Validator verifies OIDC JWT bearer tokens using the issuer's JWKS.
 type Validator struct {
 	issuerURL        string
+	jwksURL          string // empty: ask the issuer
 	allowedAudiences map[string]struct{}
 	jwksCacheFile    string
 	client           *http.Client
@@ -61,8 +68,20 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 	if strings.TrimSpace(cfg.IssuerURL) == "" {
 		return nil, fmt.Errorf("oidc issuer URL is required")
 	}
-	if strings.TrimSpace(cfg.ClientID) == "" {
-		return nil, fmt.Errorf("oidc client ID is required")
+	jwksURL := strings.TrimSpace(cfg.JWKSURL)
+	if jwksURL != "" {
+		if err := checkJWKSURL(jwksURL); err != nil {
+			return nil, err
+		}
+	}
+	audiences := map[string]struct{}{}
+	for _, aud := range append([]string{cfg.ClientID}, cfg.Audiences...) {
+		if trimmed := strings.TrimSpace(aud); trimmed != "" {
+			audiences[trimmed] = struct{}{}
+		}
+	}
+	if len(audiences) == 0 {
+		return nil, errors.New("at least one OIDC audience (--oidc-client-id or --oidc-audiences) is required")
 	}
 
 	timeout := cfg.HTTPTimeout
@@ -79,18 +98,9 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 		return nil, fmt.Errorf("configure oidc HTTP client: %w", err)
 	}
 
-	audiences := map[string]struct{}{
-		cfg.ClientID: {},
-	}
-	for _, aud := range cfg.Audiences {
-		trimmed := strings.TrimSpace(aud)
-		if trimmed != "" {
-			audiences[trimmed] = struct{}{}
-		}
-	}
-
 	v := &Validator{
 		issuerURL:        cfg.IssuerURL,
+		jwksURL:          jwksURL,
 		allowedAudiences: audiences,
 		jwksCacheFile:    cfg.JWKSCacheFile,
 		client:           httpClient,
@@ -109,6 +119,17 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 	go v.refreshLoop(ctx, refreshInterval)
 
 	return v, nil
+}
+
+func checkJWKSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid OIDC JWKS URL (--oidc-jwks-url): %w", err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("invalid OIDC JWKS URL (--oidc-jwks-url) %q: must be http(s)://<host>[:<port>]/<path>", u.Redacted())
+	}
+	return nil
 }
 
 // Validate verifies the signature, expiration, issuer, subject, and audience
@@ -265,23 +286,15 @@ func (v *Validator) refresh(ctx context.Context) error {
 	v.refreshMu.Lock()
 	defer v.refreshMu.Unlock()
 
-	discoveryURL := strings.TrimRight(v.issuerURL, "/") + "/.well-known/openid-configuration"
-	discBytes, err := v.fetchBytes(ctx, discoveryURL)
-	if err != nil {
-		return fmt.Errorf("fetch oidc discovery: %w", err)
+	jwksURL := v.jwksURL
+	if jwksURL == "" {
+		var err error
+		if jwksURL, err = v.discoverJWKSURL(ctx); err != nil {
+			return err
+		}
 	}
 
-	var doc struct {
-		JWKSURI string `json:"jwks_uri"`
-	}
-	if err := json.Unmarshal(discBytes, &doc); err != nil {
-		return fmt.Errorf("decode oidc discovery: %w", err)
-	}
-	if strings.TrimSpace(doc.JWKSURI) == "" {
-		return fmt.Errorf("oidc discovery missing jwks_uri")
-	}
-
-	jwksBytes, err := v.fetchBytes(ctx, doc.JWKSURI)
+	jwksBytes, err := v.fetchBytes(ctx, jwksURL)
 	if err != nil {
 		return fmt.Errorf("fetch JWKS: %w", err)
 	}
@@ -302,6 +315,26 @@ func (v *Validator) refresh(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// discoverJWKSURL reads the JWKS URL from the issuer's discovery document.
+func (v *Validator) discoverJWKSURL(ctx context.Context) (string, error) {
+	discoveryURL := strings.TrimRight(v.issuerURL, "/") + "/.well-known/openid-configuration"
+	discBytes, err := v.fetchBytes(ctx, discoveryURL)
+	if err != nil {
+		return "", fmt.Errorf("fetch oidc discovery: %w", err)
+	}
+
+	var doc struct {
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := json.Unmarshal(discBytes, &doc); err != nil {
+		return "", fmt.Errorf("decode oidc discovery: %w", err)
+	}
+	if strings.TrimSpace(doc.JWKSURI) == "" {
+		return "", fmt.Errorf("oidc discovery missing jwks_uri")
+	}
+	return doc.JWKSURI, nil
 }
 
 func (v *Validator) fetchBytes(ctx context.Context, url string) ([]byte, error) {

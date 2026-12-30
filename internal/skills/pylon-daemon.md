@@ -24,9 +24,10 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--fort-name` | | Deprecated one-time import of the `fort_name` setting (see section 3). |
 | `--public-url` | | First value of the `public_url` setting, an `https` origin such as `https://fort.example.com` (seed only). |
 | `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
-| `--oidc-client-id` | | Public client ID advertised to Scope; required unless `--local-auth`. |
-| `--oidc-audiences` | | Extra accepted JWT audiences (CSV). |
-| `--oidc-scopes` | `openid,profile,email,groups` | Scopes advertised in discovery. |
+| `--oidc-jwks-url` | | `http(s)://` URL to fetch the JWKS from directly (`PYLON_OIDC_JWKS_URL`). Pylon then never reads `/.well-known/openid-configuration` of the issuer, not even when this URL fails. Never published. Empty: found through the issuer's OIDC discovery. |
+| `--oidc-client-id` | | Public client ID advertised to Scope, also an accepted JWT audience. Required unless `--oidc-audiences` (see below) or `--local-auth` is set. |
+| `--oidc-audiences` | | Accepted JWT audiences (CSV), in addition to `--oidc-client-id` if that is set. |
+| `--oidc-scopes` | `openid,profile,email,groups` | Scopes advertised in discovery; not without `--oidc-client-id`. |
 | `--oidc-ca-cert` | | PEM CA bundle for OIDC discovery/JWKS. |
 | `--probe-ca-cert` | `--oidc-ca-cert` | PEM CA bundle for HTTPS service probes. |
 | `--jwks-cache-file` | | Persist fetched JWKS across issuer outages. |
@@ -74,7 +75,12 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--combine-cert`, `--combine-key` | | PEM client certificate and key presented to Combine (read for every new connection); required with `--combine-url`. Grant the identity `bundle:read` and `bundle:act-for-user` in Combine. |
 | `--combine-ca-cert` | | CA bundle for Combine, added to the system roots. |
 
-`--local-auth` cannot be combined with `--oidc-issuer`, `--oidc-client-id` or `--database-url`. Durations must be positive Go durations.
+`--local-auth` cannot be combined with `--oidc-issuer`, `--oidc-jwks-url`, `--oidc-client-id` or `--database-url`. Durations must be positive Go durations.
+
+Validation-only mode: with `--oidc-audiences` and without `--oidc-client-id`, Pylon checks tokens as always (signature,
+`exp`, `iss` equal to `--oidc-issuer`, `sub`, and `aud` in `--oidc-audiences`), but `GET /api/discovery` has an empty
+`client_id` and no scopes, so clients offer no OIDC sign-in. Use it with `--oidc-jwks-url` for an issuer that only
+publishes its keys.
 
 ## 3. Seeding and the database
 
@@ -345,6 +351,9 @@ registration ID. `issuer` is the `name` of the issuer policy, else `issuers[<ind
 ```sh
 pylon daemon --oidc-issuer https://idp.example.com/realms/fort --oidc-client-id workfort-app \
   --bind 0.0.0.0 --db /data/pylon.db --bootstrap-admin group:fort-admins --metrics-addr 127.0.0.1:9464
+# Only validate tokens of an issuer without OIDC discovery:
+pylon daemon --oidc-issuer https://passport.example.com --oidc-jwks-url https://passport.example.com/v1/jwks \
+  --oidc-audiences https://fort.example.com --db /data/pylon.db
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 ```
 

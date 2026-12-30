@@ -119,6 +119,7 @@ var defaults = map[string]any{
 	"fort-name":                 "",
 	"public-url":                "",
 	"oidc-issuer":               "",
+	"oidc-jwks-url":             "",
 	"oidc-client-id":            "",
 	"oidc-audiences":            "",
 	"oidc-scopes":               "openid,profile,email,groups",

@@ -30,8 +30,17 @@ sign in before it has a token:
 |---|---|
 | `fort` | Display name of the fort (live `fort_name` setting); omitted when empty. |
 | `oidc.issuer_url` | OIDC issuer (`--oidc-issuer`, or Pylon itself with `--local-auth`). |
-| `oidc.client_id` | Public client ID (`--oidc-client-id`; `workfort-app` with `--local-auth`). |
-| `oidc.scopes` | Scopes to request (`--oidc-scopes`; `openid`, `profile`, `offline_access` with `--local-auth`). |
+| `oidc.client_id` | Public client ID (`--oidc-client-id`; `workfort-app` with `--local-auth`). Empty: the fort offers no OIDC sign-in. |
+| `oidc.scopes` | Scopes to request (`--oidc-scopes`; `openid`, `profile`, `offline_access` with `--local-auth`). `[]` without a client ID. |
+
+A daemon with `--oidc-audiences` but no `--oidc-client-id` only validates tokens. `oidc` is still there, but offers no
+sign-in; get a token from the issuer in another way:
+
+```json
+{"oidc": {"issuer_url": "https://passport.example.com", "client_id": "", "scopes": []}}
+```
+
+The accepted audiences and the JWKS URL (`--oidc-jwks-url`) are never published.
 
 On the mTLS listener this route also needs a client certificate (only `/v1/health` is exempt there).
 

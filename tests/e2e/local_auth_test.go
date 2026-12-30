@@ -263,6 +263,7 @@ func TestLocalAuth_RefusesToStart(t *testing.T) {
 		"not initialized": {db: fresh, want: "local-init"},
 		"issuer flag":     {db: good, args: []string{"--oidc-issuer", "http://127.0.0.1:1"}, want: "cannot be combined"},
 		"client ID flag":  {db: good, args: []string{"--oidc-client-id", "x"}, want: "cannot be combined"},
+		"JWKS URL flag":   {db: good, args: []string{"--oidc-jwks-url", "http://127.0.0.1:1/jwks"}, want: "cannot be combined"},
 		"issuer variable": {db: good, env: "PYLON_OIDC_ISSUER=http://127.0.0.1:1", want: "cannot be combined"},
 	} {
 		t.Run(name, func(t *testing.T) {
