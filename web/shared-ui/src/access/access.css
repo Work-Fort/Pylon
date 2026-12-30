@@ -18,6 +18,10 @@
 :is(.access, .access-dialog) .strong { font-weight: 600; }
 :is(.access, .access-dialog) .stack { display: flex; flex-direction: column; gap: var(--void-space-4); }
 :is(.access, .access-dialog) .stack > * { min-inline-size: 0; }
+/* The stack's own gap is enough. */
+:is(.access, .access-dialog) .stack > :is(h2, h3) { margin-block-end: 0; }
+/* At least 24px, the smallest target that is easy to touch. */
+:is(.access, .access-dialog) void-segmented-control-item { min-block-size: 24px; }
 /* What someone may use, and where, is never cut off: both lines wrap. */
 :is(.access, .access-dialog) void-identity > void-row-text > * { white-space: normal; overflow-wrap: anywhere; }
 :is(.access, .access-dialog) .between { display: flex; align-items: center; justify-content: space-between; gap: var(--void-space-3); }
@@ -44,7 +48,6 @@
 :is(.access, .access-dialog) .history { display: grid; grid-template-columns: 20rem minmax(0, 1fr); gap: var(--void-space-8); align-items: start; }
 :is(.access, .access-dialog) .bundle-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--void-space-8); }
 
-:is(.access, .access-dialog) .people h3 { margin-block-end: var(--void-space-2); }
 /* What the counts of a tree are, right above them. */
 :is(.access, .access-dialog) .count-heading { padding: 0 var(--void-space-1) var(--void-space-1); text-align: end; }
 /* For screen readers only. */
@@ -88,5 +91,7 @@
   :is(.access, .access-dialog) .people, :is(.access, .access-dialog) .history, :is(.access, .access-dialog) .question, :is(.access, .access-dialog) .pair { grid-template-columns: minmax(0, 1fr); }
   :is(.access, .access-dialog) .people:not([data-inside], .results) .people-detail, :is(.access, .access-dialog) .people[data-inside] .people-list { display: none; }
   :is(.access, .access-dialog) .people-back { display: block; }
-  :is(.access, .access-dialog) .change-bar { padding-inline: var(--void-space-4); }
+  /* The count goes above the buttons, which stay on one line. */
+  :is(.access, .access-dialog) .change-bar { flex-wrap: wrap; gap: var(--void-space-2) var(--void-space-3); padding-inline: var(--void-space-4); }
+  :is(.access, .access-dialog) .change-bar void-actions { flex-wrap: nowrap; margin-inline-start: auto; }
 }

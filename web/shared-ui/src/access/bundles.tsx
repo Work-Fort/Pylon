@@ -207,8 +207,9 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
                 label={`Search ${number(world()!.holders.length)} teams, people and agents`}
                 onInput={(q) => { setWho(q); pages.go(1); }}
               />
-              <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
             </div>
+            {/* On its own line: next to the search, the line would have five controls. */}
+            <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
             <Show when={list().length} fallback={<p class="quiet">{who().trim() ? 'No name matches.' : 'Nobody of this kind has it.'}</p>}>
               <void-rows>
                 <For each={pages.items()}>
