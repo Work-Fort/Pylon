@@ -759,6 +759,7 @@ type originWriter struct {
 	http.ResponseWriter
 	policy string
 	cache  string // Cache-Control, no-store when empty
+	opener string // Cross-Origin-Opener-Policy, left alone when empty
 	wrote  bool
 }
 
@@ -780,6 +781,9 @@ func (w *originWriter) WriteHeader(status int) {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", cmp.Or(w.cache, "no-store"))
+		if w.opener != "" {
+			h.Set("Cross-Origin-Opener-Policy", w.opener)
+		}
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

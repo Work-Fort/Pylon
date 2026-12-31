@@ -114,7 +114,7 @@ func (p *Previews) serveOrigin(rw http.ResponseWriter, r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	w := &originWriter{ResponseWriter: rw, policy: previewLaunchPolicy("'none'"), cache: privateNoStore}
+	w := &originWriter{ResponseWriter: rw, policy: previewLaunchPolicy("'none'"), cache: privateNoStore, opener: "same-origin"}
 	switch {
 	case !cleanPath(r):
 		http.NotFound(w, r)
@@ -130,15 +130,31 @@ func (p *Previews) serveOrigin(rw http.ResponseWriter, r *http.Request) bool {
 }
 
 // fromPreview reports whether a request comes from a page of the preview itself
-// or opens one in a frame. All previews share the browser's cookies for the page
-// that shows them, so another preview could otherwise read this one. Browsers
-// that don't say where a request comes from pass.
+// or the user, or opens the preview in a frame or, at its launch page, in a tab.
+// Another site can't open the content in a tab: that needs the launch page. All
+// previews are one site and share the browser's cookies for the page that shows
+// them, so another preview, which is same-site, could otherwise read or open this
+// one. Browsers that don't say where a request comes from pass.
 func fromPreview(r *http.Request) bool {
-	if r.Header.Get("Sec-Fetch-Mode") == "navigate" {
-		return r.Header.Get("Sec-Fetch-Dest") == "iframe"
+	// A repeated header matches none of the values.
+	fetch := func(name string) string { return strings.Join(r.Header.Values("Sec-Fetch-"+name), ",") }
+	navigate, dest := fetch("Mode") == "navigate", fetch("Dest")
+	if navigate && dest != "iframe" && dest != "document" {
+		return false
 	}
-	site := r.Header.Values("Sec-Fetch-Site")
-	return len(site) == 0 || (len(site) == 1 && (site[0] == "same-origin" || site[0] == "none"))
+	switch fetch("Site") {
+	case "", "same-origin", "none":
+		return true
+	case "cross-site":
+		return navigate && (dest == "iframe" || atPreviewLaunch(r))
+	}
+	return false
+}
+
+// atPreviewLaunch reports whether r is for previewPrefix or what is below it.
+func atPreviewLaunch(r *http.Request) bool {
+	at := path.Clean(r.URL.Path)
+	return at+"/" == previewPrefix || strings.HasPrefix(at, previewPrefix)
 }
 
 // serveHost answers a request for the host of the preview id through w, which
@@ -153,7 +169,7 @@ func (p *Previews) serveHost(w http.ResponseWriter, origin *originWriter, r *htt
 		return
 	}
 	origin.policy = previewLaunchPolicy(s.ParentOrigin)
-	if at := path.Clean(r.URL.Path); at+"/" == previewPrefix || strings.HasPrefix(at, previewPrefix) {
+	if atPreviewLaunch(r) {
 		p.serveLaunch(w, r, s)
 		return
 	}
@@ -354,12 +370,13 @@ func writePreviewUnreachable(w http.ResponseWriter) {
 }
 
 // dropOriginHeaders removes the headers with which a target would act on the
-// origin that serves it, which is Pylon's to decide about: who may frame or read
-// it, and its cookies, storage and reports.
+// origin that serves it, which is Pylon's to decide about: who may frame, open or
+// read it, and its cookies, storage and reports.
 func dropOriginHeaders(h http.Header) {
 	for name := range h {
 		switch n := strings.ToLower(name); {
 		case strings.HasPrefix(n, "access-control-"), strings.HasPrefix(n, "content-security-policy"),
+			strings.HasPrefix(n, "cross-origin-opener-policy"),
 			n == "set-cookie", n == "set-cookie2", n == "clear-site-data", n == "strict-transport-security",
 			n == "service-worker-allowed", n == "x-frame-options", n == "alt-svc", n == "nel", n == "report-to",
 			n == "reporting-endpoints":

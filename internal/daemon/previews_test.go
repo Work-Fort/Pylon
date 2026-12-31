@@ -79,6 +79,10 @@ func newDesignServer(t *testing.T) *designServer {
 			w.Header().Set("Content-Security-Policy", "frame-ancestors *")
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Cross-Origin-Opener-Policy", "unsafe-none")
+			if r.URL.Path == "/early" {
+				w.WriteHeader(http.StatusEarlyHints)
+			}
 			if r.URL.Path == "/stream" {
 				w.WriteHeader(http.StatusOK)
 				w.(http.Flusher).Flush()
@@ -475,7 +479,9 @@ func TestCopiedPreviewOriginCannotReadOrUpgrade(t *testing.T) {
 	refused("with the cookie of another preview", 401, "Cookie", cb)
 	refused("with two cookies", 400, "Cookie", ca+"; "+cb)
 	refused("caused by another preview", 403, "Cookie", ca, "Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "cors")
-	refused("in a tab", 403, "Cookie", ca, "Sec-Fetch-Site", "none", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document")
+	refused("caused by another site", 403, "Cookie", ca, "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "cors")
+	refused("in a tab by another preview", 403, "Cookie", ca, "Sec-Fetch-Site", "same-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document")
+	refused("in a tab by another site", 403, "Cookie", ca, "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document")
 	refused("for a service worker", 403, "Cookie", ca, "Service-Worker", "script")
 	if _, status := f.dial(a.host, "/hmr", "Cookie", ca, "Origin", b.GetOrigin()); status != 403 {
 		t.Errorf("upgrade from another origin: status %d", status)
@@ -591,7 +597,6 @@ func TestPreviewRejectsUnrelatedFrameAncestors(t *testing.T) {
 	if !strings.Contains(page.body, `data-parent-origin="`+previewShell+`"`) {
 		t.Error("the launch page doesn't know who may hear from it")
 	}
-	f.want("launch page in a tab", f.at(p.host, "GET", previewLaunch, "", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"), 403, "invalid_request")
 	script := f.at(p.host, "GET", previewLaunch+"launch.js", "")
 	if !strings.Contains(script.body, "cookie_dropped") || !strings.Contains(script.body, "postMessage") {
 		t.Error("the launch page can't report a dropped cookie")
@@ -612,6 +617,74 @@ func TestPreviewRejectsUnrelatedFrameAncestors(t *testing.T) {
 	}
 	if csp := content.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self' wss://"+p.host+";") {
 		t.Errorf("content policy %q", csp)
+	}
+}
+
+// When the browser drops the cookie in a frame, the shell opens the launch page in
+// a tab of its own. Other previews and other sites can't open the content.
+func TestPreviewNavigation(t *testing.T) {
+	f := newPreviewFixture(t, previewOptions{domain: "apps.example"})
+	p := f.preview("ann", f.target(), previewShell)
+	cookie := f.open(p)
+	const launch, content = previewLaunch, "/"
+	for _, tc := range []struct {
+		path, dest, site string // no site: the browser doesn't say
+		status           int
+	}{
+		{launch, "document", "", 200},
+		{launch, "document", "none", 200},
+		{launch, "document", "same-origin", 200},
+		{launch, "document", "cross-site", 200},
+		{launch, "document", "same-site", 403},
+		{launch, "iframe", "cross-site", 200},
+		{launch, "iframe", "same-site", 403},
+		{launch, "object", "cross-site", 403},
+		{launch, "embed", "none", 403},
+		{content, "document", "", 200},
+		{content, "document", "none", 200},
+		{content, "document", "same-origin", 200},
+		{content, "document", "cross-site", 403},
+		{content, "document", "same-site", 403},
+		{content, "document", "other", 403},
+		{"/early", "document", "same-origin", 200},
+		{launch + "../../x", "document", "cross-site", 404},
+		{content, "iframe", "", 200},
+		{content, "iframe", "none", 200},
+		{content, "iframe", "same-origin", 200},
+		{content, "iframe", "cross-site", 200},
+		{content, "iframe", "same-site", 403},
+		{content, "object", "same-origin", 403},
+		{content, "embed", "same-origin", 403},
+		{content, "frame", "same-origin", 403},
+		{content, "", "same-origin", 403},
+	} {
+		t.Run(fmt.Sprintf("%s %s %s", tc.path, tc.dest, tc.site), func(t *testing.T) {
+			headers := []string{"Cookie", cookie, "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", tc.dest}
+			if tc.site != "" {
+				headers = append(headers, "Sec-Fetch-Site", tc.site)
+			}
+			before := len(f.design.requests())
+			r := f.at(p.host, "GET", tc.path, "", headers...)
+			if r.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d (%s)", r.StatusCode, tc.status, r.body)
+			}
+			if got := r.Header.Values("Cross-Origin-Opener-Policy"); !slices.Equal(got, []string{"same-origin"}) {
+				t.Errorf("Cross-Origin-Opener-Policy %q", got)
+			}
+			if tc.status != 200 {
+				if len(f.design.requests()) != before {
+					t.Error("a refused request reached the target")
+				}
+				return
+			}
+			if csp := r.Header.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "; frame-ancestors "+previewShell) {
+				t.Errorf("policy %q", csp)
+			}
+		})
+	}
+	for _, site := range [][2]string{{"none", "same-site"}, {"same-origin", "cross-site"}} {
+		f.want("two sites", f.at(p.host, "GET", content, "", "Cookie", cookie, "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document",
+			"Sec-Fetch-Site", site[0], "Sec-Fetch-Site", site[1]), 403, "invalid_request")
 	}
 }
 

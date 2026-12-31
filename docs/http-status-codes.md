@@ -641,8 +641,14 @@ or `403` `ticket_invalid` for a ticket that is used, expired or of another previ
 preview's cookie back and `401` otherwise. If the launch page can't open the preview, it
 sends its parent the message `{"type": "workfort.preview.failed", "code": "..."}`, with the
 code of the refusal, `cookie_dropped` or `unreachable`. Every other request needs the
-cookie (`401` `session_expired`), and must come from the preview itself or open it in a
-frame (`403` `invalid_request`).
+cookie (`401` `session_expired`).
+
+A browser may open the launch page in a frame or, for example after `cookie_dropped`, in a
+tab of its own with a new `launch_url`. The preview's other pages open in a frame, or in a
+tab from the preview itself or by the user, such as on a reload. Everything else gets `403`
+`invalid_request`: requests and navigation from another preview, links from another site to
+those other pages, and `object` and `embed`. Every answer has
+`Cross-Origin-Opener-Policy: same-origin`, so a tab has no `window.opener`.
 
 ## Pylon health
 
