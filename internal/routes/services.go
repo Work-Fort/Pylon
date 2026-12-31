@@ -17,8 +17,8 @@ import (
 )
 
 // Clients send users' tokens to the addresses in the service catalog. Whoever
-// decides where a route on such an address leads could collect them, so only a
-// super admin may, as for the addresses themselves. The same goes for the
+// decides where a route on such an address leads could collect them, so only an
+// operator may, as for the addresses themselves. The same goes for the
 // addresses of the sign-in provider and of Pylon itself.
 
 // serviceAddress is where a service of the catalog, the sign-in provider or
@@ -131,18 +131,18 @@ func onService(binds Binds, r *pylonv1.Route, services []serviceAddress) bool {
 	})
 }
 
-// checkService refuses to let anyone but a super admin add or enable a route
+// checkService refuses to let anyone but an operator add or enable a route
 // on the address of a service, or change its listener or upstream. While
 // Pylon doesn't know its own address, any route may be on it. cur is the stored
 // version that r replaces, or nil.
 func (g *Registry) checkService(ctx context.Context, cur, r *pylonv1.Route, c Caller) error {
-	if c.SuperAdmin || leadsAlike(cur, r) {
+	if c.Operator || leadsAlike(cur, r) {
 		return nil
 	}
 	if g.publicURL == "" && !g.localAuth {
 		return &Error{Code: CodeForbidden, Field: "route.listener",
 			Message: "Pylon doesn't know its own address, because the setting public_url is empty. " +
-				"Until a super admin sets it, only super admins can add or enable a route, or change where it leads."}
+				"Until an operator sets it, only operators can add or enable a route, or change where it leads."}
 	}
 	services, err := g.serviceAddresses(ctx)
 	if err != nil {
@@ -151,7 +151,7 @@ func (g *Registry) checkService(ctx context.Context, cur, r *pylonv1.Route, c Ca
 	if !g.onService(r, services) {
 		return nil
 	}
-	e := errSuperAdmin("add or enable a route on the address of a service, the sign-in provider or Pylon itself, or change where it leads")
+	e := errOperator("add or enable a route on the address of a service, the sign-in provider or Pylon itself, or change where it leads")
 	e.Field = "route.listener"
 	return e
 }
@@ -165,28 +165,4 @@ func leadsAlike(cur, r *pylonv1.Route) bool {
 	old := cloneInput(cur)
 	Normalize(old)
 	return proto.Equal(old.GetListener(), r.GetListener()) && proto.Equal(old.GetUpstream(), r.GetUpstream())
-}
-
-// checkServiceEndpoint refuses to let anyone but a super admin set the address
-// of an operators' endpoint that a route on the address of a service, or one
-// that forwards the Authorization header, names: both get users' tokens.
-// Endpoints of other sources follow what the source runs. The caller holds mu.
-func (g *Registry) checkServiceEndpoint(ctx context.Context, e domain.Endpoint, c Caller) error {
-	if c.SuperAdmin || e.Source != "" && e.Source != domain.SourceOperator || e.Address() == "" {
-		return nil
-	}
-	services, err := g.serviceAddresses(ctx)
-	if err != nil {
-		return err
-	}
-	all, err := g.all(ctx)
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(all, func(r *pylonv1.Route) bool {
-		return r.GetUpstream().GetServiceEndpoint().GetEndpointId() == e.ID && (forwardsAuthorization(r) || g.onService(r, services))
-	}) {
-		return errSuperAdmin("set the address of an endpoint that a route on the address of a service, the sign-in provider or Pylon itself, or one that forwards the Authorization header, leads to")
-	}
-	return nil
 }

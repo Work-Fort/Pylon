@@ -12,16 +12,16 @@ import (
 
 // registerCatalogSources adds the pylon.v1 catalog source API. Every
 // authenticated caller, on both listeners, reads the approved sources; only
-// super admins manage them.
+// operators manage them.
 func (a *Admin) registerCatalogSources(mux *http.ServeMux) {
-	super := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleSuperAdmin, h) }
+	operator := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleOperator, h) }
 
 	mux.HandleFunc("GET /api/catalog-sources", requireClaims(a.listCatalogSources))
-	mux.HandleFunc("GET /api/admin/catalog-sources", super(a.listCatalogSources))
-	mux.HandleFunc("POST /api/admin/catalog-sources", super(a.createCatalogSource))
-	mux.HandleFunc("GET /api/admin/catalog-sources/{id}", super(a.getCatalogSource))
-	mux.HandleFunc("PATCH /api/admin/catalog-sources/{id}", super(a.patchCatalogSource))
-	mux.HandleFunc("DELETE /api/admin/catalog-sources/{id}", super(a.deleteCatalogSource))
+	mux.HandleFunc("GET /api/admin/catalog-sources", operator(a.listCatalogSources))
+	mux.HandleFunc("POST /api/admin/catalog-sources", operator(a.createCatalogSource))
+	mux.HandleFunc("GET /api/admin/catalog-sources/{id}", operator(a.getCatalogSource))
+	mux.HandleFunc("PATCH /api/admin/catalog-sources/{id}", operator(a.patchCatalogSource))
+	mux.HandleFunc("DELETE /api/admin/catalog-sources/{id}", operator(a.deleteCatalogSource))
 }
 
 func protoCatalogSource(c domain.CatalogSource) *pylonv1.CatalogSource {

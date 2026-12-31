@@ -508,7 +508,7 @@ func importSettings(ctx context.Context, store domain.SettingsStore, s startSett
 // own address.
 func warnNoPublicURL(s domain.Settings, opts runOptions) {
 	if s.PublicURL == "" && !opts.localAuth {
-		log.Warn("public_url is empty, so Pylon can't protect its own address: until a super admin sets it with PATCH /api/admin/settings or pylon settings set, only super admins can add or enable routes, and app_domain can't be set")
+		log.Warn("public_url is empty, so Pylon can't protect its own address: until an operator sets it with PATCH /api/admin/settings or pylon settings set, only operators can add or enable routes, and app_domain can't be set")
 	}
 }
 
@@ -603,7 +603,7 @@ func importBootstrapAdmins(ctx context.Context, store domain.PolicyStore, admins
 		return fmt.Errorf("list grants: %w", err)
 	}
 	if !slices.ContainsFunc(grants, func(g domain.Grant) bool { return g.Role == domain.RoleNameSuperAdmin }) {
-		log.Warn("no super admin: nobody can manage policy; set --bootstrap-admin to import one")
+		log.Warn("no super admin: nobody can grant or revoke super_admin; set --bootstrap-admin to import one")
 	}
 	return nil
 }

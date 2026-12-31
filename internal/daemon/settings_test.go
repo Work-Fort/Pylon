@@ -94,7 +94,7 @@ func newSettingsAPIAt(t *testing.T, path string) *settingsAPI {
 	t.Cleanup(reg.Close)
 	admin.Reconfigure, admin.LockRoutes = reg.Reconfigure, reg.Locked
 	srv, err := daemon.NewServer(daemon.ServerConfig{
-		Registry: registry, Admin: admin, Routes: reg,
+		Registry: registry, Admin: admin, Routes: reg, Projects: members,
 		Validator: tokens{
 			"root":   {Subject: "1", Username: "root", AuthMethod: domain.AuthOIDC},
 			"op":     {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}, AuthMethod: domain.AuthOIDC},
@@ -306,7 +306,7 @@ func TestSettingsPatchRefusedChangesNothing(t *testing.T) {
 	a.patch(`{"app_domain":""}`)
 }
 
-// A route that forwards the Authorization header needs a super admin, and no
+// A route that forwards the Authorization header needs an operator, and no
 // service can take its host.
 func TestForwardingRouteAPI(t *testing.T) {
 	a := newSettingsAPI(t)
@@ -316,11 +316,12 @@ func TestForwardingRouteAPI(t *testing.T) {
 		`"certificate":{"source":"internal"}},"upstream":{"service_endpoint":{"endpoint_id":"ep","preserve_host":true}},`+
 		`"access":{"mode":"ROUTE_ACCESS_MODE_OPEN","policy_ref":"pol","forward_authorization":true}}}`, testport.Free(t))
 	var refused pylonv1.RouteError
-	if a.call("POST", "/v1/routes", body, http.StatusForbidden, &refused); refused.GetCode() != "open_access_denied" {
-		t.Errorf("by an operator: %v", &refused)
+	a.members["prj"] = "3"
+	if a.callAs("member", "POST", "/v1/routes", body, http.StatusForbidden, &refused); refused.GetCode() != "open_access_denied" {
+		t.Errorf("by a member: %v", &refused)
 	}
 	var created pylonv1.CreateRouteResponse
-	a.callAs("root", "POST", "/v1/routes", body, http.StatusCreated, &created)
+	a.call("POST", "/v1/routes", body, http.StatusCreated, &created)
 	raw := a.call("GET", "/v1/routes/"+created.GetRoute().GetId(), "", http.StatusOK, nil)
 	if !strings.Contains(raw, `"forward_authorization":true`) || !strings.Contains(raw, `"preserve_host":true`) {
 		t.Errorf("readback: %s", raw)

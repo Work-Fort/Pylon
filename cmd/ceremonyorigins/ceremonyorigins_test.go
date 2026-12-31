@@ -52,25 +52,24 @@ func TestCeremonyOriginsCLI(t *testing.T) {
 	}
 
 	create := []string{"create", "--id", "keys", "--origin", "https://keys.fort.example:8443"}
-	refused("pylon answered 409: Set public_url first", apitest.Super, create...)
-	if _, err := apitest.Run(t, settings.NewCmd(), apitest.Super, "set", "public_url", "https://fort.example"); err != nil {
+	refused("pylon answered 409: Set public_url first", apitest.Operator, create...)
+	if _, err := apitest.Run(t, settings.NewCmd(), apitest.Operator, "set", "public_url", "https://fort.example"); err != nil {
 		t.Fatal(err)
 	}
 
 	api.Sent()
-	has(run(apitest.Super, create...), "id=keys", "origin=https://keys.fort.example:8443", "rp_id=keys.fort.example", "revision=1")
+	has(run(apitest.Operator, create...), "id=keys", "origin=https://keys.fort.example:8443", "rp_id=keys.fort.example", "revision=1")
 	if got, want := api.Sent(), []string{"POST " + path + ` {"id":"keys","origin":"https://keys.fort.example:8443","rp_id":"keys.fort.example"}`}; !slices.Equal(got, want) {
 		t.Errorf("sent %q, want %q", got, want)
 	}
 	var one struct {
 		CeremonyOrigin map[string]string `json:"ceremony_origin"`
 	}
-	out := run(apitest.Super, "create", "--origin", "https://more.fort.example", "--rp-id", "more.fort.example", "--json")
+	out := run(apitest.Operator, "create", "--origin", "https://more.fort.example", "--rp-id", "more.fort.example", "--json")
 	if err := json.Unmarshal([]byte(out), &one); err != nil || one.CeremonyOrigin["id"] != "more-fort-example" {
 		t.Errorf("create --json printed %q (error %v)", out, err)
 	}
 
-	// Operators read.
 	has(run(apitest.Operator, "list"), "ID ORIGIN RP ID REVISION",
 		"keys https://keys.fort.example:8443 keys.fort.example 1", "more-fort-example https://more.fort.example more.fort.example 2")
 	has(run(apitest.Operator, "get", "keys"), "id=keys", "revision=1")
@@ -88,30 +87,26 @@ func TestCeremonyOriginsCLI(t *testing.T) {
 
 	update := []string{"update", "keys", "--origin", "https://keys2.fort.example"}
 	before := stored()
-	const readOnly = "pylon answered 403: Only super admins can change ceremony origins. (forbidden)"
-	refused(readOnly, apitest.Operator, "create", "--origin", "https://x.fort.example")
-	refused(readOnly, apitest.Operator, update...)
-	refused(readOnly, apitest.Operator, "delete", "keys")
 	for _, args := range [][]string{{"list"}, {"get", "keys"}, create, update, {"delete", "keys"}} {
 		refused("pylon answered 401: ", "", args...)
 		refused("pylon answered 403: Only ", apitest.User, args...)
 	}
 	const missing = "pylon answered 404: No ceremony origin with this ID. (not_found)"
-	refused(missing, apitest.Super, "get", "nope")
-	refused(missing, apitest.Super, "update", "nope", "--origin", "https://x.fort.example")
-	refused(missing, apitest.Super, "delete", "nope")
-	refused("(ceremony_origin_exists)", apitest.Super, create...)
-	refused("pylon answered 409: The host is in use by the app shell", apitest.Super, "create", "--origin", "https://fort.example")
-	refused("(stale_revision)", apitest.Super, append(update, "--expected-revision", "7")...)
-	refused("(stale_revision)", apitest.Super, "delete", "keys", "--expected-revision", "7")
-	refused("(invalid_ceremony_origin, field rp_id)", apitest.Super, "create", "--origin", "https://x.fort.example", "--rp-id", "fort.example")
-	refused("(invalid_ceremony_origin, field origin)", apitest.Super, "create", "--origin", "http://x.fort.example")
-	refused("(invalid_ceremony_origin, field id)", apitest.Super, "create", "--id", "", "--origin", "https://x.fort.example")
+	refused(missing, apitest.Operator, "get", "nope")
+	refused(missing, apitest.Operator, "update", "nope", "--origin", "https://x.fort.example")
+	refused(missing, apitest.Operator, "delete", "nope")
+	refused("(ceremony_origin_exists)", apitest.Operator, create...)
+	refused("pylon answered 409: The host is in use by the app shell", apitest.Operator, "create", "--origin", "https://fort.example")
+	refused("(stale_revision)", apitest.Operator, append(update, "--expected-revision", "7")...)
+	refused("(stale_revision)", apitest.Operator, "delete", "keys", "--expected-revision", "7")
+	refused("(invalid_ceremony_origin, field rp_id)", apitest.Operator, "create", "--origin", "https://x.fort.example", "--rp-id", "fort.example")
+	refused("(invalid_ceremony_origin, field origin)", apitest.Operator, "create", "--origin", "http://x.fort.example")
+	refused("(invalid_ceremony_origin, field id)", apitest.Operator, "create", "--id", "", "--origin", "https://x.fort.example")
 	api.Sent()
-	refused("--origin must be an https origin", apitest.Super, "create", "--origin", "keys.fort.example")
-	refused("--origin must be an https origin", apitest.Super, "update", "keys", "--origin", "")
-	refused(`"origin" not set`, apitest.Super, "create")
-	refused("ID is empty", apitest.Super, "delete", "")
+	refused("--origin must be an https origin", apitest.Operator, "create", "--origin", "keys.fort.example")
+	refused("--origin must be an https origin", apitest.Operator, "update", "keys", "--origin", "")
+	refused(`"origin" not set`, apitest.Operator, "create")
+	refused("ID is empty", apitest.Operator, "delete", "")
 	if got := api.Sent(); len(got) != 0 {
 		t.Errorf("sent %q", got)
 	}
@@ -120,15 +115,15 @@ func TestCeremonyOriginsCLI(t *testing.T) {
 	}
 
 	const at = path + "/keys"
-	has(run(apitest.Super, update...), "origin=https://keys2.fort.example", "rp_id=keys2.fort.example", "revision=3")
+	has(run(apitest.Operator, update...), "origin=https://keys2.fort.example", "rp_id=keys2.fort.example", "revision=3")
 	if got, want := api.Sent(), []string{"GET " + at, "PUT " + at + ` {"origin":"https://keys2.fort.example","rp_id":"keys2.fort.example","expected_revision":"1"}`}; !slices.Equal(got, want) {
 		t.Errorf("update sent %q, want %q", got, want)
 	}
-	has(run(apitest.Super, "delete", "keys", "--expected-revision", "3"), "deleted=keys")
+	has(run(apitest.Operator, "delete", "keys", "--expected-revision", "3"), "deleted=keys")
 	if got, want := api.Sent(), []string{"DELETE " + at + ` {"expected_revision":"3"}`}; !slices.Equal(got, want) {
 		t.Errorf("delete sent %q, want %q", got, want)
 	}
-	if out := run(apitest.Super, "delete", "more-fort-example", "--json"); out != "" {
+	if out := run(apitest.Operator, "delete", "more-fort-example", "--json"); out != "" {
 		t.Errorf("delete --json printed %q", out)
 	}
 	if left := stored(); len(left) != 0 {

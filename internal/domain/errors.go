@@ -28,6 +28,9 @@ var (
 
 	// ErrLastSuperAdmin is returned when a delete would leave no super admin.
 	ErrLastSuperAdmin = errors.New("cannot remove the last effective super admin")
+	// ErrSuperAdminRequired is returned when anyone but a super admin would
+	// grant or revoke super_admin, also through the members of a group.
+	ErrSuperAdminRequired = errors.New("only a super admin can grant or revoke super_admin")
 
 	// ErrNotLocal is returned when a store was already seeded by a daemon
 	// rather than by local-init.

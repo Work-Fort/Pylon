@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Work-Fort/Pylon/internal/testport"
 )
@@ -38,20 +39,25 @@ func TestPublicURLMustBeAnOrigin(t *testing.T) {
 	}
 }
 
-func TestOnlySuperAdminsChangeAddressSettings(t *testing.T) {
+func TestOperatorsChangeAddressSettings(t *testing.T) {
 	a := newSettingsAPI(t)
-	const stored = `{"public_url":"https://pylon.example","app_domain":"apps.example"}`
-	a.patch(stored)
 	for _, body := range []string{
-		`{"public_url":"https://new.example"}`, `{"public_url":""}`, `{"public_url":"bad"}`,
-		`{"app_domain":"new.example"}`, `{"app_domain":""}`, `{"fort_name":"new","app_domain":""}`,
+		`{"public_url":"https://new.example","app_domain":"apps.example"}`, `{"app_domain":"more.example"}`,
+		`{"public_url":"https://pylon.example","app_domain":""}`, `{"public_url":""}`,
 	} {
-		a.refuse("op", body, http.StatusForbidden, "only a super admin")
+		a.refuse("member", body, http.StatusForbidden, "forbidden")
+		var want, got pylonv1.Settings
+		a.call("PATCH", settingsPath, body, http.StatusOK, &want)
+		a.call("GET", settingsPath, "", http.StatusOK, &got)
+		if !proto.Equal(&got, &want) {
+			t.Errorf("%s: answered %v, stored %v", body, &want, &got)
+		}
 	}
+	a.call("PATCH", settingsPath, `{"public_url":"https://pylon.example","app_domain":"apps.example"}`, http.StatusOK, nil)
+	a.refuse("op", `{"public_url":"bad"}`, http.StatusBadRequest, "public_url must be an absolute https URL")
 	var got pylonv1.Settings
-	a.call("PATCH", settingsPath, `{"fort_name":"by op","poll_interval":"2h"}`, http.StatusOK, nil)
-	a.call("PATCH", settingsPath, stored, http.StatusOK, &got)
-	if got.GetFortName() != "by op" || got.GetAppDomain() != "apps.example" || got.GetPublicUrl() != "https://pylon.example" {
+	a.call("GET", settingsPath, "", http.StatusOK, &got)
+	if got.GetAppDomain() != "apps.example" || got.GetPublicUrl() != "https://pylon.example" {
 		t.Errorf("settings = %v", &got)
 	}
 }
@@ -83,8 +89,9 @@ func TestPublicURLOnHostOfRoutesIsRefused(t *testing.T) {
 	}
 	a.call("DELETE", "/v1/routes/"+id, "", http.StatusOK, nil)
 	a.patch(`{"public_url":"https://fort.example"}`)
-	a.call("POST", "/v1/routes", routeBody("fort.example", "", "AUTHENTICATED", port), http.StatusForbidden, nil)
-	a.callAs("root", "POST", "/v1/routes", routeBody("fort.example", "", "AUTHENTICATED", port), http.StatusCreated, nil)
+	a.members["prj"] = "3"
+	a.callAs("member", "POST", "/v1/routes", routeBody("fort.example", "", "AUTHENTICATED", port), http.StatusForbidden, nil)
+	a.callAs("op", "POST", "/v1/routes", routeBody("fort.example", "", "AUTHENTICATED", port), http.StatusCreated, nil)
 }
 
 // A database with routes and app_domain, from before public_url existed.
@@ -121,9 +128,8 @@ func TestUpgradeWithoutPublicURL(t *testing.T) {
 		t.Errorf("settings after the upgrade = %v", &got)
 	}
 	a.refuse("root", `{"app_domain":"other.test"}`, http.StatusBadRequest, "while public_url is empty")
-	a.call("POST", "/v1/routes", routeBody("new.example", "", "AUTHENTICATED", port), http.StatusForbidden, nil)
 	a.callAs("member", "POST", "/v1/routes", routeBody("new.example", "", "AUTHENTICATED", port), http.StatusForbidden, nil)
-	a.callAs("root", "POST", "/v1/routes", routeBody("new.example", "", "AUTHENTICATED", port), http.StatusCreated, nil)
+	a.callAs("op", "POST", "/v1/routes", routeBody("new.example", "", "AUTHENTICATED", port), http.StatusCreated, nil)
 
 	a.refuse("root", `{"public_url":"https://wiki.example"}`, http.StatusConflict, wiki)
 	a.refuse("root", `{"public_url":"https://pylon.apps.example"}`, http.StatusBadRequest, "must not equal, contain or be under")

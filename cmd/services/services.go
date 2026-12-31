@@ -35,9 +35,8 @@ func NewCmd() *cobra.Command {
 		Short: "Read and change the service catalog of a running daemon",
 		Long: `Read and change the service catalog of a running daemon.
 
-Sign in with a bearer token in PYLON_TOKEN or --token-file, or with a client
-certificate at the mTLS listener. Operators can list, get and probe services, and
-update label, route, display and commands_path. The rest needs a super admin.
+Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
+with a client certificate at the mTLS listener.
 
 --url is the URL of a service. The daemon's is in PYLON_URL or --pylon-url.`,
 	}
@@ -98,7 +97,7 @@ func (c *command) create() *cobra.Command {
 	var wait bool
 	cmd := &cobra.Command{
 		Use:     "create",
-		Short:   "Add a service (super admin)",
+		Short:   "Add a service",
 		Example: `  pylon services create --name hive --url https://hive.example.com --probe-url http://hive:8080 --wait`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -126,8 +125,7 @@ func (c *command) update() *cobra.Command {
 		Use:   "update <id>",
 		Short: "Change fields of a service",
 		Long: `Change the given fields of a service, and keep the others. An empty value ("")
-clears a field. Only a super admin can change name, url, probe_url or
-health_path.`,
+clears a field.`,
 		Example: `  pylon services update svc_4c1d --label Hive --route /hive`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -154,7 +152,7 @@ health_path.`,
 func (c *command) delete() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Remove a service (super admin)",
+		Short: "Remove a service",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			at, err := pathOf(args[0])

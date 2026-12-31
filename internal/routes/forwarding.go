@@ -47,7 +47,7 @@ func validateForwarding(r *pylonv1.Route) *Error {
 	return nil
 }
 
-// checkAppHost refuses, also for super admins, a route that forwards the
+// checkAppHost refuses, also for operators, a route that forwards the
 // Authorization header on a host of Pylon, the sign-in provider or a service, or
 // one related to the app domain. checkCeremony covers ceremony origins.
 func (g *Registry) checkAppHost(ctx context.Context, r *pylonv1.Route) error {
@@ -57,7 +57,7 @@ func (g *Registry) checkAppHost(ctx context.Context, r *pylonv1.Route) error {
 	if g.publicURL == "" && !g.localAuth {
 		return &Error{Code: CodeForbidden, Field: forwardField,
 			Message: "Pylon doesn't know its own address, because the setting public_url is empty. " +
-				"Until a super admin sets it, no route can forward the Authorization header."}
+				"Until an operator sets it, no route can forward the Authorization header."}
 	}
 	services, err := g.serviceAddresses(ctx)
 	if err != nil {

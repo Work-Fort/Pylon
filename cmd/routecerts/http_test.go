@@ -83,7 +83,7 @@ func TestRouteCertsHTTPCLI(t *testing.T) {
 	}
 	loose := "settings --public-enabled --public-names-per-week 7 --public-directory https://public.test/dir --internal-directory https://ca.test/dir" +
 		" --public-dns-provider route53 --public-dns-zone-id Z1 --check-http-names=false"
-	out := run(apitest.Super, loose+" --json")
+	out := run(apitest.Operator, loose+" --json")
 	if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.Settings["revision"] != "3" || answer.Settings["internal_directory_url"] != "https://ca.test/dir" {
 		t.Errorf("settings --json printed %q (error %v)", out, err)
 	}
@@ -110,13 +110,13 @@ func TestRouteCertsHTTPCLI(t *testing.T) {
 	api.Sent()
 	prints("", apitest.Operator, "grant add prj apps.test")
 	sent("PUT " + grantsPath + `/prj/apps.test {"sources":["internal"]}`)
-	prints("", apitest.Super, "grant add prj apps.test --public")
+	prints("", apitest.Operator, "grant add prj apps.test --public")
 	sent("PUT " + grantsPath + `/prj/apps.test {"sources":["internal","public"]}`)
 	prints(`{"grant":{"project_id":"a/b","suffix":"b.test","sources":["internal"]}}`+"\n", apitest.Operator, "grant add a/b b.test --json")
 	prints("a/b\tb.test\tinternal\nprj\tapps.test\tinternal,public\n", apitest.Operator, "grant list")
 	prints(`{"grants":[{"project_id":"a/b","suffix":"b.test","sources":["internal"]},{"project_id":"prj","suffix":"apps.test","sources":["internal","public"]}]}`+"\n",
 		apitest.Operator, "grant list --json")
-	run(apitest.Super, "grant add prj a.internal.test --public")
+	run(apitest.Operator, "grant add prj a.internal.test --public")
 
 	before := stored()
 	for _, args := range []string{"settings", "settings --check-http-names", "internal list", "internal add x.test", "internal remove corp.test",
@@ -124,28 +124,16 @@ func TestRouteCertsHTTPCLI(t *testing.T) {
 		refused("pylon answered 401: ", "", strings.Fields(args)...)
 		refused("pylon answered 403: Only operators can manage host names and certificate settings. (forbidden)", apitest.User, strings.Fields(args)...)
 	}
-	for args, what := range map[string]string{
-		"settings --public-names-per-week 8":                        "raise the public names per week",
-		"settings --public-directory https://other.test/dir":        "change the public directory",
-		"settings --internal-directory=":                            "change the internal directory",
-		"settings --public-dns-zone-id Z2":                          "change the public DNS zone ID",
-		"settings --public-dns-provider=":                           "change the public DNS provider",
-		"settings --internal-eab-key-id x --check-http-names=false": "turn the check of plain http names off",
-		"internal remove corp.test":                                 "remove an internal suffix",
-		"grant add a/b b.test --public":                             "allow public certificates in a grant",
-	} {
-		refused("pylon answered 403: Only a super admin can "+what+". (forbidden)", apitest.Operator, strings.Fields(args)...)
-	}
 	refused("pylon answered 404: No such grant. (not_found)", apitest.Operator, "grant", "remove", "prj", "nope.test")
-	refused("pylon answered 404: No such internal suffix. (not_found)", apitest.Super, "internal", "remove", "nope.test")
-	refused("(invalid_route, field suffix)", apitest.Super, "internal", "remove", "internal.test") // would publish names
+	refused("pylon answered 404: No such internal suffix. (not_found)", apitest.Operator, "internal", "remove", "nope.test")
+	refused("(invalid_route, field suffix)", apitest.Operator, "internal", "remove", "internal.test") // would publish names
 	refused("(invalid_route, field suffix)", apitest.Operator, "internal", "add", "*.x.test")
 	refused("(invalid_route, field suffix)", apitest.Operator, "grant", "add", "prj", ".x.test")
-	refused("(invalid_route, field public_directory_url)", apitest.Super, "settings", "--public-directory", "http://x.test")
+	refused("(invalid_route, field public_directory_url)", apitest.Operator, "settings", "--public-directory", "http://x.test")
 	api.Sent()
-	refused("--public-names-per-week must be from 0 to 4294967295", apitest.Super, "settings", "--public-names-per-week=-1")
-	refused("--public-names-per-week must be from 0 to 4294967295", apitest.Super, "settings", "--public-names-per-week=4294967296")
-	refused("argument is empty", apitest.Super, "grant", "remove", "", "apps.test")
+	refused("--public-names-per-week must be from 0 to 4294967295", apitest.Operator, "settings", "--public-names-per-week=-1")
+	refused("--public-names-per-week must be from 0 to 4294967295", apitest.Operator, "settings", "--public-names-per-week=4294967296")
+	refused("argument is empty", apitest.Operator, "grant", "remove", "", "apps.test")
 	sent()
 	if after := stored(); !reflect.DeepEqual(after, before) {
 		t.Errorf("refused requests changed %+v to %+v", before, after)
@@ -155,7 +143,7 @@ func TestRouteCertsHTTPCLI(t *testing.T) {
 	sent("DELETE " + grantsPath + "/prj/apps.test")
 	prints("", apitest.Operator, "grant remove a/b b.test --json")
 	sent("DELETE " + grantsPath + "/a%2Fb/b.test")
-	prints("", apitest.Super, "internal remove corp.test")
+	prints("", apitest.Operator, "internal remove corp.test")
 	sent("DELETE " + internalPath + "/corp.test")
 	if s := stored(); len(s.grants) != 1 || !slices.Equal(s.suffixes, []string{"internal.test"}) {
 		t.Errorf("left %+v", s)

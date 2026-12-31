@@ -121,7 +121,7 @@ func (p catalogPylon) approved(t *testing.T) []catalogSource {
 	return list.CatalogSources
 }
 
-func TestCatalogSourcesSuperAdminCRUDAndMemberRead(t *testing.T) {
+func TestCatalogSourcesOperatorCRUDAndMemberRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pylon.db")
 	p := startCatalogPylon(t, path)
 
@@ -134,7 +134,6 @@ func TestCatalogSourcesSuperAdminCRUDAndMemberRead(t *testing.T) {
 	for _, r := range catalogSourceRoutes {
 		p.raw(t, "", r.method, r.path, "{}", http.StatusUnauthorized)
 		p.raw(t, "user", r.method, r.path, "{}", http.StatusForbidden)
-		p.raw(t, "op", r.method, r.path, "{}", http.StatusForbidden)
 		p.service(t, r.method, r.path, http.StatusForbidden)
 	}
 	p.raw(t, "", "GET", "/api/catalog-sources", "", http.StatusUnauthorized)
@@ -144,15 +143,15 @@ func TestCatalogSourcesSuperAdminCRUDAndMemberRead(t *testing.T) {
 
 	// Create and get.
 	const a, b = "https://a.example.com/catalog.json", "https://b.example.com/catalog.json"
-	created := decodeCatalogSource(t, p.raw(t, "super", "POST", adminCatalogSources, `{"name":" Ours ","url":" `+a+` "}`, http.StatusCreated).Body.String())
+	created := decodeCatalogSource(t, p.raw(t, "op", "POST", adminCatalogSources, `{"name":" Ours ","url":" `+a+` "}`, http.StatusCreated).Body.String())
 	if created.Name != "Ours" || created.URL != a {
 		t.Errorf("created %+v", created)
 	}
 	at := adminCatalogSources + "/" + created.ID
-	if got := decodeCatalogSource(t, p.raw(t, "super", "GET", at, "", http.StatusOK).Body.String()); got != created {
+	if got := decodeCatalogSource(t, p.raw(t, "op", "GET", at, "", http.StatusOK).Body.String()); got != created {
 		t.Errorf("got %+v, want %+v", got, created)
 	}
-	p.raw(t, "super", "POST", adminCatalogSources, `{"name":"Again","url":"`+a+`"}`, http.StatusConflict)
+	p.raw(t, "op", "POST", adminCatalogSources, `{"name":"Again","url":"`+a+`"}`, http.StatusConflict)
 
 	// Patch the name, the URL, both and neither.
 	want := created
@@ -162,15 +161,15 @@ func TestCatalogSourcesSuperAdminCRUDAndMemberRead(t *testing.T) {
 		{`{"name":"Both","url":"` + a + `"}`, "Both", a},
 		{`{}`, "Both", a},
 	} {
-		got := decodeCatalogSource(t, p.raw(t, "super", "PATCH", at, tt.body, http.StatusOK).Body.String())
+		got := decodeCatalogSource(t, p.raw(t, "op", "PATCH", at, tt.body, http.StatusOK).Body.String())
 		want.Name, want.URL, want.UpdatedAt = tt.name, tt.url, got.UpdatedAt
 		if got != want {
 			t.Errorf("PATCH %s = %+v, want %+v", tt.body, got, want)
 		}
 	}
-	p.raw(t, "super", "PATCH", at, `{"url":"`+seeded[0].URL+`"}`, http.StatusConflict)
+	p.raw(t, "op", "PATCH", at, `{"url":"`+seeded[0].URL+`"}`, http.StatusConflict)
 	for _, body := range []string{`{"name":""}`, `{"name":" "}`, `{"url":""}`, `{"name":"x","url":"nope"}`, `{"nme":"x"}`, `{"id":"x"}`, `not json`} {
-		p.raw(t, "super", "PATCH", at, body, http.StatusBadRequest)
+		p.raw(t, "op", "PATCH", at, body, http.StatusBadRequest)
 	}
 	if got := p.approved(t); !reflect.DeepEqual(got, []catalogSource{seeded[0], want}) {
 		t.Errorf("sources = %+v, want the official one and %+v", got, want)
@@ -178,16 +177,16 @@ func TestCatalogSourcesSuperAdminCRUDAndMemberRead(t *testing.T) {
 
 	// Delete both, the seeded one too.
 	missing := adminCatalogSources + "/nope"
-	p.raw(t, "super", "GET", missing, "", http.StatusNotFound)
-	p.raw(t, "super", "PATCH", missing, `{"name":"x"}`, http.StatusNotFound)
-	p.raw(t, "super", "PATCH", missing, `{}`, http.StatusNotFound)
-	p.raw(t, "super", "DELETE", missing, "", http.StatusNotFound)
+	p.raw(t, "op", "GET", missing, "", http.StatusNotFound)
+	p.raw(t, "op", "PATCH", missing, `{"name":"x"}`, http.StatusNotFound)
+	p.raw(t, "op", "PATCH", missing, `{}`, http.StatusNotFound)
+	p.raw(t, "op", "DELETE", missing, "", http.StatusNotFound)
 	for _, path := range []string{at, official} {
-		if rr := p.raw(t, "super", "DELETE", path, "", http.StatusNoContent); rr.Body.Len() != 0 {
+		if rr := p.raw(t, "op", "DELETE", path, "", http.StatusNoContent); rr.Body.Len() != 0 {
 			t.Errorf("DELETE answered %q", rr.Body.String())
 		}
-		p.raw(t, "super", "DELETE", path, "", http.StatusNotFound)
-		p.raw(t, "super", "GET", path, "", http.StatusNotFound)
+		p.raw(t, "op", "DELETE", path, "", http.StatusNotFound)
+		p.raw(t, "op", "GET", path, "", http.StatusNotFound)
 	}
 
 	// An empty list is a choice: no restart brings the official source back.
@@ -221,7 +220,7 @@ func TestCatalogSourcesAllowSelfHostedHttpAndRejectBadSchemes(t *testing.T) {
 		"http://localhost/catalog.json",
 		"http://[::1]:9000/catalog.json",
 	} {
-		c := decodeCatalogSource(t, p.raw(t, "super", "POST", adminCatalogSources, body("x", url), http.StatusCreated).Body.String())
+		c := decodeCatalogSource(t, p.raw(t, "op", "POST", adminCatalogSources, body("x", url), http.StatusCreated).Body.String())
 		if c.URL != url {
 			t.Errorf("created %q as %q", url, c.URL)
 		}
@@ -246,7 +245,7 @@ func TestCatalogSourcesAllowSelfHostedHttpAndRejectBadSchemes(t *testing.T) {
 		"https://example.com/" + strings.Repeat("x", 2048),
 	} {
 		for _, r := range []struct{ method, path string }{{"POST", adminCatalogSources}, {"PATCH", at}} {
-			rr := p.raw(t, "super", r.method, r.path, body("x", url), http.StatusBadRequest)
+			rr := p.raw(t, "op", r.method, r.path, body("x", url), http.StatusBadRequest)
 			if strings.Contains(rr.Body.String(), "pass@") {
 				t.Errorf("the error repeats the credentials: %s", rr.Body.String())
 			}
@@ -254,14 +253,14 @@ func TestCatalogSourcesAllowSelfHostedHttpAndRejectBadSchemes(t *testing.T) {
 	}
 	const url = "https://new.example.com/catalog.json"
 	for _, name := range []string{"", " \t", strings.Repeat("é", 129), "a\x00b", "a\nb"} {
-		p.raw(t, "super", "POST", adminCatalogSources, body(name, url), http.StatusBadRequest)
-		p.raw(t, "super", "PATCH", at, body(name, url), http.StatusBadRequest)
+		p.raw(t, "op", "POST", adminCatalogSources, body(name, url), http.StatusBadRequest)
+		p.raw(t, "op", "PATCH", at, body(name, url), http.StatusBadRequest)
 	}
 	for _, bad := range []string{``, `{}`, `{"name":"x"}`, `{"url":"` + url + `"}`, `{"name":"x","url":"` + url + `","enabled":true}`} {
-		p.raw(t, "super", "POST", adminCatalogSources, bad, http.StatusBadRequest)
+		p.raw(t, "op", "POST", adminCatalogSources, bad, http.StatusBadRequest)
 	}
 	if got := p.approved(t); !reflect.DeepEqual(got, before) {
 		t.Errorf("refused requests changed %+v to %+v", before, got)
 	}
-	p.raw(t, "super", "POST", adminCatalogSources, body(strings.Repeat("é", 128), url), http.StatusCreated)
+	p.raw(t, "op", "POST", adminCatalogSources, body(strings.Repeat("é", 128), url), http.StatusCreated)
 }

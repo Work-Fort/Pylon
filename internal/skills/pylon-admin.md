@@ -13,8 +13,8 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | Role | Can |
 |---|---|
 | none | Read `GET /api/services`, `GET /api/theme` and `GET /api/catalog-sources`. |
-| `operator` | Manage services, settings and the theme, but not add or delete services or change their `name`, `url`, `probe_url` or `health_path`. |
-| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, ceremony origins, catalog sources, and the settings `public_url` and `app_domain`. |
+| `operator` | Manage everything: services, all settings, the theme, ceremony origins, catalog sources, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
+| `super_admin` | The same, and grant and revoke `super_admin`, also by changing the members of a group that has it. Nothing else needs this role. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
 groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
@@ -35,16 +35,15 @@ Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `fal
 | Method & path | Body | Answer |
 |---|---|---|
 | `GET /api/admin/services` | | `200 {"services":[ServiceRecord...]}` |
-| `POST /api/admin/services[?wait=true]` (`super_admin`) | service | `201` ServiceRecord |
+| `POST /api/admin/services[?wait=true]` | service | `201` ServiceRecord |
 | `GET /api/admin/services/{id}` | | `200` ServiceRecord |
 | `PUT /api/admin/services/{id}[?wait=true]` | service (full replace) | `200` ServiceRecord |
-| `DELETE /api/admin/services/{id}` (`super_admin`) | | `204` |
+| `DELETE /api/admin/services/{id}` | | `204` |
 | `POST /api/admin/services/probe` | `{url, probe_url, health_path}` | `200` probe result |
 
-Clients send users' tokens to these addresses, so an `operator` gets `403` for adding or deleting a service, and for a
-`PUT` whose `name`, `url`, `probe_url` or `health_path` differs from the stored one. Repeat them exactly to change other
-fields. Routes on the address of a service are protected too (`pylon skills show pylon-daemon`, Routes). A `url` or
-`probe_url` on the host of a route with `access.forward_authorization` gets `409`, also while that route is disabled.
+Clients send users' tokens to these addresses, so only operators decide where a route on the address of a service leads
+(`pylon skills show pylon-daemon`, Routes). A `url` or `probe_url` on the host of a route with
+`access.forward_authorization` gets `409`, also while that route is disabled.
 
 Service body: `name`, `url` (required, absolute `http(s)` without credentials), `probe_url` (same rules, optional),
 `health_path`, `label`, `route`, `display`, `commands_path` (validated, see `pylon skills show pylon-ui-health`).
@@ -75,13 +74,13 @@ is the service's. `update` reads the service first and changes only the given fi
 ```sh
 pylon services list
 pylon services get svc_4c1d
-pylon services create --name hive --url https://hive.example.com --probe-url http://hive:8080 --wait   # super_admin
+pylon services create --name hive --url https://hive.example.com --probe-url http://hive:8080 --wait
 pylon services update svc_4c1d --label Hive --route /hive
-pylon services delete svc_4c1d                                                                         # super_admin
+pylon services delete svc_4c1d
 pylon services probe --url https://hive.example.com
 ```
 
-## 3. Settings (`operator`; `public_url` and `app_domain`: `super_admin`)
+## 3. Settings (`operator`)
 
 Bodies are `pylon.v1` `Settings` and `PatchSettingsRequest` (settings.proto). They live in the database; the flags of
 the same settings are deprecated one-time imports (`pylon skills show pylon-daemon`, section 3).
@@ -101,19 +100,15 @@ without the empty ones.
 The address list is replaced as a whole and wrapped in a message: `{"route_private_addresses":{"addresses":["10.20.0.5"]}}`,
 and `{"route_private_addresses":{}}` empties it. If any value isn't valid, the answer is `400` and nothing changes.
 
-Only a `super_admin` can set, change or empty `public_url` and `app_domain`; anyone else gets `403`, and nothing in the
-request is applied. Repeating the stored value is fine for operators.
-
 **Set `public_url` right after the installation (or give the first start `--public-url`) or the upgrade.** While it is empty, Pylon doesn't know its own address
 and logs a warning at every start. Then:
 
 - `app_domain` can't be set (`400`). A stored one keeps working.
-- Only a `super_admin` can add or enable a route, or change its listener or upstream (`403`). Operators and project
-  members can still rename, disable and delete routes, and stored routes keep working.
+- Only operators can add or enable a route, or change its listener or upstream (`403`). Project members can still rename, disable and delete routes, and stored routes keep working.
 - No route can have `access.forward_authorization` (`403`), and stored ones are `failed`.
 
 `409` when setting `public_url` means that enabled routes are on its address; the message lists their IDs. Disable or
-delete them, and set it again. Enabling one after that needs `super_admin`. Emptying `public_url` while `app_domain` is
+delete them, and set it again. Enabling one after that needs `operator`. Emptying `public_url` while `app_domain` is
 set gets `400`, and while a ceremony origin (section 6) is registered `409`. So does putting `public_url` or `app_domain`
 on the host of one. With `--local-auth`, none of the limits for an empty `public_url` apply.
 
@@ -128,8 +123,8 @@ export PYLON_URL=http://127.0.0.1:18000   # the default
 export PYLON_TOKEN=...                    # or --token-file; or --cert, --key and --ca-cert at the mTLS listener
 pylon settings get                        # or: pylon settings get app_domain
 pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
-pylon settings set public_url https://fort.example.com   # super_admin
-pylon settings set app_domain ""                     # super_admin
+pylon settings set public_url https://fort.example.com
+pylon settings set app_domain ""
 ```
 
 ### Update notices (`operator`)
@@ -205,14 +200,14 @@ that Pylon refuses if the destination changed since:
 - `409`: you sent a revision, and it isn't the current one: the destination changed after the `GET`. Get the
   settings again and ask the person again about the new origin. Never retry by yourself with the new revision.
 
-### Routes that forward `Authorization` or keep the host (`super_admin`)
+### Routes that forward `Authorization` or keep the host (`operator`)
 
 Two fields of `/v1/routes`, both off by default, for an app that signs its callers in itself:
 
-- `access.forward_authorization`: passes the client's `Authorization` header on. Only a `super_admin` can set it, and only
+- `access.forward_authorization`: passes the client's `Authorization` header on. Only operators can set it, and only
   on an HTTP or HTTPS route (never `passthrough`) with `open` access to a `service_endpoint`. The route needs a host that
   nothing else uses: no other route, service, sign-in provider or ceremony origin, not Pylon's own, and not related to
-  `app_domain`. Only a `super_admin` can then move an endpoint of source `operator`. On an HTTP listener, or with a plain
+  `app_domain`. On an HTTP listener, or with a plain
   `http://` endpoint other than `127.0.0.1` or `::1`, others on the network can read the header: Pylon serves the route and
   logs a warning.
 - `upstream.service_endpoint.preserve_host`: sends the route's own host (and a port other than the default) as `Host` and
@@ -245,7 +240,7 @@ routes, and never `passthrough` (`422` otherwise).
 ```
 
 Only operators create, change, disable or delete a route with a `tls_server_name` or the internal CAs (`403` for the
-project's members), and only a `super_admin` if it has `open` access. An update replaces the whole upstream, so leaving
+project's members). An update replaces the whole upstream, so leaving
 the fields out removes them. Moving the endpoint keeps them: the service at the new address must prove the same name.
 
 An older Pylon ignores both fields, so read the route back before sending traffic to it:
@@ -277,7 +272,13 @@ pylon theme set --file theme.json      # or - for standard input
 pylon theme delete
 ```
 
-## 5. Policy (`super_admin`)
+## 5. Policy (`operator`; changes of who has `super_admin`: `super_admin`)
+
+Operators list all grants and groups, create and delete `operator` grants, and change the members of groups. Only a
+`super_admin` can (`403 forbidden` for operators):
+
+- create or delete a grant with the role `super_admin`
+- add or remove a member of a group that has a `super_admin` grant
 
 | Method & path | Body | Answer |
 |---|---|---|
@@ -308,7 +309,7 @@ pylon policy groups remove-member admins alice --type user
 
 A Go client for the routes of sections 2 to 5 is in `github.com/Work-Fort/Pylon/client/go`.
 
-## 6. Ceremony origins (read: `operator`; write: `super_admin`)
+## 6. Ceremony origins (`operator`)
 
 The isolated `https` origins on which people use a hardware key (`pylon.v1` ceremony_origin.proto). Every signed-in caller
 and every service with a client certificate reads the current ones in `GET /api/services`.
@@ -330,7 +331,7 @@ and every service with a client certificate reads the current ones in `GET /api/
 The host serves nothing else, on any port, because cookies ignore ports. Registering is refused while the host is that of
 `public_url`, the app shell of `--local-auth`, the issuer, a service (`url` or `probe_url`), an HTTP or HTTPS route (also a
 disabled one) or another ceremony origin, or is `app_domain` or above or below it. The other way round, settings, services and routes
-can't take the host of a ceremony origin: `409`, for super admins too. A daemon whose `--oidc-issuer` is on such a host
+can't take the host of a ceremony origin: `409`, for operators too. A daemon whose `--oidc-issuer` is on such a host
 doesn't start.
 
 Errors are `{"code","message","field"}`, except `401`: `invalid_ceremony_origin` (`400`, `field` names the bad one),
@@ -351,9 +352,9 @@ name with `-` for every dot. `update` and `delete` read the current revision fir
 ```sh
 pylon ceremony-origins list
 pylon ceremony-origins get keys
-pylon ceremony-origins create --id keys --origin https://keys.example.com   # super_admin
-pylon ceremony-origins update keys --origin https://keys2.example.com       # super_admin
-pylon ceremony-origins delete keys                                          # super_admin
+pylon ceremony-origins create --id keys --origin https://keys.example.com
+pylon ceremony-origins update keys --origin https://keys2.example.com
+pylon ceremony-origins delete keys
 ```
 
 ## 7. Routes and network policies with the CLI (`operator`; members of a project's team: its routes)
@@ -429,19 +430,19 @@ against `PYLON_URL`. There is no default URL here. Over the API, changes apply a
 ```sh
 export PYLON_URL=http://127.0.0.1:18000
 pylon route-certs settings                                       # or with flags, to change those
-pylon route-certs settings --public-names-per-week 5             # super_admin to raise it
+pylon route-certs settings --public-names-per-week 5
 pylon route-certs grant list
-pylon route-certs grant add prj_1 wiki.hosted.example.com        # super_admin with --public
+pylon route-certs grant add prj_1 wiki.hosted.example.com        # --public: public certificates too
 pylon route-certs grant remove prj_1 wiki.hosted.example.com
 pylon route-certs internal list
 pylon route-certs internal add hosted.example.com
-pylon route-certs internal remove hosted.example.com             # super_admin
+pylon route-certs internal remove hosted.example.com
 ```
 
 `grant add` replaces the sources of a grant that exists. Adding and removing print nothing; `--json`, which works only
 over the API, prints the answer to `add`.
 
-## 9. Catalog sources (read: any authenticated caller; the rest: `super_admin`)
+## 9. Catalog sources (read: any authenticated caller; the rest: `operator`)
 
 The app catalogs that the fort approves (`pylon.v1` catalog_source.proto). Pylon only stores the list: it doesn't fetch
 the catalogs. Approving one gives nobody permission to install its apps.

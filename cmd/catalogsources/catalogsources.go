@@ -42,7 +42,7 @@ the fort approves.
 
 Sign in with a bearer token in PYLON_TOKEN or --token-file, or with a client
 certificate at the mTLS listener. Everyone who is signed in can list. The rest
-needs a super admin.`,
+needs an operator.`,
 	}
 	// The flag --url is the catalog's.
 	c.conn.AddFlags(cmd, "pylon-url")
@@ -77,7 +77,7 @@ func (c *command) list() *cobra.Command {
 func (c *command) get() *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
-		Short: "Print one catalog source (super admin)",
+		Short: "Print one catalog source (operator)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			at, err := pathOf(args[0])
@@ -93,7 +93,7 @@ func (c *command) create() *cobra.Command {
 	var in pylonv1.CreateCatalogSourceRequest
 	cmd := &cobra.Command{
 		Use:     "create",
-		Short:   "Approve another catalog (super admin)",
+		Short:   "Approve another catalog (operator)",
 		Example: `  pylon catalog-sources create --name "Our apps" --url https://apps.example.com/catalog.json`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -113,7 +113,7 @@ func (c *command) update() *cobra.Command {
 	var name, address string
 	cmd := &cobra.Command{
 		Use:     "update <id>",
-		Short:   "Change the name or URL of a catalog source, and keep the rest (super admin)",
+		Short:   "Change the name or URL of a catalog source, and keep the rest (operator)",
 		Example: `  pylon catalog-sources update cat_4c1d --name "Our apps"`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -139,7 +139,7 @@ func (c *command) update() *cobra.Command {
 func (c *command) delete() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Remove a catalog source (super admin)",
+		Short: "Remove a catalog source (operator)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			at, err := pathOf(args[0])

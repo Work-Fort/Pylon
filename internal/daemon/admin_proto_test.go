@@ -188,8 +188,14 @@ func TestAdminWireContract_Endpoints(t *testing.T) {
 
 func TestAdminWireContract_Forbidden(t *testing.T) {
 	f := newAdminFixture(t, root)
-	for token, path := range map[string]string{"user": "/api/admin/services", "op": "/api/admin/policy/grants"} {
-		rr := f.raw(t, token, "GET", path, "", http.StatusForbidden)
+	const grants = "/api/admin/policy/grants"
+	for _, r := range []struct{ token, method, path, body string }{
+		{"user", "GET", "/api/admin/services", ""},
+		{"user", "GET", grants, ""},
+		{"op", "POST", grants, `{"principal_type":"user","principal":"oscar","role":"super_admin"}`},
+	} {
+		path := r.path
+		rr := f.raw(t, r.token, r.method, path, r.body, http.StatusForbidden)
 		var got pylonv1.AdminError
 		if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 			t.Fatalf("%s: not an AdminError: %v\n%s", path, err, rr.Body)

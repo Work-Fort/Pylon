@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -255,10 +256,7 @@ func TestCeremonyOriginAuthorization(t *testing.T) {
 		{"DELETE", path, `{"expected_revision":"1"}`},
 	}
 	reads := [][3]string{{"GET", ceremonyPath, ""}, {"GET", path, ""}}
-	for _, c := range writes {
-		a.refuseCeremony("op", c[0], c[1], c[2], 403, "forbidden", "")
-	}
-	for _, c := range append(writes, reads...) {
+	for _, c := range slices.Concat(writes, reads) {
 		a.refuseCeremony("member", c[0], c[1], c[2], 403, "forbidden", "")
 		a.callAs("bogus", c[0], c[1], c[2], http.StatusUnauthorized, &pylonv1.AdminError{})
 	}
@@ -273,6 +271,16 @@ func TestCeremonyOriginAuthorization(t *testing.T) {
 		if got := a.discovered(token); len(got) != 1 || got[0].GetId() != "keys" {
 			t.Errorf("%s discovers %v", token, got)
 		}
+	}
+	for i, status := range []int{http.StatusCreated, http.StatusOK, http.StatusOK} {
+		body := writes[i][2]
+		if i == 2 { // the revision after the create and the update
+			body = `{"expected_revision":"3"}`
+		}
+		a.call(writes[i][0], writes[i][1], body, status, nil)
+	}
+	if got := a.discovered("member"); len(got) != 1 || got[0].GetId() != "more" {
+		t.Errorf("after the writes of an operator: %v", got)
 	}
 }
 

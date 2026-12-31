@@ -122,27 +122,27 @@ func testPolicyRecords(t *testing.T, newDB New) {
 	if _, err := s.CreateGrant(ctx, g); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate grant: %v", err)
 	}
-	if err := s.DeleteGrant(ctx, first.ID, true); !errors.Is(err, domain.ErrLastSuperAdmin) {
+	if err := s.DeleteGrant(ctx, first.ID, domain.RoleSuperAdmin, true); !errors.Is(err, domain.ErrLastSuperAdmin) {
 		t.Errorf("delete last super_admin: %v", err)
 	}
 	if _, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "bob", Role: "super_admin"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteGrant(ctx, first.ID, true); err != nil {
+	if err := s.DeleteGrant(ctx, first.ID, domain.RoleSuperAdmin, true); err != nil {
 		t.Errorf("delete with another super_admin: %v", err)
 	}
 
 	m := domain.GroupMember{Group: "ops", PrincipalType: "mtls", Principal: "ci"}
-	if _, err := s.AddGroupMember(ctx, m); err != nil {
+	if _, err := s.AddGroupMember(ctx, m, domain.RoleSuperAdmin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddGroupMember(ctx, m); !errors.Is(err, domain.ErrConflict) {
+	if _, err := s.AddGroupMember(ctx, m, domain.RoleSuperAdmin); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("duplicate member: %v", err)
 	}
-	if err := s.RemoveGroupMember(ctx, "ops", "user", "ci", true); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.RemoveGroupMember(ctx, "ops", "user", "ci", domain.RoleSuperAdmin, true); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("remove wrong type: %v", err)
 	}
-	if err := s.RemoveGroupMember(ctx, "ops", "", "ci", true); err != nil {
+	if err := s.RemoveGroupMember(ctx, "ops", "", "ci", domain.RoleSuperAdmin, true); err != nil {
 		t.Errorf("remove any type: %v", err)
 	}
 }
@@ -160,7 +160,7 @@ func testSuperAdminGuard(t *testing.T, newDB New) {
 	}
 	join := func(group, principalType, principal string) {
 		t.Helper()
-		if _, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: principalType, Principal: principal}); err != nil {
+		if _, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: principalType, Principal: principal}, domain.RoleSuperAdmin); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,28 +175,102 @@ func testSuperAdminGuard(t *testing.T, newDB New) {
 	admins := grant("group", "admins", "super_admin")
 	grant("group", "ops", "operator")
 	join("ops", "user", "oscar")
-	check("only an empty group remains", s.DeleteGrant(ctx, alice, true), domain.ErrLastSuperAdmin)
+	check("only an empty group remains", s.DeleteGrant(ctx, alice, domain.RoleSuperAdmin, true), domain.ErrLastSuperAdmin)
 	if grants, err := s.ListGrants(ctx); err != nil || len(grants) != 3 {
 		t.Fatalf("grants after refusal = %+v, %v; want all 3", grants, err)
 	}
 
 	join("admins", "user", "bob")
 	join("admins", "mtls", "bob")
-	check("populated group remains", s.DeleteGrant(ctx, alice, true), nil)
-	check("last group grant", s.DeleteGrant(ctx, admins, true), domain.ErrLastSuperAdmin)
-	check("all remaining members at once", s.RemoveGroupMember(ctx, "admins", "", "bob", true), domain.ErrLastSuperAdmin)
+	check("populated group remains", s.DeleteGrant(ctx, alice, domain.RoleSuperAdmin, true), nil)
+	check("last group grant", s.DeleteGrant(ctx, admins, domain.RoleSuperAdmin, true), domain.ErrLastSuperAdmin)
+	check("all remaining members at once", s.RemoveGroupMember(ctx, "admins", "", "bob", domain.RoleSuperAdmin, true), domain.ErrLastSuperAdmin)
 	if members, err := s.ListGroupMembers(ctx); err != nil || len(members) != 3 {
 		t.Fatalf("members after refusal = %+v, %v; want all 3", members, err)
 	}
-	check("another member remains", s.RemoveGroupMember(ctx, "admins", "user", "bob", true), nil)
-	check("last member", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", true), domain.ErrLastSuperAdmin)
-	check("missing member", s.RemoveGroupMember(ctx, "admins", "", "nobody", true), domain.ErrNotFound)
+	check("another member remains", s.RemoveGroupMember(ctx, "admins", "user", "bob", domain.RoleSuperAdmin, true), nil)
+	check("last member", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", domain.RoleSuperAdmin, true), domain.ErrLastSuperAdmin)
+	check("missing member", s.RemoveGroupMember(ctx, "admins", "", "nobody", domain.RoleSuperAdmin, true), domain.ErrNotFound)
 
 	// Unguarded removals succeed; afterwards no effective super admin is
 	// stored, which must not block changes to unrelated groups and grants.
-	check("last member, unguarded", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", false), nil)
-	check("operator member", s.RemoveGroupMember(ctx, "ops", "user", "oscar", true), nil)
-	check("last grant, unguarded", s.DeleteGrant(ctx, admins, false), nil)
+	check("last member, unguarded", s.RemoveGroupMember(ctx, "admins", "mtls", "bob", domain.RoleSuperAdmin, false), nil)
+	check("operator member", s.RemoveGroupMember(ctx, "ops", "user", "oscar", domain.RoleSuperAdmin, true), nil)
+	check("last grant, unguarded", s.DeleteGrant(ctx, admins, domain.RoleSuperAdmin, false), nil)
+}
+
+// Only super admins change who is one, whatever else holds. Refusals change
+// nothing.
+func testSuperAdminBoundary(t *testing.T, newDB New) {
+	ctx := t.Context()
+	s := newDB(t)(t)
+	grant := func(principalType, principal, role string) string {
+		t.Helper()
+		g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: principalType, Principal: principal, Role: role})
+		must(t, err)
+		return g.ID
+	}
+	add := func(group, principal string, by domain.Role) error {
+		_, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: "user", Principal: principal}, by)
+		return err
+	}
+	remove := func(group, principal string, by domain.Role) error {
+		return s.RemoveGroupMember(ctx, group, "user", principal, by, true)
+	}
+	root := grant("user", "root", "super_admin")
+	admins := grant("group", "admins", "super_admin")
+	grant("group", "admins", "operator") // a second role doesn't open the group
+	ops := grant("group", "ops", "operator")
+	grant("user", "team", "super_admin") // a user with the name of a group
+	must(t, add("admins", "alice", domain.RoleSuperAdmin))
+
+	for _, by := range []domain.Role{domain.RoleNone, domain.RoleOperator} {
+		for what, err := range map[string]error{
+			"delete a user grant":       s.DeleteGrant(ctx, root, by, true),
+			"delete a group grant":      s.DeleteGrant(ctx, admins, by, true),
+			"delete, unguarded":         s.DeleteGrant(ctx, admins, by, false),
+			"add a member":              add("admins", "mallory", by),
+			"add a member again":        add("admins", "alice", by),
+			"remove a member":           remove("admins", "alice", by),
+			"remove a member not there": remove("admins", "nobody", by),
+			"remove, unguarded":         s.RemoveGroupMember(ctx, "admins", "", "alice", by, false),
+		} {
+			if !errors.Is(err, domain.ErrSuperAdminRequired) {
+				t.Errorf("%s by role %d: %v, want ErrSuperAdminRequired", what, by, err)
+			}
+		}
+	}
+	grants, err := s.ListGrants(ctx)
+	must(t, err)
+	members, err := s.ListGroupMembers(ctx)
+	must(t, err)
+	if len(grants) != 5 || len(members) != 1 {
+		t.Fatalf("refusals left %+v and %+v", grants, members)
+	}
+
+	for _, group := range []string{"ops", "team", "unused"} {
+		must(t, add(group, "bob", domain.RoleOperator))
+		if err := add(group, "bob", domain.RoleOperator); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("add to %s twice: %v", group, err)
+		}
+		must(t, remove(group, "bob", domain.RoleOperator))
+		if err := remove(group, "bob", domain.RoleOperator); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("remove from %s twice: %v", group, err)
+		}
+	}
+	must(t, s.DeleteGrant(ctx, ops, domain.RoleOperator, true))
+	if err := s.DeleteGrant(ctx, ops, domain.RoleOperator, true); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("delete an unknown grant: %v", err)
+	}
+
+	// The boundary follows the grant.
+	must(t, s.DeleteGrant(ctx, admins, domain.RoleSuperAdmin, true))
+	must(t, add("admins", "bob", domain.RoleOperator))
+	grant("group", "admins", "super_admin")
+	if err := remove("admins", "bob", domain.RoleOperator); !errors.Is(err, domain.ErrSuperAdminRequired) {
+		t.Errorf("remove once the group has super_admin again: %v", err)
+	}
+	must(t, remove("admins", "bob", domain.RoleSuperAdmin))
 }
 
 func testThemeRoundTrip(t *testing.T, newDB New) {

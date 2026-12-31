@@ -56,17 +56,21 @@ type PolicyStore interface {
 	// store that has none can still be bootstrapped.
 	ImportBootstrapAdmins(ctx context.Context, admins []PrincipalRef) (bool, error)
 	CreateGrant(ctx context.Context, g Grant) (Grant, error)
-	// DeleteGrant returns ErrLastSuperAdmin, deleting nothing, when
+	// DeleteGrant returns ErrSuperAdminRequired, deleting nothing, for a
+	// super_admin grant unless by is RoleSuperAdmin.
+	// It returns ErrLastSuperAdmin, deleting nothing, when
 	// keepSuperAdmin is set and removing a super_admin grant would leave no
 	// effective super admin: a user or mtls grant, or a grant to a group with
 	// at least one stored member.
-	DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error
+	DeleteGrant(ctx context.Context, id string, by Role, keepSuperAdmin bool) error
 	ListGroupMembers(ctx context.Context) ([]GroupMember, error)
-	AddGroupMember(ctx context.Context, m GroupMember) (GroupMember, error)
+	// AddGroupMember returns ErrSuperAdminRequired for a group with a
+	// super_admin grant unless by is RoleSuperAdmin.
+	AddGroupMember(ctx context.Context, m GroupMember, by Role) (GroupMember, error)
 	// RemoveGroupMember matches any principal type when principalType is empty.
-	// With keepSuperAdmin, removals from a super_admin group are guarded like
-	// DeleteGrant.
-	RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error
+	// Removals from a super_admin group are guarded by by and keepSuperAdmin
+	// like DeleteGrant.
+	RemoveGroupMember(ctx context.Context, group, principalType, principal string, by Role, keepSuperAdmin bool) error
 }
 
 // CeremonyOriginReader lists the registered ceremony origins.

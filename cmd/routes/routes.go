@@ -47,7 +47,7 @@ services and apps of projects.
 Sign in with a bearer token in PYLON_TOKEN or --token-file, or with a client
 certificate at the mTLS listener. Operators manage all routes, and the members
 of the team that owns a project those of the project. Some settings need an
-operator or a super admin.`,
+operator.`,
 	}
 	c.conn.AddFlags(cmd, "url")
 	cmd.PersistentFlags().BoolVar(&c.json, "json", false, "Print the JSON of the API; delete prints nothing")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,14 +19,13 @@ const maxRequestBody = 1 << 20 // 1 MiB
 
 func (a *Admin) register(mux *http.ServeMux) {
 	operator := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleOperator, h) }
-	super := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleSuperAdmin, h) }
 
 	mux.HandleFunc("GET /api/admin/services", operator(a.listServices))
-	mux.HandleFunc("POST /api/admin/services", super(a.createService))
+	mux.HandleFunc("POST /api/admin/services", operator(a.createService))
 	mux.HandleFunc("POST /api/admin/services/probe", operator(a.probeService))
 	mux.HandleFunc("GET /api/admin/services/{id}", operator(a.getService))
 	mux.HandleFunc("PUT /api/admin/services/{id}", operator(a.updateService))
-	mux.HandleFunc("DELETE /api/admin/services/{id}", super(a.deleteService))
+	mux.HandleFunc("DELETE /api/admin/services/{id}", operator(a.deleteService))
 
 	mux.HandleFunc("GET /api/admin/settings", operator(a.getSettings))
 	mux.HandleFunc("PATCH /api/admin/settings", operator(a.patchSettings))
@@ -47,15 +47,15 @@ func (a *Admin) register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/admin/theme", operator(a.putTheme))
 	mux.HandleFunc("DELETE /api/admin/theme", operator(a.deleteTheme))
 
-	// Everything under /api/admin/policy is super-admin only, including
-	// paths that do not exist.
-	mux.HandleFunc("/api/admin/policy/", super(http.NotFound))
-	mux.HandleFunc("GET /api/admin/policy/grants", super(a.listGrants))
-	mux.HandleFunc("POST /api/admin/policy/grants", super(a.createGrant))
-	mux.HandleFunc("DELETE /api/admin/policy/grants/{id}", super(a.deleteGrant))
-	mux.HandleFunc("GET /api/admin/policy/groups", super(a.listGroups))
-	mux.HandleFunc("POST /api/admin/policy/groups/{group}/members", super(a.addGroupMember))
-	mux.HandleFunc("DELETE /api/admin/policy/groups/{group}/members/{principal}", super(a.removeGroupMember))
+	// Everything under /api/admin/policy is for operators, including paths that
+	// do not exist. The handlers let only super admins change who is one.
+	mux.HandleFunc("/api/admin/policy/", operator(http.NotFound))
+	mux.HandleFunc("GET /api/admin/policy/grants", operator(a.listGrants))
+	mux.HandleFunc("POST /api/admin/policy/grants", operator(a.createGrant))
+	mux.HandleFunc("DELETE /api/admin/policy/grants/{id}", operator(a.deleteGrant))
+	mux.HandleFunc("GET /api/admin/policy/groups", operator(a.listGroups))
+	mux.HandleFunc("POST /api/admin/policy/groups/{group}/members", operator(a.addGroupMember))
+	mux.HandleFunc("DELETE /api/admin/policy/groups/{group}/members/{principal}", operator(a.removeGroupMember))
 }
 
 func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc {
@@ -91,6 +91,8 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 func writeStoreError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrSuperAdminRequired):
+		writeError(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin),
@@ -231,18 +233,7 @@ func (a *Admin) createService(w http.ResponseWriter, r *http.Request) {
 	writeProto(w, http.StatusCreated, protoService(svc))
 }
 
-// errServiceIdentity refuses operators a change of where a service lives or what
-// it is called: clients send users' tokens there.
-var errServiceIdentity = errors.New("only a super admin can change the name, url, probe_url or health_path of a service")
-
-// sameService reports whether a and b have the same addresses and name. The
-// answer at the health path names the service too.
-func sameService(a, b domain.ServiceRecord) bool {
-	return a.Name == b.Name && a.URL == b.URL && a.ProbeURL == b.ProbeURL && a.HealthPath == b.HealthPath
-}
-
-// updateService replaces a service. Only super admins may change what
-// sameService compares.
+// updateService replaces a service.
 func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	wait, ok := parseWait(w, r)
 	if !ok {
@@ -252,21 +243,11 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	claims, _ := ClaimsFromContext(r.Context())
-	role, err := a.role(r.Context(), claims)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
 	svc.ID = r.PathValue("id")
-	err = a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() error {
-		// Under the write lock, so that the stored addresses are current.
-		stored, err := a.store.GetService(r.Context(), svc.ID)
-		if err != nil {
+	err := a.mutateServices(r.Context(), wait, func() domain.ServiceTarget { return svc.Target() }, func() (err error) {
+		// Before the hosts, so that an unknown service is a 404.
+		if _, err := a.store.GetService(r.Context(), svc.ID); err != nil {
 			return err
-		}
-		if role < domain.RoleSuperAdmin && !sameService(svc, stored) {
-			return errServiceIdentity
 		}
 		if err := a.checkServiceHosts(r.Context(), svc); err != nil {
 			return err
@@ -274,10 +255,6 @@ func (a *Admin) updateService(w http.ResponseWriter, r *http.Request) {
 		svc, err = a.store.UpdateService(r.Context(), svc)
 		return err
 	})
-	if errors.Is(err, errServiceIdentity) {
-		writeError(w, http.StatusForbidden, err.Error())
-		return
-	}
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -355,6 +332,30 @@ func checkPrincipal(principalType, principal string, allowGroup bool) (string, e
 	return principal, nil
 }
 
+// policyRole returns the caller's role. On failure it answers the request and
+// returns false.
+func (a *Admin) policyRole(w http.ResponseWriter, r *http.Request) (domain.Role, bool) {
+	claims, _ := ClaimsFromContext(r.Context())
+	role, err := a.role(r.Context(), claims)
+	if err != nil {
+		writeStoreError(w, err)
+		return domain.RoleNone, false
+	}
+	return role, true
+}
+
+// groupRole is policyRole for a change of the members of group. It refuses
+// anyone but super admins if the group is a permanent super admin; the store
+// checks the grants.
+func (a *Admin) groupRole(w http.ResponseWriter, r *http.Request, group string) (domain.Role, bool) {
+	role, ok := a.policyRole(w, r)
+	if ok && role < domain.RoleSuperAdmin && slices.Contains(a.permanent, domain.PrincipalRef{Type: domain.PrincipalGroup, Principal: group}) {
+		writeStoreError(w, domain.ErrSuperAdminRequired)
+		return role, false
+	}
+	return role, ok
+}
+
 func (a *Admin) listGrants(w http.ResponseWriter, r *http.Request) {
 	grants, err := a.store.ListGrants(r.Context())
 	if err != nil {
@@ -380,6 +381,14 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	role, ok := a.policyRole(w, r)
+	if !ok {
+		return
+	}
+	if in.GetRole() == domain.RoleNameSuperAdmin && role < domain.RoleSuperAdmin {
+		writeStoreError(w, domain.ErrSuperAdminRequired)
+		return
+	}
 	grant, err := a.store.CreateGrant(r.Context(), domain.Grant{PrincipalType: in.GetPrincipalType(), Principal: principal, Role: in.GetRole()})
 	if err != nil {
 		writeStoreError(w, err)
@@ -389,7 +398,11 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) deleteGrant(w http.ResponseWriter, r *http.Request) {
-	if err := a.store.DeleteGrant(r.Context(), r.PathValue("id"), len(a.permanent) == 0); err != nil {
+	role, ok := a.policyRole(w, r)
+	if !ok {
+		return
+	}
+	if err := a.store.DeleteGrant(r.Context(), r.PathValue("id"), role, len(a.permanent) == 0); err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -419,7 +432,11 @@ func (a *Admin) addGroupMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	member, err := a.store.AddGroupMember(r.Context(), domain.GroupMember{Group: group, PrincipalType: in.GetPrincipalType(), Principal: principal})
+	role, ok := a.groupRole(w, r, group)
+	if !ok {
+		return
+	}
+	member, err := a.store.AddGroupMember(r.Context(), domain.GroupMember{Group: group, PrincipalType: in.GetPrincipalType(), Principal: principal}, role)
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -431,7 +448,11 @@ func (a *Admin) removeGroupMember(w http.ResponseWriter, r *http.Request) {
 	group := strings.TrimSpace(r.PathValue("group"))
 	principalType := r.URL.Query().Get("principal_type")
 	principal := normalizePrincipal(principalType, r.PathValue("principal"))
-	err := a.store.RemoveGroupMember(r.Context(), group, principalType, principal, len(a.permanent) == 0)
+	role, ok := a.groupRole(w, r, group)
+	if !ok {
+		return
+	}
+	err := a.store.RemoveGroupMember(r.Context(), group, principalType, principal, role, len(a.permanent) == 0)
 	if err != nil {
 		writeStoreError(w, err)
 		return

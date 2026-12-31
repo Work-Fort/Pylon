@@ -135,10 +135,6 @@ func (g *Registry) CreateEndpoint(ctx context.Context, e domain.Endpoint, c Call
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	// A route may still name the ID of a deleted endpoint.
-	if err := g.checkServiceEndpoint(ctx, e, c); err != nil {
-		return err
-	}
 	e.CreatedAt = g.now()
 	if err := g.store.CreateEndpoint(ctx, e); err != nil {
 		return err
@@ -147,7 +143,7 @@ func (g *Registry) CreateEndpoint(ctx context.Context, e domain.Endpoint, c Call
 }
 
 // UpdateEndpoint replaces the protocol, address, roles and state of an entry.
-// Only its source may; checkServiceEndpoint limits the address.
+// Only its source may.
 func (g *Registry) UpdateEndpoint(ctx context.Context, id string, in *pylonv1.EndpointEntry, baseRevision int64, c Caller) (*pylonv1.EndpointEntry, error) {
 	return g.changeEndpoint(ctx, id, c, func(e *domain.Endpoint) error {
 		if !c.owns(e.Source) {
@@ -156,11 +152,7 @@ func (g *Registry) UpdateEndpoint(ctx context.Context, id string, in *pylonv1.En
 		if baseRevision != e.Revision {
 			return &Error{Code: CodeStaleRevision, Message: fmt.Sprintf("The endpoint is at revision %d.", e.Revision), Field: "base_revision"}
 		}
-		old := e.URL
-		if err := setEndpoint(e, in); err != nil || e.URL == old {
-			return err
-		}
-		return g.checkServiceEndpoint(ctx, *e, c)
+		return setEndpoint(e, in)
 	})
 }
 

@@ -145,7 +145,7 @@ func TestBundleMismatchFailsRoute(t *testing.T) {
 	name := putBundle(t, b, in, []byte("tampered"))
 	g := New(Config{PublicURL: ownURL, Store: openStore(t), Bundles: b})
 	defer g.Close()
-	r, err := g.Create(ctx, in, Caller{Operator: true, Open: true})
+	r, err := g.Create(ctx, in, operator)
 	if err != nil {
 		t.Fatal(err)
 	}

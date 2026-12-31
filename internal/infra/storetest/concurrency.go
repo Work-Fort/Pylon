@@ -72,7 +72,7 @@ func testConcurrentWriters(t *testing.T, newDB New) {
 		must(t, err)
 		ids[i] = g.ID
 	}
-	if n := race("delete super admins", domain.ErrLastSuperAdmin, func(s domain.Store, i int) error { return s.DeleteGrant(ctx, ids[i], true) }); n != writers-1 {
+	if n := race("delete super admins", domain.ErrLastSuperAdmin, func(s domain.Store, i int) error { return s.DeleteGrant(ctx, ids[i], domain.RoleSuperAdmin, true) }); n != writers-1 {
 		t.Errorf("deleted %d of %d super admins, want all but one", n, writers)
 	}
 

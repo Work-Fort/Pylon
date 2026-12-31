@@ -38,8 +38,9 @@ func NewCmd() *cobra.Command {
 		Short: "Read and change who may manage a running daemon",
 		Long: `Read and change who may manage a running daemon.
 
-Sign in as a super admin with a bearer token in PYLON_TOKEN or --token-file, or
-with a client certificate at the mTLS listener.
+Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
+with a client certificate at the mTLS listener. Only a super admin can create or
+delete super_admin grants, and change the members of groups that have one.
 
 A principal is a user name or sub:<subject> (user), the name in a client
 certificate (mtls), or a group (group).`,

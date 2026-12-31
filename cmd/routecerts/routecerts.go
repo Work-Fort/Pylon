@@ -34,8 +34,7 @@ func NewCmd() *cobra.Command {
 
 With --url or PYLON_URL, the commands use the API of a running daemon, and
 changes apply at once. Sign in as an operator with a bearer token in PYLON_TOKEN
-or --token-file, or with a client certificate at the mTLS listener. Changes that
-loosen the rules need a super admin.
+or --token-file, or with a client certificate at the mTLS listener.
 
 Otherwise, or with --db-path or --database-url, they change the database
 directly, so run them as the user of the daemon. A running daemon follows within
