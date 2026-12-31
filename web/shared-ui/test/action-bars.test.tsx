@@ -133,7 +133,7 @@ describe('no borderless action buttons', () => {
 describe('a count and its bar are one thing', () => {
   const css = readFileSync('src/access/access.css', 'utf8');
 
-  it.each(PARTS.filter(([part]) => part === 'Checker' || part === 'Access, with an unsaved change'))('%s: the bar is coloured and beside its count, not a divider', async (_, open) => {
+  it.each(PARTS.filter(([part]) => ['Checker', 'Access, with an unsaved change', 'Bundles'].includes(part)))('%s: the bar is coloured and beside its count, not a divider', async (_, open) => {
     await open();
     const bars = all('void-progress');
     expect(bars.length).toBeGreaterThan(0);
@@ -144,10 +144,25 @@ describe('a count and its bar are one thing', () => {
     }
   }, 20_000);
 
+  it('Bundles: every service has a bar that matches its "X of Y allowed"', async () => {
+    await show({ view: 'bundles', bundle: 'service-admin' }, 'Given to');
+    await until(() => expect(all('void-accordion-trigger').length).toBeGreaterThan(1));
+    for (const trigger of all('void-accordion-trigger')) {
+      const [bar, ...more] = all('void-progress', trigger) as Array<HTMLElement & { value: number; max: number }>;
+      expect(more).toEqual([]);
+      expect(bar, name(trigger)).toBeTruthy();
+      expect(bar!.previousElementSibling!.textContent).toBe(`${bar!.value} of ${bar!.max} allowed`);
+    }
+  }, 20_000);
+
   it('the bar has a width of its own, so it never runs across the card', () => {
     const rule = css.match(/\.measure > void-progress \{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/flex: none;/);
     expect(rule).toMatch(/[^-]inline-size: \d+rem;/);
+    // Shorter still in a service's row, on wide and narrow screens.
+    const rows = [...css.matchAll(/\.trigger > \.measure > void-progress \{([^}]*)\}/g)].map((m) => m[1]);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).toMatch(/^ inline-size: \d+rem; $/);
   });
 });
 
