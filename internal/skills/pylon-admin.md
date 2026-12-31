@@ -407,8 +407,8 @@ section 7.
 ```sh
 pylon endpoints list                                 # or: --project prj_1 --source nexus --source-ref vm_1
 pylon endpoints get ep_1
-pylon endpoints create --name wiki --project prj_1 --address http://10.0.0.5:8080 --roles ui
-pylon endpoints update ep_1 --address http://10.0.0.6:8080
+pylon endpoints create --name wiki --project prj_1 --address http://wiki.example.com:8080 --roles ui
+pylon endpoints update ep_1 --address http://wiki2.example.com:8080
 pylon endpoints disable ep_1                         # of any source; --disabled false turns it on again
 pylon endpoints delete ep_1                          # for good: its routes can't serve again
 ```
