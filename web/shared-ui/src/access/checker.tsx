@@ -81,7 +81,7 @@ export const Checker: Component<{ world: World; unsaved: boolean }> = (props) =>
               <h2 aria-live="polite">
                 {number(answer().can.length)} of {number(props.world.actors.length)} people and agents have “{cap().label || cap().name}” {place()}
               </h2>
-              <void-progress color="info" aria-hidden="true" prop:value={answer().can.length} prop:max={Math.max(1, props.world.actors.length)} />
+              <void-progress aria-hidden="true" prop:value={answer().can.length} prop:max={Math.max(1, props.world.actors.length)} />
             </div>
             <p data-void-type="caption">
               {props.unsaved ? 'This answer includes your unsaved changes. ' : ''}

@@ -133,12 +133,13 @@ describe('no borderless action buttons', () => {
 describe('a count and its bar are one thing', () => {
   const css = readFileSync('src/access/access.css', 'utf8');
 
-  it.each(PARTS.filter(([part]) => ['Checker', 'Access, with an unsaved change', 'Bundles'].includes(part)))('%s: the bar is coloured and beside its count, not a divider', async (_, open) => {
+  it.each(PARTS.filter(([part]) => ['Checker', 'Access, with an unsaved change', 'Bundles'].includes(part)))('%s: the bar is in the accent colour and beside its count, not a divider', async (_, open) => {
     await open();
     const bars = all('void-progress');
     expect(bars.length).toBeGreaterThan(0);
     for (const bar of bars) {
-      expect(bar.getAttribute('color')).toBe('info');
+      // Voidable's default is the primary accent: how much is used. Blue (`info`) means new.
+      expect(bar.getAttribute('color')).toBe('default');
       expect(bar.parentElement!.className).toBe('measure');
       expect(bar.previousElementSibling!.textContent).toMatch(/[\d,]+ of [\d,]+/);
     }

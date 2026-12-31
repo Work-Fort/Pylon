@@ -345,7 +345,7 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
                                   <span>{s.label}</span>
                                   <span class="measure">
                                     <void-badge class="count" variant="outline">{allowed().size} of {offered.length} allowed</void-badge>
-                                    <void-progress color="info" aria-hidden="true" prop:value={allowed().size} prop:max={Math.max(1, offered.length)} />
+                                    <void-progress aria-hidden="true" prop:value={allowed().size} prop:max={Math.max(1, offered.length)} />
                                   </span>
                                 </span>
                               </void-accordion-trigger>
