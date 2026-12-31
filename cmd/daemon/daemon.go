@@ -612,21 +612,37 @@ func importBootstrapAdmins(ctx context.Context, store domain.PolicyStore, admins
 type signIn struct {
 	validator domain.TokenValidator
 	discovery domain.OIDCDiscovery
-	public    map[string]http.Handler
-	admins    []domain.PrincipalRef
+	// audience and jwksURL are what services need to check the same tokens.
+	audience string
+	jwksURL  func() string
+	public   map[string]http.Handler
+	admins   []domain.PrincipalRef
 	// shellURL is where the app shell is, if sign-in itself says so.
 	shellURL string
+}
+
+// serverConfig returns the part of the server's configuration that depends on
+// how users sign in.
+func (s signIn) serverConfig() pylonDaemon.ServerConfig {
+	return pylonDaemon.ServerConfig{
+		Discovery:    domain.DiscoveryResponse{OIDC: s.discovery},
+		Validator:    s.validator,
+		OIDCAudience: s.audience,
+		OIDCJWKSURL:  s.jwksURL,
+		Public:       s.public,
+	}
 }
 
 // externalSignIn relies on the identity provider given with --oidc-issuer.
 // Without a client ID Pylon only validates tokens: discovery then has no client
 // ID and no scopes, so that clients don't offer sign-in.
 func externalSignIn(ctx context.Context, opts runOptions) (signIn, error) {
+	audiences := config.ParseCSV(opts.oidcAudiences)
 	validator, err := oidc.New(ctx, oidc.Config{
 		IssuerURL:     opts.oidcIssuer,
 		JWKSURL:       opts.oidcJWKSURL,
 		ClientID:      opts.oidcClientID,
-		Audiences:     config.ParseCSV(opts.oidcAudiences),
+		Audiences:     audiences,
 		CACertPath:    opts.oidcCACert,
 		JWKSCacheFile: opts.jwksCacheFile,
 	})
@@ -639,8 +655,14 @@ func externalSignIn(ctx context.Context, opts runOptions) (signIn, error) {
 			scopes = []string{"openid", "profile", "email", "groups"}
 		}
 	}
+	audience := strings.TrimSpace(opts.oidcClientID)
+	if len(audiences) > 0 {
+		audience = audiences[0]
+	}
 	return signIn{
 		validator: validator,
+		audience:  audience,
+		jwksURL:   validator.JWKSURL,
 		discovery: domain.OIDCDiscovery{IssuerURL: opts.oidcIssuer, ClientID: opts.oidcClientID, Scopes: scopes},
 	}, nil
 }
@@ -653,6 +675,8 @@ func localSignIn(ctx context.Context, store domain.LocalAuthStore) (signIn, erro
 	}
 	return signIn{
 		validator: provider,
+		audience:  provider.Audience(),
+		jwksURL:   provider.JWKSURL,
 		discovery: provider.Discovery(),
 		public:    provider.Routes(),
 		admins:    []domain.PrincipalRef{provider.Admin()},
@@ -1376,20 +1400,15 @@ func run(opts runOptions) error {
 		admin.Telemetry = usageTelemetry
 	}
 
-	serverConfig := pylonDaemon.ServerConfig{
-		Bind:      opts.bind,
-		Port:      opts.port,
-		Registry:  registry,
-		Discovery: domain.DiscoveryResponse{OIDC: auth.discovery},
-		Validator: auth.validator,
-		Public:    auth.public,
-		Admin:     admin,
-		Version:   opts.version,
-		DB:        store,
-		Routes:    routeRegistry,
-		Projects:  projects,
-		Sources:   sources,
-	}
+	serverConfig := auth.serverConfig()
+	serverConfig.Bind, serverConfig.Port = opts.bind, opts.port
+	serverConfig.Registry = registry
+	serverConfig.Admin = admin
+	serverConfig.Version = opts.version
+	serverConfig.DB = store
+	serverConfig.Routes = routeRegistry
+	serverConfig.Projects = projects
+	serverConfig.Sources = sources
 	if follower != nil {
 		if opts.nexusSecretFile != "" {
 			serverConfig.VMEvents = follower

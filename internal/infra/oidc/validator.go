@@ -57,6 +57,7 @@ type Validator struct {
 
 	mu            sync.RWMutex
 	keySet        jwk.Set
+	discoveredURL string // where keySet came from, if the issuer said so
 	lastForcedRef time.Time
 
 	refreshMu sync.Mutex
@@ -119,6 +120,18 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 	go v.refreshLoop(ctx, refreshInterval)
 
 	return v, nil
+}
+
+// JWKSURL returns the configured JWKS URL, else the one from which the issuer's
+// keys were last fetched. It is empty while Pylon only has keys from the cache
+// file. It makes no request. The URL may hold credentials.
+func (v *Validator) JWKSURL() string {
+	if v.jwksURL != "" {
+		return v.jwksURL
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.discoveredURL
 }
 
 func checkJWKSURL(raw string) error {
@@ -306,6 +319,9 @@ func (v *Validator) refresh(ctx context.Context) error {
 
 	v.mu.Lock()
 	v.keySet = set
+	if v.jwksURL == "" {
+		v.discoveredURL = jwksURL
+	}
 	v.mu.Unlock()
 
 	if v.jwksCacheFile != "" {
@@ -331,10 +347,11 @@ func (v *Validator) discoverJWKSURL(ctx context.Context) (string, error) {
 	if err := json.Unmarshal(discBytes, &doc); err != nil {
 		return "", fmt.Errorf("decode oidc discovery: %w", err)
 	}
-	if strings.TrimSpace(doc.JWKSURI) == "" {
+	jwksURI := strings.TrimSpace(doc.JWKSURI)
+	if jwksURI == "" {
 		return "", fmt.Errorf("oidc discovery missing jwks_uri")
 	}
-	return doc.JWKSURI, nil
+	return jwksURI, nil
 }
 
 func (v *Validator) fetchBytes(ctx context.Context, url string) ([]byte, error) {

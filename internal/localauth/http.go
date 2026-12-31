@@ -100,7 +100,7 @@ func (p *Provider) configuration(w http.ResponseWriter, _ *http.Request) {
 		"issuer":                                p.auth.Issuer,
 		"authorization_endpoint":                p.auth.Issuer + authorizePath,
 		"token_endpoint":                        p.auth.Issuer + tokenPath,
-		"jwks_uri":                              p.auth.Issuer + jwksPath,
+		"jwks_uri":                              p.JWKSURL(),
 		"scopes_supported":                      scopes,
 		"response_types_supported":              []string{"code"},
 		"response_modes_supported":              []string{"query"},
