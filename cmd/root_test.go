@@ -63,7 +63,11 @@ func TestCommandsAreRegistered(t *testing.T) {
 		"update-notices get", "update-notices enable", "update-notices disable",
 		"ceremony-origins list", "ceremony-origins get", "ceremony-origins create", "ceremony-origins update", "ceremony-origins delete",
 		"routes list", "routes get", "routes create", "routes update", "routes delete",
-		"network-policies list", "network-policies get", "network-policies create", "network-policies update", "network-policies delete"} {
+		"network-policies list", "network-policies get", "network-policies create", "network-policies update", "network-policies delete",
+		"endpoints list", "endpoints get", "endpoints create", "endpoints update", "endpoints disable", "endpoints delete",
+		"route-certs settings",
+		"route-certs grant list", "route-certs grant add", "route-certs grant remove",
+		"route-certs internal list", "route-certs internal add", "route-certs internal remove"} {
 		cmd, _, err := rootCmd.Find(strings.Fields(path))
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -146,6 +150,20 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 		"network-policies create":     {"x", "not set"},
 		"network-policies update":     {"x", "not set"},
 		"network-policies delete":     {"x", ""},
+		"endpoints list":              {"", ""},
+		"endpoints get":               {"x", ""},
+		"endpoints create":            {"", "not set"},
+		"endpoints update":            {"x", "at least one of the flags"},
+		"endpoints disable":           {"x", ""},
+		"endpoints delete":            {"x", ""},
+		// These use the database without PYLON_URL.
+		"route-certs settings":        {"", ""},
+		"route-certs grant list":      {"", ""},
+		"route-certs grant add":       {"prj a.test", ""},
+		"route-certs grant remove":    {"prj a.test", ""},
+		"route-certs internal list":   {"", ""},
+		"route-certs internal add":    {"a.test", ""},
+		"route-certs internal remove": {"a.test", ""},
 	}
 	var check func(cmd *cobra.Command)
 	check = func(cmd *cobra.Command) {
@@ -157,7 +175,7 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 			t.Errorf("%s isn't tested here", name)
 		}
 	}
-	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies"} {
+	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "route-certs"} {
 		cmd, _, err := rootCmd.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)
@@ -179,6 +197,26 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 				t.Errorf("home contains %v, want nothing", entries)
 			}
 		})
+	}
+}
+
+// Without the URL of a daemon, route-certs finds the database in the daemon's
+// config, and doesn't run without it.
+func TestRouteCertsOnTheDatabaseReadsTheConfig(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	err := run(t, map[string]string{"PYLON_CONFIG": missing}, "route-certs", "grant", "list")
+	if err == nil || !strings.Contains(err.Error(), "read config") {
+		t.Errorf("error = %v, want one about the config", err)
+	}
+
+	dir := t.TempDir()
+	db, config := filepath.Join(dir, "configured.db"), filepath.Join(dir, "pylon.yaml")
+	if err := os.WriteFile(config, []byte("db-path: "+db+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(t, map[string]string{"PYLON_CONFIG": config}, "route-certs", "grant", "list")
+	if err == nil || !strings.Contains(err.Error(), db) {
+		t.Errorf("error = %v, want one that names %s, which doesn't exist", err, db)
 	}
 }
 

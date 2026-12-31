@@ -480,7 +480,9 @@ Repeating a stored value isn't a change. Everything else needs only `operator`.
 
 An internal suffix can't be removed, not by a super admin or with `pylon route-certs internal remove` either, while a grant with `public` covers names under it that no other internal suffix covers: public CAs publish every name they certify, and that can't be undone. This holds with public certificates turned off too. Take `public` away from the grant first.
 
-Or change them on the Pylon host, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply, except that whoever can write the database needs no role. The commands find it like the daemon does, with `--db-path`, `--database-url` or their environment variables. `grant add` always allows internal certificates; only the API can grant `public` alone:
+`pylon route-certs` makes these calls when `--url` or `PYLON_URL` is set (`pylon skills show pylon-admin`, section 8).
+
+Or change them on the Pylon host with the same commands, without `PYLON_URL` or with `--db-path` or `--database-url`, as the user of the daemon, which follows within 30 seconds. Changed settings get a new `revision` here too, and the same checks apply, except that whoever can write the database needs no role. The commands find it like the daemon does, with `--db-path`, `--database-url` or their environment variables. `grant add` always allows internal certificates; only the API can grant `public` alone:
 
 ```sh
 pylon route-certs settings --internal-directory https://ca.example.com/acme/pylon/directory --internal-eab-key-id KEY_ID
