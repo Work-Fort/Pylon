@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins) and /api/admin/policy grants and groups.
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), /api/admin/policy grants and groups, and the CLI for routes and network policies (/v1/routes, /v1/network-policies).
 ---
 
 # Pylon Management API
@@ -354,4 +354,47 @@ pylon ceremony-origins get keys
 pylon ceremony-origins create --id keys --origin https://keys.example.com   # super_admin
 pylon ceremony-origins update keys --origin https://keys2.example.com       # super_admin
 pylon ceremony-origins delete keys                                          # super_admin
+```
+
+## 7. Routes and network policies with the CLI (`operator`; members of a project's team: its routes)
+
+The rules of `/v1/routes` and `/v1/network-policies` are in `pylon skills show pylon-daemon` (*Routes* and *Network
+policies*), and the fields that need more care in section 3. Sign in as there. `--json` prints the API's answer, with the
+pages of a list put together; `delete --json` prints nothing. Errors end with the `code` and `field` of the API.
+
+```sh
+pylon routes list                                    # or: --project prj_1
+pylon routes get rte_1
+pylon routes create --file route.json                # - is standard input
+pylon routes update rte_1 --file route.json --base-revision 3
+pylon routes delete rte_1
+```
+
+`route.json` is a `Route` of `pylon.v1` route.proto, or the whole request with the route in `"route"`:
+
+```json
+{"project_id": "prj_1", "display_name": "Wiki",
+ "listener": {"protocol": "ROUTE_PROTOCOL_HTTP", "port": 8080, "match": {"host": "wiki.example.com"}},
+ "upstream": {"service_endpoint": {"endpoint_id": "ep_wiki"}},
+ "access": {"mode": "ROUTE_ACCESS_MODE_AUTHENTICATED"}}
+```
+
+- The CLI refuses fields and enum names it doesn't know, which the API mostly ignores.
+- `update` replaces the whole route, so start from what `get --json` prints. To turn a route off or on, add `disabled`
+  next to `route`:
+
+  ```sh
+  pylon routes get rte_1 --json | jq '.disabled = true' | pylon routes update rte_1 --file -
+  ```
+
+- `update` needs the current revision, else `409 stale_revision`. It takes `--base-revision`, then `base_revision` next to
+  `route` in the file, and else reads the current one first. It ignores the `revision` in the route itself. So give the
+  revision you read, or you overwrite what others changed since.
+
+```sh
+pylon network-policies list
+pylon network-policies get office
+pylon network-policies create office --cidrs 10.20.0.0/16,fd00:20::/64
+pylon network-policies update office --cidrs 10.20.0.0/16,10.21.0.0/16   # the complete new list; or with --base-revision 1
+pylon network-policies delete office                                     # routes that name it fail
 ```

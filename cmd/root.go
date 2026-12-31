@@ -16,9 +16,11 @@ import (
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
+	networkpoliciesCmd "github.com/Work-Fort/Pylon/cmd/networkpolicies"
 	policyCmd "github.com/Work-Fort/Pylon/cmd/policy"
 	reconcilerestoreCmd "github.com/Work-Fort/Pylon/cmd/reconcilerestore"
 	routecertsCmd "github.com/Work-Fort/Pylon/cmd/routecerts"
+	routesCmd "github.com/Work-Fort/Pylon/cmd/routes"
 	servicesCmd "github.com/Work-Fort/Pylon/cmd/services"
 	settingsCmd "github.com/Work-Fort/Pylon/cmd/settings"
 	skillsCmd "github.com/Work-Fort/Pylon/cmd/skills"
@@ -98,6 +100,7 @@ var oneShotCommands = []string{
 	localinitCmd.Name, localsecretCmd.Name, skillsCmd.Name,
 	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
 	themeCmd.Name, telemetryCmd.Name, updatenoticesCmd.Name, ceremonyoriginsCmd.Name,
+	routesCmd.Name, networkpoliciesCmd.Name,
 }
 
 // isOneShot reports whether cmd is one of oneShotCommands or below one.
@@ -142,9 +145,11 @@ func init() {
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
+	rootCmd.AddCommand(networkpoliciesCmd.NewCmd())
 	rootCmd.AddCommand(policyCmd.NewCmd())
 	rootCmd.AddCommand(reconcilerestoreCmd.NewCmd())
 	rootCmd.AddCommand(routecertsCmd.NewCmd())
+	rootCmd.AddCommand(routesCmd.NewCmd())
 	rootCmd.AddCommand(servicesCmd.NewCmd())
 	rootCmd.AddCommand(settingsCmd.NewCmd())
 	rootCmd.AddCommand(skillsCmd.NewCmd())

@@ -20,16 +20,26 @@ import (
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/routes"
 	"github.com/Work-Fort/Pylon/internal/telemetry"
 	"github.com/Work-Fort/Pylon/internal/updates"
 )
 
 // Tokens of the callers that the API knows.
 const (
-	User     = "user"     // no role
+	User     = "user"     // no role, a member of the team that owns Project
 	Operator = "operator" // from the group "operators"
 	Super    = "super"    // the user "root", the only super admin
 )
+
+// Project is the Hive ID of the only project whose routes User may manage.
+const Project = "prj_alice"
+
+type projects struct{}
+
+func (projects) AllowsProject(c domain.Claims, id string) bool {
+	return c.Username == "alice" && id == Project
+}
 
 // API is a running management API.
 type API struct {
@@ -133,7 +143,9 @@ func start(t *testing.T, configure func(domain.Store, *daemon.Registry, *daemon.
 	if configure != nil {
 		configure(store, registry, admin)
 	}
-	server, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Validator: validator{
+	reg := routes.New(routes.Config{Store: store, PublicURL: "https://pylon.example", Projects: projects{}})
+	t.Cleanup(reg.Close)
+	server, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Routes: reg, Projects: projects{}, Validator: validator{
 		User:     {Subject: "1", Username: "alice"},
 		Operator: {Subject: "2", Username: "oscar", Groups: []string{"operators"}},
 		Super:    {Subject: "3", Username: "root"},
