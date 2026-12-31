@@ -94,6 +94,9 @@
 :is(.access, .access-dialog) void-tree-item-meta { position: relative; }
 :is(.access, .access-dialog) .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :is(.access, .access-dialog) .trigger { flex: 1; inline-size: 100%; }
+/* One bar per service: short, and each at the same place, so that they compare down the list. */
+:is(.access, .access-dialog) .trigger > .measure { flex: none; flex-wrap: nowrap; gap: var(--void-space-3); }
+:is(.access, .access-dialog) .trigger > .measure > void-progress { inline-size: 8rem; }
 :is(.access, .access-dialog) .inherited { display: flex; flex-direction: column; gap: var(--void-space-3); padding-block-end: var(--void-space-4); }
 :is(.access, .access-dialog) .inherited > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--void-space-1) var(--void-space-4); align-items: baseline; }
 :is(.access, .access-dialog) .field-label { display: block; font-size: var(--void-text-sm); font-weight: 600; }
@@ -130,6 +133,7 @@
   :is(.access, .access-dialog) .people-back { display: block; }
   :is(.access, .access-dialog) .inherited > div { grid-template-columns: minmax(0, 1fr); }
   :is(.access, .access-dialog) .head-search { flex: 1 1 100%; }
+  :is(.access, .access-dialog) .trigger > .measure > void-progress { inline-size: 4rem; }
   :is(.access, .access-dialog) void-card-header > void-segmented-control { margin-inline-start: 0; }
   /* The count goes above the buttons, which stay on one line. */
   :is(.access, .access-dialog) .change-bar { flex-wrap: wrap; gap: var(--void-space-2) var(--void-space-3); padding-inline: var(--void-space-4); }
