@@ -29,6 +29,7 @@ func Run(t *testing.T, newDB New) {
 		{"ServiceConflictsAndNotFound", testServiceConflictsAndNotFound},
 		{"PolicyRecords", testPolicyRecords},
 		{"SuperAdminGuard", testSuperAdminGuard},
+		{"SuperAdminBoundary", testSuperAdminBoundary},
 		{"ThemeRoundTrip", testThemeRoundTrip},
 		{"ServiceCommandsPathRoundTrip", testServiceCommandsPathRoundTrip},
 		{"Ping", testPing},

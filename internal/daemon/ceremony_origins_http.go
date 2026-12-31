@@ -20,14 +20,14 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// registerCeremonyOrigins adds the pylon.v1 ceremony origin API. Operators
-// read; only super admins write.
+// registerCeremonyOrigins adds the pylon.v1 ceremony origin API. Only
+// operators read and write.
 func (a *Admin) registerCeremonyOrigins(mux *http.ServeMux) {
 	read := func(h http.HandlerFunc) http.HandlerFunc {
 		return a.requireOr(domain.RoleOperator, ceremonyForbidden("Only operators can read this."), h)
 	}
 	write := func(h http.HandlerFunc) http.HandlerFunc {
-		return a.requireOr(domain.RoleSuperAdmin, ceremonyForbidden("Only super admins can change ceremony origins."), h)
+		return a.requireOr(domain.RoleOperator, ceremonyForbidden("Only operators can change ceremony origins."), h)
 	}
 	mux.HandleFunc("GET /api/admin/ceremony-origins", read(a.listCeremonyOrigins))
 	mux.HandleFunc("POST /api/admin/ceremony-origins", write(a.createCeremonyOrigin))

@@ -68,11 +68,11 @@ func TestCatalogSourcesCLI(t *testing.T) {
 	for _, out := range []string{run(apitest.User, "list"), run(apitest.Operator, "list"), run(apitest.Super, "list"), run("", as(service, "list")...)} {
 		has(out, "ID NAME URL", official+" WorkFort Armory https://apps.workfort.dev/catalog.json")
 	}
-	has(run(apitest.Super, "get", official), "id="+official, "name=WorkFort Armory", "url=https://apps.workfort.dev/catalog.json")
+	has(run(apitest.Operator, "get", official), "id="+official, "name=WorkFort Armory", "url=https://apps.workfort.dev/catalog.json")
 
 	api.Sent()
 	var one struct{ ID, Name, URL string }
-	out := run(apitest.Super, "create", "--name", "Our apps", "--url", "http://10.0.0.5/catalog.json", "--json")
+	out := run(apitest.Operator, "create", "--name", "Our apps", "--url", "http://10.0.0.5/catalog.json", "--json")
 	if err := json.Unmarshal([]byte(out), &one); err != nil || one.ID == "" || one.Name != "Our apps" || one.URL != "http://10.0.0.5/catalog.json" {
 		t.Fatalf("create --json printed %q (error %v)", out, err)
 	}
@@ -91,21 +91,20 @@ func TestCatalogSourcesCLI(t *testing.T) {
 	for _, args := range [][]string{{"get", official}, create, update, {"delete", official}} {
 		refused("pylon answered 401: ", "", args...)
 		refused("pylon answered 403: forbidden", apitest.User, args...)
-		refused("pylon answered 403: forbidden", apitest.Operator, args...)
 		refused("pylon answered 403: forbidden", "", as(service, args...)...)
 	}
 	refused("pylon answered 401: ", "", "list")
 	for _, args := range [][]string{{"get", "nope"}, {"update", "nope", "--name", "x"}, {"delete", "nope"}} {
-		refused("pylon answered 404: not found", apitest.Super, args...)
+		refused("pylon answered 404: not found", apitest.Operator, args...)
 	}
-	refused("pylon answered 409: already exists", apitest.Super, "create", "--name", "x", "--url", "http://10.0.0.5/catalog.json")
-	refused("pylon answered 409: already exists", apitest.Super, "update", official, "--url", "http://10.0.0.5/catalog.json")
-	refused("pylon answered 400: url must be an absolute http or https URL", apitest.Super, "create", "--name", "x", "--url", "ftp://x.example.com")
-	refused("pylon answered 400: name is required", apitest.Super, "update", one.ID, "--name", "")
+	refused("pylon answered 409: already exists", apitest.Operator, "create", "--name", "x", "--url", "http://10.0.0.5/catalog.json")
+	refused("pylon answered 409: already exists", apitest.Operator, "update", official, "--url", "http://10.0.0.5/catalog.json")
+	refused("pylon answered 400: url must be an absolute http or https URL", apitest.Operator, "create", "--name", "x", "--url", "ftp://x.example.com")
+	refused("pylon answered 400: name is required", apitest.Operator, "update", one.ID, "--name", "")
 	api.Sent()
-	refused(`"name", "url" not set`, apitest.Super, "create")
-	refused("at least one of the flags", apitest.Super, "update", one.ID)
-	refused("ID is empty", apitest.Super, "delete", "")
+	refused(`"name", "url" not set`, apitest.Operator, "create")
+	refused("at least one of the flags", apitest.Operator, "update", one.ID)
+	refused("ID is empty", apitest.Operator, "delete", "")
 	sent()
 	if after := stored(); !slices.Equal(after, before) {
 		t.Errorf("refused requests changed %+v to %+v", before, after)
@@ -113,13 +112,13 @@ func TestCatalogSourcesCLI(t *testing.T) {
 
 	// update sends only what was given.
 	at := path + "/" + one.ID
-	has(run(apitest.Super, "update", one.ID, "--name", "Ours"), "id="+one.ID, "name=Ours", "url=http://10.0.0.5/catalog.json")
-	has(run(apitest.Super, "update", one.ID, "--url", "https://apps.example.com/catalog.json"), "name=Ours", "url=https://apps.example.com/catalog.json")
+	has(run(apitest.Operator, "update", one.ID, "--name", "Ours"), "id="+one.ID, "name=Ours", "url=http://10.0.0.5/catalog.json")
+	has(run(apitest.Operator, "update", one.ID, "--url", "https://apps.example.com/catalog.json"), "name=Ours", "url=https://apps.example.com/catalog.json")
 	sent("PATCH "+at+` {"name":"Ours"}`, "PATCH "+at+` {"url":"https://apps.example.com/catalog.json"}`)
 
-	has(run(apitest.Super, "delete", one.ID), "deleted="+one.ID)
+	has(run(apitest.Operator, "delete", one.ID), "deleted="+one.ID)
 	sent("DELETE " + at)
-	if out := run(apitest.Super, "delete", official, "--json"); out != "" {
+	if out := run(apitest.Operator, "delete", official, "--json"); out != "" {
 		t.Errorf("delete --json printed %q", out)
 	}
 	if left := stored(); len(left) != 0 {

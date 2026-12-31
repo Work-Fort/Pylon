@@ -321,24 +321,24 @@ func TestAdmin_MTLSListener(t *testing.T) {
 	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/groups/agent-operations/members",
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusCreated)
 
-	setPublicURL(t, d, "https://pylon.example")
-	for _, setting := range []string{`{"public_url":""}`, `{"app_domain":"apps.test"}`} {
-		call(t, agent, "", "PATCH", secure+"/api/admin/settings", setting, http.StatusForbidden)
-	}
-	// Operators can't decide where users' tokens go. The issuer is on 127.0.0.1.
-	out := call(t, agent, "", "POST", secure+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":18080,`+
-		`"match":{"host":"127.0.0.1"}},"upstream":{"service_endpoint":{"endpoint_id":"ep"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, http.StatusForbidden)
-	if !strings.Contains(string(out), "super admin") {
-		t.Errorf("route on the host of the issuer: %s", out)
-	}
-	call(t, agent, "", "POST", secure+"/api/admin/services", svc, http.StatusForbidden)
-	call(t, http.DefaultClient, super, "POST", public+"/api/admin/services", svc, http.StatusCreated)
+	// Operators manage everything but who is a super admin.
+	call(t, agent, "", "PATCH", secure+"/api/admin/settings", `{"public_url":"https://pylon.example"}`, http.StatusOK)
+	call(t, agent, "", "POST", secure+"/api/admin/endpoints", `{"id":"ep","project_id":"prj","url":"http://127.0.0.1:1"}`, http.StatusCreated)
+	// The issuer is on 127.0.0.1.
+	_, port, _ := net.SplitHostPort(freeAddr(t))
+	call(t, agent, "", "POST", secure+"/v1/routes", `{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":`+port+`,`+
+		`"match":{"host":"127.0.0.1"}},"upstream":{"service_endpoint":{"endpoint_id":"ep"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}}`, http.StatusCreated)
+	call(t, agent, "", "POST", secure+"/api/admin/services", svc, http.StatusCreated)
 	call(t, agent, "", "PATCH", secure+"/api/admin/settings", `{"fort_name":"via-mtls"}`, http.StatusOK)
 	waitServices(t, agent, "", secure, "api")
-	call(t, agent, "", "GET", secure+"/api/admin/policy/grants", "", http.StatusForbidden)
+	call(t, agent, "", "GET", secure+"/api/admin/policy/grants", "", http.StatusOK)
+	call(t, agent, "", "POST", secure+"/api/admin/policy/groups/admins/members",
+		`{"principal_type":"mtls","principal":"helper"}`, http.StatusCreated)
+	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/grants",
+		`{"principal_type":"group","principal":"admins","role":"super_admin"}`, http.StatusCreated)
 	call(t, agent, "", "POST", secure+"/api/admin/policy/grants",
 		`{"principal_type":"mtls","principal":"ci","role":"super_admin"}`, http.StatusForbidden)
-	call(t, agent, "", "POST", secure+"/api/admin/policy/groups/admin/members",
+	call(t, agent, "", "POST", secure+"/api/admin/policy/groups/admins/members",
 		`{"principal_type":"mtls","principal":"ci"}`, http.StatusForbidden)
 	call(t, http.DefaultClient, super, "GET", public+"/api/admin/policy/grants", "", http.StatusOK)
 }

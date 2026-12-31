@@ -38,7 +38,7 @@ func NewCmd() *cobra.Command {
 The settings are in the daemon's database, and a change applies at once, without
 a restart. Settings: ` + strings.Join(keys, ", ") + `.
 
-Sign in as an operator, or as a super admin to change app_domain or public_url, with a bearer token in PYLON_TOKEN or --token-file, or
+Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
 with a client certificate at the mTLS listener.`,
 	}
 	conn.AddFlags(cmd, "url")

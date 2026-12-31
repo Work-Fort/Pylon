@@ -127,7 +127,7 @@ Notes:
 
 The isolated origins on which people use a hardware key, by ID, for every caller. `ceremony_origins` is omitted when there
 are none. Pylon reads them from its database at every request, never from a service's health answer, and
-`GET /api/discovery` doesn't have them. Super admins register them (`pylon skills show pylon-admin`, section 6).
+`GET /api/discovery` doesn't have them. Operators register them (`pylon skills show pylon-admin`, section 6).
 
 | Field | Type | Meaning |
 |---|---|---|

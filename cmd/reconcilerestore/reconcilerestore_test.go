@@ -94,7 +94,7 @@ func newFort(t *testing.T, isSQLite bool, env, location, driver, dsn string, ope
 		f.must(err)
 		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "alice", Role: "super_admin"})
 		f.must(err)
-		_, err = s.AddGroupMember(ctx, domain.GroupMember{Group: "ops", PrincipalType: "mtls", Principal: "ci"})
+		_, err = s.AddGroupMember(ctx, domain.GroupMember{Group: "ops", PrincipalType: "mtls", Principal: "ci"}, domain.RoleSuperAdmin)
 		f.must(err)
 		f.must(s.PutTheme(ctx, []byte(`{"theme":"void"}`)))
 		_, err = s.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"})

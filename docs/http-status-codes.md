@@ -334,13 +334,13 @@ token is opaque: never send a WorkFort credential to the host of such a route.
 | Status | `RouteError` code | When creating, changing or enabling the route |
 |--------|-------------------|---------|
 | 422 | `invalid_route` | The route isn't an `http` listener, or an `https` listener that ends TLS, with `open` access and a `service_endpoint`. Never with `tls_mode` `passthrough` |
-| 403 | `open_access_denied` | The caller isn't a super admin |
+| 403 | `open_access_denied` | The caller isn't an operator |
 | 403 | `forbidden` | `public_url` is empty, so Pylon can't keep the route off its own host (not with `--local-auth`) |
 | 409 | `listener_conflict` | Another route uses the host, on any port or path, or it is the host of `public_url`, the issuer, a service or a ceremony origin, or is `app_domain` or above or below it. Also for another route that comes later |
 
 Later changes can't get around this:
 
-- For an endpoint of source `operator`, only a super admin can set a new address
+- Only operators can set a new address of an endpoint of source `operator`
   (`403 forbidden`).
 - A service on the route's host gets `409`, and so does `public_url`. If `app_domain`
   moves there or `public_url` is emptied, the route becomes `failed` and isn't served.
@@ -408,7 +408,6 @@ certificate it accepts. They belong to the route, so moving the endpoint
 | 422 | `invalid_route` | `tls_server_name` isn't a lowercase host name (a single label such as `ledger` is fine), or is an IP address, or has a wildcard, underscore, port or trailing dot |
 | 422 | `invalid_route` | `INTERNAL`, but Pylon runs without `--route-upstream-ca-cert` |
 | 403 | `forbidden` | The caller isn't an operator, and the stored or the new route has a `tls_server_name` or `INTERNAL`. Every update counts, also one that only renames or disables the route, and so does deleting it. A caller who may not see the route gets `404` |
-| 403 | `open_access_denied` | The caller isn't a super admin, and the stored or the new route also has `open` access |
 
 A certificate that doesn't pass gets `502` on `http` and `https` routes, and closes the
 connection on `tcp` and `tls` ones. Pylon never tries other CAs or plain text. If it
@@ -797,12 +796,11 @@ without path (not even `/`), query, fragment or credentials, such as
 Pylon protects its host on every port like that of a service (see
 [Roles](#roles)), and `app_domain` can't be on the same site.
 
-Only a `super_admin` can change `public_url` and `app_domain`. Operators can still
-send a `PATCH` that repeats the stored values. While `public_url` is empty, Pylon
-doesn't know its own address, so it logs a warning at every start and:
+While `public_url` is empty, Pylon doesn't know its own address, so it logs a
+warning at every start and:
 
 - `app_domain` can't be set (`400`), and its deprecated flag isn't imported.
-- Only a `super_admin` can add or enable a route, or change its listener or
+- Only operators can add or enable a route, or change its listener or
   upstream (`403`). Others can still rename, disable and delete routes.
 - No [ceremony origin](#ceremony-origins) can be registered (`409`).
 - Stored routes and a stored `app_domain` keep working.
@@ -1029,21 +1027,23 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 | Role | Allows | Held by |
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
-| `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, `/api/admin/telemetry`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, all of `/api/admin/catalog-sources`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator` grants and for groups without `super_admin` | `operator` grants |
+| `super_admin` | plus granting and revoking `super_admin`, also through the members of a group that has it. Nothing else needs this role | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
 Groups come from the OIDC `groups` claim and from memberships stored in Pylon;
-certificate callers have only the latter, so a `super_admin` must add an agent
+certificate callers have only the latter, so an operator must add an agent
 to `agent-operations` before it can manage services.
 
-Clients send users' tokens to the addresses of services, so only a `super_admin`
-decides where they lead. Anyone else gets `403` for adding or deleting a service, for
-a `PUT` that changes its `name`, `url`, `probe_url` or `health_path` (repeat the
-stored values exactly), and for adding, enabling or redirecting a route on the
+Clients send users' tokens to the addresses of services, so only operators
+decide where they lead. Anyone else gets `403` for changing a service, and for adding, enabling or redirecting a route on the
 address of a service, the sign-in provider or Pylon itself (`public_url`)
 (*Routes on the addresses of services* in the `pylon-daemon` skill).
+
+An operator gets `403` for creating or deleting a `super_admin` grant, and for adding
+or removing a member of a group that has one. The same goes for a group that is in
+`bootstrap_admins`.
 
 `--bootstrap-admin` takes a comma-separated list of `<username>` (or
 `user:<username>`), `sub:<id>`, `mtls:<name>` or `group:<name>`. It is a one-time
@@ -1072,14 +1072,14 @@ ones as `ceremony_origins`, read from the database at each request. Pylon ignore
 what services say about them in their health answers, and `GET /api/discovery`
 doesn't have them.
 
-Operators read `/api/admin/ceremony-origins`, and only super admins write it. The
+Only operators read and write `/api/admin/ceremony-origins`. The
 bodies are those of `workfort.pylon.v1` `ceremony_origin.proto`. Errors, except
 `401`, are `CeremonyOriginError`:
 
 | Status | `code` | Meaning |
 |--------|--------|---------|
 | 400 | `invalid_ceremony_origin` | Malformed JSON, an unknown key, or a bad `id`, `origin` or `rp_id` (then `field` names it). The message never repeats the request |
-| 403 | `forbidden` | Not an operator, or a write by somebody who isn't a super admin |
+| 403 | `forbidden` | Not an operator |
 | 404 | `not_found` | No ceremony origin with this ID |
 | 409 | `ceremony_origin_exists` | The ID is taken |
 | 409 | `origin_conflict` | Something else uses the host, on any port |
@@ -1102,33 +1102,33 @@ request with a key that Pylon doesn't know is refused with `400`.
 | Route | Success |
 |-------|---------|
 | `GET /api/admin/services` | 200 `{"services": [...]}` |
-| `POST /api/admin/services` | 201 record (optional `?wait=true`); `super_admin` only |
+| `POST /api/admin/services` | 201 record (optional `?wait=true`) |
 | `POST /api/admin/services/probe` | 200 probe result (see below) |
 | `GET /api/admin/services/{id}` | 200 record |
-| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`); a new `name`, `url`, `probe_url` or `health_path` needs `super_admin` |
-| `DELETE /api/admin/services/{id}` | 204; `super_admin` only |
+| `PUT /api/admin/services/{id}` | 200 record (replaces all fields; optional `?wait=true`) |
+| `DELETE /api/admin/services/{id}` | 204 |
 | `GET /api/admin/settings` | 200 `Settings` |
-| `PATCH /api/admin/settings` | 200 `Settings`; a new `public_url` or `app_domain` needs `super_admin`; 400, 403 and 409 change nothing |
+| `PATCH /api/admin/settings` | 200 `Settings`; 400 and 409 change nothing |
 | `GET /api/admin/update-notices`, `PATCH /api/admin/update-notices` | 200 `{"settings": {...}}`; 400 for an invalid request and 409 for an old `expected_destination_revision`, which change nothing; 404 without `--release-feed-url`; see [Update notices](#update-notices) |
 | `GET /api/admin/telemetry`, `PATCH /api/admin/telemetry` | 200 `{"settings": {...}}`; 400 for an invalid request and 409 for an old `expected_destination_revision`, which change nothing; 404 without `--telemetry-url`; see [Usage telemetry](#usage-telemetry) |
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |
 | `GET /api/admin/ceremony-origins`, `GET /api/admin/ceremony-origins/{id}` | 200; see [Ceremony origins](#ceremony-origins) |
-| `POST /api/admin/ceremony-origins` | 201; `super_admin` only |
-| `PUT /api/admin/ceremony-origins/{id}`, `DELETE /api/admin/ceremony-origins/{id}` | 200; `super_admin` only |
+| `POST /api/admin/ceremony-origins` | 201 |
+| `PUT /api/admin/ceremony-origins/{id}`, `DELETE /api/admin/ceremony-origins/{id}` | 200 |
 | `GET /api/catalog-sources` | 200 `{"catalog_sources": [...]}`; any authenticated caller, on both listeners |
-| `GET /api/admin/catalog-sources` | 200, the same list; `super_admin` only, like the rest below it |
+| `GET /api/admin/catalog-sources` | 200, the same list |
 | `POST /api/admin/catalog-sources` | 201 source (`name`, `url`); 409 if another source has the `url` |
 | `GET /api/admin/catalog-sources/{id}` | 200 source |
 | `PATCH /api/admin/catalog-sources/{id}` | 200 source after the change; an absent field is unchanged; 400 and 409 change nothing |
 | `DELETE /api/admin/catalog-sources/{id}` | 204 |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
-| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`) |
-| `DELETE /api/admin/policy/grants/{id}` | 204 |
+| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`); 403 for an operator if `role` is `super_admin` |
+| `DELETE /api/admin/policy/grants/{id}` | 204; 403 for an operator if its role is `super_admin` |
 | `GET /api/admin/policy/groups` | 200 `{"members": [...]}` |
-| `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`) |
-| `DELETE /api/admin/policy/groups/{group}/members/{principal}` | 204 (optional `?principal_type=`) |
+| `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`); 403 for an operator if the group has `super_admin` |
+| `DELETE /api/admin/policy/groups/{group}/members/{principal}` | 204 (optional `?principal_type=`); 403 for an operator if the group has `super_admin` |
 
 A service record takes `name`, `url`, `probe_url`, `health_path`, `label`,
 `route`, `display` and `commands_path`. Only `url` is required; `url` and

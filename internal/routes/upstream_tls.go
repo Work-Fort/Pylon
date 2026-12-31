@@ -77,8 +77,7 @@ func validServerName(name string) bool {
 }
 
 // pinAllowed refuses to let anyone but operators create, change or delete a
-// route that pins the TLS identity of its service. If such a route is or was
-// open, that needs the grant for open access as well. cur is the stored route
+// route that pins the TLS identity of its service. cur is the stored route
 // and r the new one; either may be nil.
 func pinAllowed(cur, r *pylonv1.Route, c Caller) error {
 	if !pinsUpstream(cur) && !pinsUpstream(r) {
@@ -87,12 +86,6 @@ func pinAllowed(cur, r *pylonv1.Route, c Caller) error {
 	if !c.Operator {
 		return &Error{Code: CodeForbidden, Field: "route.upstream.service_endpoint",
 			Message: "Only operators can manage a route with a tls_server_name or tls_ca_source internal."}
-	}
-	open := func(r *pylonv1.Route) bool {
-		return r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN || forwardsAuthorization(r)
-	}
-	if !c.Open && (open(cur) || open(r)) {
-		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
 	}
 	return nil
 }

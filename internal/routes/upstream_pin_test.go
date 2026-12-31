@@ -660,32 +660,36 @@ func TestPinNeedsOperator(t *testing.T) {
 	}
 }
 
-// On a pinned route that is or was open, operators don't get around the grant
-// that open access needs.
-func TestPinnedOpenRouteNeedsSuperAdmin(t *testing.T) {
+// Operators need no other grant for a pinned route that is or was open, and
+// members can't touch it.
+func TestPinnedOpenRouteNeedsOperator(t *testing.T) {
 	ctx := context.Background()
 	ca := newUpstreamCA(t)
 	g, store := newPinRegistry(t, ca.pool())
 	addEndpoint(t, store, "ep_1", "prj", "https://127.0.0.1:1")
+	member := project("prj")
 	open := func(r *pylonv1.Route) { r.Access = &pylonv1.Access{Mode: mOpen, PolicyRef: "pol"} }
-	if _, err := g.Create(ctx, pinned(freePort(t), open), operator); !hasCode(err, CodeOpenAccessDenied) {
-		t.Errorf("create: %v, want open_access_denied", err)
+	if _, err := g.Create(ctx, pinned(freePort(t), open), member); !hasCode(err, CodeForbidden) {
+		t.Errorf("create by a member: %v, want forbidden", err)
 	}
-	r, err := g.Create(ctx, pinned(freePort(t), open), superAdmin)
+	r, err := g.Create(ctx, pinned(freePort(t), open), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	signedIn := pinned(r.GetListener().GetPort())
-	if _, err := g.Update(ctx, r.GetId(), signedIn, r.GetRevision(), nil, operator); !hasCode(err, CodeOpenAccessDenied) {
-		t.Errorf("update: %v, want open_access_denied", err)
+	if _, err := g.Update(ctx, r.GetId(), signedIn, r.GetRevision(), nil, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("update by a member: %v, want forbidden", err)
 	}
-	if err := g.Delete(ctx, r.GetId(), operator); !hasCode(err, CodeOpenAccessDenied) {
-		t.Errorf("delete: %v, want open_access_denied", err)
+	if err := g.Delete(ctx, r.GetId(), member); !hasCode(err, CodeForbidden) {
+		t.Errorf("delete by a member: %v, want forbidden", err)
 	}
-	if r, err = g.Update(ctx, r.GetId(), signedIn, r.GetRevision(), nil, superAdmin); err != nil {
+	if r, err = g.Update(ctx, r.GetId(), signedIn, r.GetRevision(), nil, operator); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = g.Update(ctx, r.GetId(), pinned(r.GetListener().GetPort(), open), r.GetRevision(), nil, operator); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.Delete(ctx, r.GetId(), operator); err != nil {
-		t.Errorf("delete once it isn't open: %v", err)
+		t.Errorf("delete while it is open: %v", err)
 	}
 }

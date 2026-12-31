@@ -80,7 +80,7 @@ type Config struct {
 	// of a service. Empty when Pylon itself signs users in.
 	IssuerURL string
 	// PublicURL is Pylon's own address, which is protected like that of a
-	// service. While it is empty, only super admins add or enable routes, except
+	// service. While it is empty, only operators add or enable routes, except
 	// with LocalAuth.
 	PublicURL string
 	// LocalAuth says that Pylon itself signs in the one user of a computer.
@@ -108,17 +108,13 @@ type Config struct {
 type Caller struct {
 	// Operator may manage the routes and endpoints of every project. Only
 	// operators manage tcp, udp and tls routes and those that pin the TLS
-	// identity of their service, and open new listeners.
+	// identity of their service, open new listeners, set open access, change
+	// the rules for host names and certificates, and decide where routes on the
+	// addresses of services and of Pylon itself lead.
 	Operator bool
 	// Project reports whether the caller may manage a project's routes and
 	// list its endpoints. Nil means none.
 	Project func(projectID string) bool
-	// Open is the grant that open access needs.
-	Open bool
-	// SuperAdmin may loosen what keeps host names from public certificates and
-	// projects from each other's names, and decide where routes on the
-	// addresses of services and of Pylon itself lead.
-	SuperAdmin bool
 	// Source is the endpoint source the caller's identity stands for, if any.
 	// Operators stand for domain.SourceOperator without it.
 	Source string
@@ -476,7 +472,7 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	if err := g.checkCeremony(ctx, r); err != nil {
 		return err
 	}
-	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Open {
+	if r.GetAccess().GetMode() == pylonv1.RouteAccessMode_ROUTE_ACCESS_MODE_OPEN && !c.Operator {
 		return &Error{Code: CodeOpenAccessDenied, Message: "Open access needs a policy grant you don't have.", Field: "route.access.mode"}
 	}
 	if err := g.checkService(ctx, cur, r, c); err != nil {

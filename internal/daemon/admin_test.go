@@ -136,19 +136,14 @@ func TestAdmin_Authorization(t *testing.T) {
 		f.call(t, "bogus", r.method, r.path, "{}", http.StatusUnauthorized)
 		f.call(t, "user", r.method, r.path, "{}", http.StatusForbidden)
 	}
-	for _, r := range policyRoutes {
-		f.call(t, "op", r.method, r.path,
-			`{"principal_type":"user","principal":"oscar","role":"super_admin"}`, http.StatusForbidden)
-	}
-	for _, r := range catalogSourceRoutes {
-		f.call(t, "op", r.method, r.path, "{}", http.StatusForbidden)
-	}
 	f.call(t, "", "GET", "/api/catalog-sources", "", http.StatusUnauthorized)
 	f.call(t, "bogus", "GET", "/api/catalog-sources", "", http.StatusUnauthorized)
 	f.call(t, "user", "GET", "/api/services", "", http.StatusOK)
 	f.call(t, "op", "GET", "/api/admin/settings", "", http.StatusOK)
 	f.call(t, "super", "GET", "/api/admin/settings", "", http.StatusOK)
-	f.call(t, "super", "GET", "/api/admin/policy/nothing", "", http.StatusNotFound)
+	for _, token := range []string{"op", "super"} {
+		f.call(t, token, "GET", "/api/admin/policy/nothing", "", http.StatusNotFound)
+	}
 }
 
 func TestAdmin_ServicesAndSettings(t *testing.T) {
@@ -287,6 +282,86 @@ func TestAdmin_PolicyManagement(t *testing.T) {
 		f.call(t, "super", "POST", "/api/admin/policy/grants", body, http.StatusBadRequest)
 	}
 	f.call(t, "super", "POST", members, `{"principal_type":"group","principal":"x"}`, http.StatusBadRequest)
+}
+
+// Operators manage policy like super admins, except for who is a super admin.
+func TestAdmin_PolicySuperAdminBoundary(t *testing.T) {
+	const grants, groups = "/api/admin/policy/grants", "/api/admin/policy/groups"
+	const alice = `{"principal_type":"user","principal":"alice"}`
+	f := newAdminFixtureSeeded(t, []domain.Grant{
+		{PrincipalType: "group", Principal: "agent-operations", Role: "operator"},
+		{PrincipalType: "user", Principal: "root", Role: "super_admin"},
+		{PrincipalType: "group", Principal: "admins", Role: "super_admin"},
+	}, domain.ParsePrincipalRef("group:permanent"))
+	policy := func() string {
+		t.Helper()
+		return f.raw(t, "op", "GET", grants, "", http.StatusOK).Body.String() + f.raw(t, "op", "GET", groups, "", http.StatusOK).Body.String()
+	}
+	id := func(principal string) string {
+		t.Helper()
+		all, err := f.store.ListGrants(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range all {
+			if g.Principal == principal {
+				return g.ID
+			}
+		}
+		t.Fatalf("no grant for %s", principal)
+		return ""
+	}
+	for _, group := range []string{"admins", "permanent"} {
+		f.call(t, "super", "POST", groups+"/"+group+"/members", `{"principal_type":"user","principal":"sam"}`, http.StatusCreated)
+	}
+
+	before := policy()
+	for _, c := range [][3]string{
+		{"POST", grants, `{"principal_type":"user","principal":"oscar","role":"super_admin"}`},
+		{"POST", grants, `{"principal_type":"group","principal":"agent-operations","role":"super_admin"}`},
+		{"POST", grants, `{"principal_type":"user","principal":"root","role":"super_admin"}`}, // exists
+		{"DELETE", grants + "/" + id("root"), ""},
+		{"DELETE", grants + "/" + id("admins"), ""},
+		{"POST", groups + "/admins/members", `{"principal_type":"user","principal":"oscar"}`},
+		{"POST", groups + "/%20admins%20/members", `{"principal_type":"user","principal":"oscar"}`},
+		{"DELETE", groups + "/admins/members/sam", ""},
+		{"DELETE", groups + "/admins/members/sam?principal_type=user", ""},
+		{"POST", groups + "/permanent/members", `{"principal_type":"user","principal":"oscar"}`},
+		{"POST", groups + "/%20permanent/members", `{"principal_type":"user","principal":"oscar"}`},
+		{"DELETE", groups + "/permanent/members/sam", ""},
+	} {
+		for _, token := range []string{"user", "op"} {
+			if got := f.call(t, token, c[0], c[1], c[2], http.StatusForbidden); got["error"] != "forbidden" {
+				t.Errorf("%s %s as %s: %v", c[0], c[1], token, got)
+			}
+		}
+	}
+	if after := policy(); after != before {
+		t.Errorf("refused changes made %s of %s", after, before)
+	}
+
+	// Everything else works for both.
+	for _, token := range []string{"op", "super"} {
+		created := f.call(t, token, "POST", grants, `{"principal_type":"user","principal":"alice","role":"operator"}`, http.StatusCreated)
+		f.call(t, "user", "GET", grants, "", http.StatusOK)
+		f.call(t, token, "DELETE", grants+"/"+created["id"].(string), "", http.StatusNoContent)
+		f.call(t, token, "DELETE", grants+"/"+created["id"].(string), "", http.StatusNotFound)
+		for _, group := range []string{"agent-operations", "new"} {
+			f.call(t, token, "POST", groups+"/"+group+"/members", alice, http.StatusCreated)
+			f.call(t, token, "DELETE", groups+"/"+group+"/members/alice", "", http.StatusNoContent)
+			f.call(t, token, "DELETE", groups+"/"+group+"/members/alice", "", http.StatusNotFound)
+		}
+		f.call(t, token, "POST", grants, `{"principal_type":"user","principal":"x","role":"god"}`, http.StatusBadRequest)
+	}
+	f.call(t, "user", "GET", grants, "", http.StatusForbidden)
+
+	// Super admins do what operators can't.
+	for _, group := range []string{"admins", "permanent"} {
+		f.call(t, "super", "POST", groups+"/"+group+"/members", alice, http.StatusCreated)
+		f.call(t, "user", "POST", grants, `{"principal_type":"user","principal":"`+group+`","role":"super_admin"}`, http.StatusCreated)
+		f.call(t, "super", "DELETE", groups+"/"+group+"/members/alice", "", http.StatusNoContent)
+	}
+	f.call(t, "super", "DELETE", grants+"/"+id("admins"), "", http.StatusNoContent)
 }
 
 func TestAdmin_LockoutGuard(t *testing.T) {
@@ -663,40 +738,32 @@ func TestAdmin_ServiceCommandsPath(t *testing.T) {
 	}
 }
 
-// Clients send users' tokens to services, so only super admins decide where one
-// lives and what it is called.
-func TestAdmin_ServicesNeedSuperAdmin(t *testing.T) {
+// Operators add, rename, move and delete services like super admins.
+func TestAdmin_OperatorsManageServices(t *testing.T) {
 	f := newAdminFixture(t, root)
 	const path = "/api/admin/services"
 	const stored = `"name":"a","url":"https://a.example.com","probe_url":"http://a:8080","health_path":"/healthz"`
 
-	f.call(t, "op", "POST", path, `{`+stored+`}`, http.StatusForbidden)
-	id := f.call(t, "super", "POST", path, `{`+stored+`}`, http.StatusCreated)["id"].(string)
-
-	for _, change := range [][2]string{
-		{`"name":"a"`, `"name":"auth"`},
-		{`https://a.example.com`, `https://evil.example.com`},
-		{`https://a.example.com`, `https://a.example.com:8443`},
-		{`http://a:8080`, `http://evil:8080`},
-		{`http://a:8080`, ``},
-		{`/healthz`, `/evil`},
+	f.call(t, "user", "POST", path, `{`+stored+`}`, http.StatusForbidden)
+	id := f.call(t, "op", "POST", path, `{`+stored+`}`, http.StatusCreated)["id"].(string)
+	for _, change := range [][3]string{
+		{"name", `"name":"a"`, `"name":"auth"`},
+		{"url", `https://a.example.com`, `https://b.example.com:8443`},
+		{"probe_url", `http://a:8080`, `http://b:8080`},
+		{"probe_url", `http://a:8080`, ``},
+		{"health_path", `/healthz`, `/up`},
 	} {
-		body := `{"label":"changed",` + strings.Replace(stored, change[0], change[1], 1) + `}`
-		f.call(t, "op", "PUT", path+"/"+id, body, http.StatusForbidden)
-		if got := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK); got["label"] != nil {
-			t.Fatalf("a refused update wrote %v", got)
+		body := `{` + strings.Replace(stored, change[1], change[2], 1) + `}`
+		f.call(t, "user", "PUT", path+"/"+id, body, http.StatusForbidden)
+		before := f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
+		after := f.call(t, "op", "PUT", path+"/"+id, body, http.StatusOK)
+		if before[change[0]] == after[change[0]] {
+			t.Errorf("PUT %s kept %s %v", body, change[0], after[change[0]])
 		}
-		f.call(t, "super", "PUT", path+"/"+id, body, http.StatusOK)
-		f.call(t, "super", "PUT", path+"/"+id, `{`+stored+`}`, http.StatusOK)
-	}
-
-	got := f.call(t, "op", "PUT", path+"/"+id, `{"label":"B","route":"/b","display":"hidden","commands_path":"/commands",`+stored+`}`, http.StatusOK)
-	if got["label"] != "B" || got["route"] != "/b" || got["display"] != "hidden" || got["commands_path"] != "/commands" {
-		t.Fatalf("operator's update = %v", got)
+		f.call(t, "op", "PUT", path+"/"+id, `{`+stored+`}`, http.StatusOK)
 	}
 	f.call(t, "op", "PUT", path+"/unknown", `{`+stored+`}`, http.StatusNotFound)
-
-	f.call(t, "op", "DELETE", path+"/"+id, "", http.StatusForbidden)
-	f.call(t, "op", "GET", path+"/"+id, "", http.StatusOK)
-	f.call(t, "super", "DELETE", path+"/"+id, "", http.StatusNoContent)
+	f.call(t, "user", "DELETE", path+"/"+id, "", http.StatusForbidden)
+	f.call(t, "op", "DELETE", path+"/"+id, "", http.StatusNoContent)
+	f.call(t, "op", "GET", path+"/"+id, "", http.StatusNotFound)
 }

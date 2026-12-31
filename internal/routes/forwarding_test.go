@@ -85,7 +85,7 @@ func forwarding(port uint32, host string, edit ...func(*pylonv1.Route)) *pylonv1
 
 func (f *forwardFixture) create(r *pylonv1.Route) *pylonv1.Route {
 	f.Helper()
-	out, err := f.g.Create(context.Background(), r, superAdmin)
+	out, err := f.g.Create(context.Background(), r, operator)
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -175,18 +175,18 @@ func TestForwardingValidation(t *testing.T) {
 	}
 }
 
-func TestForwardingNeedsSuperAdminAndItsOwnHost(t *testing.T) {
+func TestForwardingNeedsOperatorAndItsOwnHost(t *testing.T) {
 	ctx := context.Background()
 	f := newForwardFixture(t)
 	port := freePort(t)
 	if _, err := f.store.CreateService(ctx, domain.ServiceRecord{Name: "hive", URL: "https://hive.test", ProbeURL: "http://probe.test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.g.Create(ctx, forwarding(port, "app.test"), operator); !hasCode(err, CodeOpenAccessDenied) {
-		t.Errorf("by an operator: %v", err)
+	if _, err := f.g.Create(ctx, forwarding(port, "app.test"), project("prj")); !hasCode(err, CodeOpenAccessDenied) {
+		t.Errorf("by a member: %v", err)
 	}
 	for _, host := range []string{"pylon.test", "id.test", "hive.test", "probe.test", "apps.test", "one.apps.test", "test"} {
-		if _, err := f.g.Create(ctx, forwarding(port, host), superAdmin); !hasCode(err, CodeListenerConflict) {
+		if _, err := f.g.Create(ctx, forwarding(port, host), operator); !hasCode(err, CodeListenerConflict) {
 			t.Errorf("on %s: %v, want listener_conflict", host, err)
 		}
 	}
@@ -200,12 +200,12 @@ func TestForwardingNeedsSuperAdminAndItsOwnHost(t *testing.T) {
 	sibling := secured(port, "app.test", domain.CertificateInternal)
 	sibling.Listener.Match.PathPrefix = "/api"
 	for name, other := range map[string]*pylonv1.Route{"sibling path": sibling, "http on another port": plain(freePort(t), "/x")} {
-		if _, err := f.g.Create(ctx, other, superAdmin); !hasCode(err, CodeListenerConflict) {
+		if _, err := f.g.Create(ctx, other, operator); !hasCode(err, CodeListenerConflict) {
 			t.Errorf("%s later: %v, want listener_conflict", name, err)
 		}
 	}
 	f.create(secured(port, "shared.test", domain.CertificateInternal))
-	if _, err := f.g.Create(ctx, forwarding(port, "shared.test", func(r *pylonv1.Route) { r.Listener.Match.PathPrefix = "/api" }), superAdmin); !hasCode(err, CodeListenerConflict) {
+	if _, err := f.g.Create(ctx, forwarding(port, "shared.test", func(r *pylonv1.Route) { r.Listener.Match.PathPrefix = "/api" }), operator); !hasCode(err, CodeListenerConflict) {
 		t.Errorf("on the host of another route: %v, want listener_conflict", err)
 	}
 
@@ -347,24 +347,24 @@ func TestForwardAuthorizationHTTPListenerWithWarning(t *testing.T) {
 			caller Caller
 			code   string
 		}{
-			"passthrough":       {forwarding(freePort(t), "app.test", passthrough, func(r *pylonv1.Route) { r.Listener.Certificate = nil }), superAdmin, CodeInvalidRoute},
-			"authenticated":     {plain(port, "app.test", mode(mAuthenticated, "")), superAdmin, CodeInvalidRoute},
-			"ticket":            {plain(port, "a.apps.test", mode(mTicket, "")), superAdmin, CodeInvalidRoute},
-			"by an operator":    {plain(port, "app.test"), operator, CodeOpenAccessDenied},
-			"shared host":       {plain(port, "shared.test", path), superAdmin, CodeListenerConflict},
-			"host of Pylon":     {plain(port, "pylon.test"), superAdmin, CodeListenerConflict},
-			"host of issuer":    {plain(port, "id.test"), superAdmin, CodeListenerConflict},
-			"host of a service": {plain(port, "hive.test"), superAdmin, CodeListenerConflict},
-			"host of a probe":   {plain(port, "probe.test"), superAdmin, CodeListenerConflict},
-			"host of ceremony":  {plain(port, "keys.test"), superAdmin, CodeListenerConflict},
-			"app domain":        {plain(port, "one.apps.test"), superAdmin, CodeListenerConflict},
+			"passthrough":       {forwarding(freePort(t), "app.test", passthrough, func(r *pylonv1.Route) { r.Listener.Certificate = nil }), operator, CodeInvalidRoute},
+			"authenticated":     {plain(port, "app.test", mode(mAuthenticated, "")), operator, CodeInvalidRoute},
+			"ticket":            {plain(port, "a.apps.test", mode(mTicket, "")), operator, CodeInvalidRoute},
+			"by a member":       {plain(port, "app.test"), project("prj"), CodeOpenAccessDenied},
+			"shared host":       {plain(port, "shared.test", path), operator, CodeListenerConflict},
+			"host of Pylon":     {plain(port, "pylon.test"), operator, CodeListenerConflict},
+			"host of issuer":    {plain(port, "id.test"), operator, CodeListenerConflict},
+			"host of a service": {plain(port, "hive.test"), operator, CodeListenerConflict},
+			"host of a probe":   {plain(port, "probe.test"), operator, CodeListenerConflict},
+			"host of ceremony":  {plain(port, "keys.test"), operator, CodeListenerConflict},
+			"app domain":        {plain(port, "one.apps.test"), operator, CodeListenerConflict},
 		} {
 			if _, err := f.g.Create(ctx, tt.route, tt.caller); !hasCode(err, tt.code) {
 				t.Errorf("%s: %v, want %s", name, err, tt.code)
 			}
 		}
 		f.create(plain(port, "app.test"))
-		if _, err := f.g.Create(ctx, endpointRoute(freePort(t), "app.test"), superAdmin); !hasCode(err, CodeListenerConflict) {
+		if _, err := f.g.Create(ctx, endpointRoute(freePort(t), "app.test"), operator); !hasCode(err, CodeListenerConflict) {
 			t.Errorf("another route on the host later: %v, want listener_conflict", err)
 		}
 	})
@@ -394,28 +394,28 @@ func TestForwardingEndpointCutover(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Source = domain.SourceOperator
-	if err := f.g.DeleteEndpoint(ctx, "ep_1", superAdmin); err != nil {
+	if err := f.g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
 		t.Fatal(err)
 	}
 	if resp := f.send(r, "app.test", request); resp.StatusCode != 503 {
 		t.Errorf("deleted endpoint: %d, want 503", resp.StatusCode)
 	}
-	if err := f.g.CreateEndpoint(ctx, e, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("recreate by an operator: %v", err)
+	if err := f.g.CreateEndpoint(ctx, e, project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("recreate by a member: %v", err)
 	}
-	if err := f.g.CreateEndpoint(ctx, e, superAdmin); err != nil {
+	if err := f.g.CreateEndpoint(ctx, e, operator); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(pHTTPS, "10.0.0.9"), revision("ep_1"), operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("move by an operator: %v", err)
+	if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(pHTTPS, "10.0.0.9"), revision("ep_1"), project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("move by a member: %v", err)
 	}
 	if resp := f.send(r, "app.test", request); resp.StatusCode != 200 || f.reached() == nil {
 		t.Errorf("after the refused move: %d", resp.StatusCode)
 	}
 	for p, want := range map[pylonv1.RouteProtocol]int{pHTTP: 1, pHTTPS: 0} {
 		lines := warnings(func() {
-			if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(p, "10.0.0.9"), revision("ep_1"), superAdmin); err != nil {
-				t.Errorf("move to %v by a super admin: %v", p, err)
+			if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(p, "10.0.0.9"), revision("ep_1"), operator); err != nil {
+				t.Errorf("move to %v by an operator: %v", p, err)
 			}
 		})
 		if len(lines) != want {
@@ -607,12 +607,12 @@ func TestForwardingReadback(t *testing.T) {
 	}
 	check("create", r, true, false)
 	r.GetUpstream().GetServiceEndpoint().PreserveHost = true
-	r, err := f.g.Update(ctx, r.GetId(), r, r.GetRevision(), nil, superAdmin)
+	r, err := f.g.Update(ctx, r.GetId(), r, r.GetRevision(), nil, operator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check("update", r, true, true)
-	if r, err = f.g.Get(ctx, r.GetId(), superAdmin); err != nil {
+	if r, err = f.g.Get(ctx, r.GetId(), operator); err != nil {
 		t.Fatal(err)
 	}
 	check("get", r, true, true)

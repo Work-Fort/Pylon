@@ -122,8 +122,8 @@ names the setting and the API: remove the flag. While the setting `public_url` i
 the warning says so (not with `--local-auth`).
 
 Pylon can't find out its own public address. Give it to the first start with `--public-url` (`PYLON_PUBLIC_URL`; a value
-that isn't an `https` origin fails that start), or let a `super_admin` set it later:
-`pylon settings set public_url https://fort.example.com`. Until then, Pylon logs a warning at every start, only super admins
+that isn't an `https` origin fails that start), or let an operator set it later:
+`pylon settings set public_url https://fort.example.com`. Until then, Pylon logs a warning at every start, only operators
 can add or enable routes, and `app_domain` can't be set (`pylon skills show pylon-admin`, section 3).
 
 An import that isn't valid fails the start. A stored `app_domain` that no longer fits the startup options (no
@@ -359,26 +359,25 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18000/v1/health
 
 ## Routes
 
-`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs super_admin. A route the caller may not manage answers 404. Routes name upstreams only by ID: the ID of an entry in the endpoint registry (see Endpoints). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP, HTTPS and TLS routes on a host another project already uses (any port). An update that only disables or renames a route always works, also when its address, endpoint or host is no longer available to it. Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). HTTPS routes speak HTTP/1.1, and the `Host` header must be the SNI name (421 otherwise). Behind HTTP and HTTPS routes, Pylon speaks TLS to the endpoint when `service_endpoint.protocol` is `https` or the endpoint's URL is `https://`, and plain HTTP otherwise. The endpoint's certificate must then be trusted by Pylon's host and valid for the host in the endpoint's URL (502 otherwise), unless an operator pins another name or the internal CAs on the route with `tls_server_name` (a single label such as `ledger` works too) and `tls_ca_source` (`pylon skills show pylon-admin`, section 3). The protocol doesn't change the port: an `http://` URL without one stays on port 80. Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and ends TLS with the host's certificate (see *Route certificates*). `listener.tls_mode` `terminate` is the default when unset; only `passthrough` hands the client's TLS stream to the endpoint unread. Behind `terminate`, an unset `service_endpoint.protocol` sends the plain stream; Pylon speaks TLS to the endpoint only when that protocol is `tls` or the endpoint's URL is `tls://`. TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
+`/v1/routes` implements `pylon.v1` route.proto. Effective members of the Hive team that owns a project manage that project's routes and list its endpoints; operators manage all routes, and only operators manage TCP, TLS and UDP routes, or open a new listener. Members add HTTP/HTTPS routes only on an address and port that an enabled route already uses (403 `forbidden` otherwise), so an operator route comes first. `open` access needs `operator`. A route the caller may not manage answers 404. Routes name upstreams only by ID: the ID of an entry in the endpoint registry (see Endpoints). Overlapping listeners on the same transport are refused (`listener_conflict`), and so are routes on Pylon's own API, mTLS and metrics ports and HTTP, HTTPS and TLS routes on a host another project already uses (any port). An update that only disables or renames a route always works, also when its address, endpoint or host is no longer available to it. Request paths with dot segments or encoded slashes or backslashes get 400 before any route matches (404 on the host of a `ticket` route). HTTPS routes speak HTTP/1.1, and the `Host` header must be the SNI name (421 otherwise). Behind HTTP and HTTPS routes, Pylon speaks TLS to the endpoint when `service_endpoint.protocol` is `https` or the endpoint's URL is `https://`, and plain HTTP otherwise. The endpoint's certificate must then be trusted by Pylon's host and valid for the host in the endpoint's URL (502 otherwise), unless an operator pins another name or the internal CAs on the route with `tls_server_name` (a single label such as `ledger` works too) and `tls_ca_source` (`pylon skills show pylon-admin`, section 3). The protocol doesn't change the port: an `http://` URL without one stays on port 80. Endpoints behind TCP and TLS routes use `tcp://` or `tls://` URLs, behind UDP routes `udp://`. Every TCP or TLS connection and every UDP datagram must come from a network of the route's policy before Pylon contacts the endpoint; others are dropped. A TLS route picks its route by SNI (which never authenticates) and ends TLS with the host's certificate (see *Route certificates*). `listener.tls_mode` `terminate` is the default when unset; only `passthrough` hands the client's TLS stream to the endpoint unread. Behind `terminate`, an unset `service_endpoint.protocol` sends the plain stream; Pylon speaks TLS to the endpoint only when that protocol is `tls` or the endpoint's URL is `tls://`. TCP keeps half-closed streams open in the other direction. Each UDP client address gets its own flow and upstream socket; flows expire after 60 seconds without a datagram (at most 4096 per listener). Removing or changing a raw route closes its connections and flows at once. Changing a network policy closes only those it no longer allows; removing it closes them all and the routes naming it become `failed`.
 
 `access.required_role_id` on an `authenticated` route asks for a Hive role on top of the project: callers without it get 403. It takes the exact ID of the role (`rl_...`), never its name, and holding a child role doesn't count as holding its parent. Pylon reads the roles from the team directory it syncs from Hive every 30 seconds, so a granted or revoked role takes effect with the next sync; Hive must be new enough to list `role_ids` there. Only people hold roles: agents and OIDC clients signed in as themselves always get 403. Everybody gets 403 before the first sync after a start, once Hive hasn't confirmed the copy for 15 minutes (project membership lasts 24 hours), and without `--hive-url`, also with `--local-auth`. It is refused with any other access mode. `admin_only` in a service's manifest protects nothing; it only hides the menu entry.
 
 ### Routes on the addresses of services
 
-Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only a `super_admin` decides where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) and Pylon's own address (the setting `public_url`) count as services here. Everyone else, operators and project members, gets 403 `forbidden` for:
+Clients send users' tokens to the `url` of a service in the catalog (`/api/admin/services`). So only operators decide where a route on the address of a service leads. The sign-in provider (`--oidc-issuer`) and Pylon's own address (the setting `public_url`) count as services here. Project members get 403 `forbidden` for:
 
 - adding or enabling a route on the host of a service's `url` or `probe_url`, whatever its port and path, or moving a route there
 - adding or enabling a TCP route on the port of such a URL, unless its host is an IP address that the route doesn't listen on
 - changing the listener or upstream of such a route
-- giving an endpoint of source `operator` that such a route names a new address, also by adding a deleted ID again
 
-They can still rename, disable and delete these routes, change their access, and stop or disable the endpoints. Endpoints that Nexus reports follow their VMs.
+They can still rename, disable and delete these routes, and change their access. Only operators give an endpoint of source `operator` a new address. Endpoints that Nexus reports follow their VMs.
 
-While `public_url` is empty, any route could be on Pylon's own address. So everyone but a `super_admin` gets 403 `forbidden` for adding or enabling any route, or changing its listener or upstream, except with `--local-auth`. Setting `public_url` is refused with 409 while enabled routes are on its address.
+While `public_url` is empty, any route could be on Pylon's own address. So everyone but operators gets 403 `forbidden` for adding or enabling any route, or changing its listener or upstream, except with `--local-auth`. Setting `public_url` is refused with 409 while enabled routes are on its address.
 
-A route with `access.forward_authorization` passes users' tokens on too, so the last point holds for its endpoint as well. It may use an HTTP listener or a plain `http://` endpoint; Pylon then logs a warning that the header travels in plain text (`pylon skills show pylon-admin`, section 3).
+A route with `access.forward_authorization` passes users' tokens on too, so only operators can set it. It may use an HTTP listener or a plain `http://` endpoint; Pylon then logs a warning that the header travels in plain text (`pylon skills show pylon-admin`, section 3).
 
-Nobody, not even a `super_admin`, can put an HTTP or HTTPS route on the host of a ceremony origin (409 `listener_conflict`; `pylon skills show pylon-admin`, section 6). The daemon doesn't start with an `--oidc-issuer` on such a host, or with `--local-app-port` while one is registered under `localhost`.
+Nobody, not even an operator, can put an HTTP or HTTPS route on the host of a ceremony origin (409 `listener_conflict`; `pylon skills show pylon-admin`, section 6). The daemon doesn't start with an `--oidc-issuer` on such a host, or with `--local-app-port` while one is registered under `localhost`.
 
 ## Endpoints
 
@@ -389,7 +388,7 @@ Nobody, not even a `super_admin`, can put an HTTP or HTTPS route on the host of 
 | `POST /v1/endpoints` | source | `{"endpoint":{"source","source_ref","name","project_id","protocol","address":{"host","port"},"roles","state"}}`. 409 `endpoint_exists` if source, source_ref and name are taken. |
 | `GET /v1/endpoints?project_id=&source=&source_ref=&limit=&page_token=` | members, operators, source | Newest first. |
 | `GET /v1/endpoints/{id}` | members, operators, source | |
-| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. Behind a route on the address of a service, a new address needs `super_admin`. |
+| `PATCH /v1/endpoints/{id}` | source | New protocol, address, roles and state; needs the current `base_revision`. |
 | `PUT /v1/endpoints/{id}/disabled` | operators | `{"disabled":true}`, for entries of any source. The source can't undo it. |
 | `DELETE /v1/endpoints/{id}` | source | Routes that name it stay. |
 
@@ -453,7 +452,7 @@ Grant the hosts in use before turning it on, or their projects can't create thos
    pylon route-certs settings --check-http-names
    ```
 
-These settings are in the database. Change them through the API, which implements `pylon.v1` certificate_settings.proto for operators only (403 `forbidden` for anyone else; some changes need `super_admin`, see below) and applies changes at once, without a restart, to stored routes too:
+These settings are in the database. Change them through the API, which implements `pylon.v1` certificate_settings.proto for operators only (403 `forbidden` for anyone else) and applies changes at once, without a restart, to stored routes too:
 
 | Call | Body | Answer |
 |---|---|---|
@@ -468,17 +467,7 @@ These settings are in the database. Change them through the API, which implement
 
 The settings are `internal_directory_url`, `internal_eab_key_id`, `public_enabled`, `public_directory_url`, `public_dns_provider`, `public_dns_zone_id`, `public_names_per_week` and `check_http_names`. Values that aren't valid get 422 `invalid_route` with the `field`. The API never takes or shows secrets: they stay in the secret file.
 
-Changes that loosen the rules need `super_admin`. An operator gets 403 `forbidden` for them, and nothing in the request is applied:
-
-- turning `public_enabled` on, or `check_http_names` off
-- raising `public_names_per_week`
-- changing `public_directory_url`, `internal_directory_url`, `public_dns_provider` or `public_dns_zone_id`
-- a grant with `public`, unless the stored grant has it already
-- removing an internal suffix
-
-Repeating a stored value isn't a change. Everything else needs only `operator`.
-
-An internal suffix can't be removed, not by a super admin or with `pylon route-certs internal remove` either, while a grant with `public` covers names under it that no other internal suffix covers: public CAs publish every name they certify, and that can't be undone. This holds with public certificates turned off too. Take `public` away from the grant first.
+An internal suffix can't be removed, not by an operator or with `pylon route-certs internal remove` either, while a grant with `public` covers names under it that no other internal suffix covers: public CAs publish every name they certify, and that can't be undone. This holds with public certificates turned off too. Take `public` away from the grant first.
 
 `pylon route-certs` makes these calls when `--url` or `PYLON_URL` is set (`pylon skills show pylon-admin`, section 8).
 

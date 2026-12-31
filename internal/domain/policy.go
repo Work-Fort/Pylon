@@ -27,9 +27,10 @@ type Role int
 const (
 	// RoleNone may only read the service catalog.
 	RoleNone Role = iota
-	// RoleOperator may manage services and runtime settings.
+	// RoleOperator may manage everything except who is a super admin.
 	RoleOperator
-	// RoleSuperAdmin may additionally manage policy.
+	// RoleSuperAdmin may additionally grant and revoke super_admin, and change
+	// the members of groups that have it. Nothing else may need this role.
 	RoleSuperAdmin
 )
 

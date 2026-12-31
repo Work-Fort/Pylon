@@ -186,7 +186,7 @@ issuers:
 		"--mtls-addr", addr, "--mtls-cert", writeFile(t, "server.crt", certPEM), "--mtls-key", writeFile(t, "server.key", keyPEM),
 		"--mtls-issuer-policy-file", policies)...))
 	defer d.StopFatal(t)
-	url := "https://" + addr + "/api/admin/policy/grants" // for super admins
+	url := "https://" + addr + "/api/admin/policy/grants" // for operators and super admins
 
 	// Until the first syncs, every agent is refused.
 	first := root.certClient(t, agents, false, "agt_dev.agents.example.com")

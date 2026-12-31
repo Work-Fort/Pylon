@@ -196,19 +196,18 @@ func TestEndpointsCLI(t *testing.T) {
 	sent("PUT " + path + "/" + vmID + `/disabled {"disabled":false}`)
 	has(run(apitest.Operator, "disable", vmID, "--disabled", "true"), "disabled=true")
 
-	// Behind a route on the address of a service, only a super admin sets the
-	// address of an operator's endpoint.
+	// Behind a route on the address of a service, operators still set the
+	// address of their endpoints.
 	if _, err := api.Store.CreateService(t.Context(), domain.ServiceRecord{Name: "hive", URL: "http://hive.example.com:8099"}); err != nil {
 		t.Fatal(err)
 	}
 	create := routesCmd.NewCmd()
 	create.SetIn(strings.NewReader(`{"project_id":"` + apitest.Project + `","display_name":"Hive","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":8099,"match":{"host":"hive.example.com"}},` +
 		`"upstream":{"service_endpoint":{"endpoint_id":"` + id + `"}},"access":{"mode":"ROUTE_ACCESS_MODE_AUTHENTICATED"}}`))
-	if _, err := apitest.Run(t, create, apitest.Super, "create", "--file", "-"); err != nil {
+	if _, err := apitest.Run(t, create, apitest.Operator, "create", "--file", "-"); err != nil {
 		t.Fatal(err)
 	}
-	refused("pylon answered 403: Only a super admin can set the address of an endpoint", apitest.Operator, move(id)...)
-	has(run(apitest.Super, move(id)...), "address=http://10.0.0.6:80", "revision=4")
+	has(run(apitest.Operator, move(id)...), "address=http://10.0.0.6:80", "revision=4")
 
 	has(run(apitest.Operator, "delete", id), "deleted="+id)
 	if out := run("", as(node, "delete", vmID, "--json")...); out != "" {

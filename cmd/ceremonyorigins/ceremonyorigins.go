@@ -37,9 +37,8 @@ func NewCmd() *cobra.Command {
 		Long: `Read and change the ceremony origins of a running daemon: the isolated https
 origins on which people use a hardware key. The host of one serves nothing else.
 
-Sign in with a bearer token in PYLON_TOKEN or --token-file, or with a client
-certificate at the mTLS listener. Operators can list and get. The rest needs a
-super admin.`,
+Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
+with a client certificate at the mTLS listener.`,
 	}
 	c.conn.AddFlags(cmd, "url")
 	cmd.PersistentFlags().BoolVar(&c.json, "json", false, "Print the JSON of the API; delete prints nothing")
@@ -94,7 +93,7 @@ func (c *command) create() *cobra.Command {
 	var in pylonv1.CreateCeremonyOriginRequest
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Register a ceremony origin (super admin)",
+		Short: "Register a ceremony origin",
 		Example: `  pylon ceremony-origins create --origin https://keys.example.com
   pylon ceremony-origins create --id keys --origin https://keys.example.com`,
 		Args: cobra.NoArgs,
@@ -126,7 +125,7 @@ func (c *command) update() *cobra.Command {
 	var in pylonv1.UpdateCeremonyOriginRequest
 	cmd := &cobra.Command{
 		Use:     "update <id>",
-		Short:   "Replace the origin and RP ID of a ceremony origin (super admin)",
+		Short:   "Replace the origin and RP ID of a ceremony origin",
 		Example: `  pylon ceremony-origins update keys --origin https://keys2.example.com`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -161,7 +160,7 @@ func (c *command) delete() *cobra.Command {
 	var in pylonv1.DeleteCeremonyOriginRequest
 	cmd := &cobra.Command{
 		Use:   "delete <id>",
-		Short: "Remove a ceremony origin (super admin)",
+		Short: "Remove a ceremony origin",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			at, err := pathOf(args[0])

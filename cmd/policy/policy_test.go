@@ -157,6 +157,39 @@ func TestPolicyCLI(t *testing.T) {
 		refused(t, "--type is empty", apitest.Super, "groups", "remove-member", "ops", "flow", "--type", "")
 	})
 
+	t.Run("operators", func(t *testing.T) {
+		api := apitest.Start(t)
+		runAs := func(args ...string) string {
+			t.Helper()
+			out, err := apitest.Run(t, NewCmd(), apitest.Operator, args...)
+			if err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+			return out
+		}
+		run(t, "grants", "create", "--type", "group", "--principal", "admins", "--role", "super_admin")
+		run(t, "groups", "add-member", "admins", "--type", "user", "--principal", "sam")
+		root, sam := grantOf(t, api, "root"), members(t, api)
+		for _, args := range [][]string{
+			{"grants", "create", "--type", "user", "--principal", "oscar", "--role", "super_admin"},
+			{"grants", "delete", root.ID},
+			{"groups", "add-member", "admins", "--type", "user", "--principal", "oscar"},
+			{"groups", "remove-member", "admins", "sam", "--type", "user"},
+		} {
+			refused(t, "pylon answered 403: forbidden", apitest.Operator, args...)
+		}
+		if grantOf(t, api, "root") != root || grantOf(t, api, "oscar").ID != "" || !slices.Equal(members(t, api), sam) {
+			t.Error("a refused call changed the policy")
+		}
+
+		has(t, runAs("grants", "list"), root.ID+" user root super_admin")
+		runAs("grants", "create", "--type", "user", "--principal", "bob", "--role", "operator")
+		runAs("grants", "delete", grantOf(t, api, "bob").ID)
+		runAs("groups", "add-member", "ops", "--type", "user", "--principal", "bob")
+		has(t, runAs("groups", "list"), "ops user bob")
+		runAs("groups", "remove-member", "ops", "bob", "--type", "user")
+	})
+
 	t.Run("refused callers", func(t *testing.T) {
 		api := apitest.Start(t)
 		root := grantOf(t, api, "root")
@@ -170,7 +203,6 @@ func TestPolicyCLI(t *testing.T) {
 		} {
 			refused(t, "pylon answered 401", "", args...)
 			refused(t, "pylon answered 403: forbidden", apitest.User, args...)
-			refused(t, "pylon answered 403: forbidden", apitest.Operator, args...)
 		}
 		if grantOf(t, api, "root") != root || grantOf(t, api, "oscar").ID != "" || len(members(t, api)) != 0 {
 			t.Error("a refused call changed the policy")

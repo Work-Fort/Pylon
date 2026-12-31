@@ -78,7 +78,7 @@ func oldDatabase(t *testing.T, grants ...domain.Grant) string {
 		t.Fatal(err)
 	}
 	for _, g := range seeded {
-		if err := store.DeleteGrant(t.Context(), g.ID, false); err != nil {
+		if err := store.DeleteGrant(t.Context(), g.ID, domain.RoleSuperAdmin, false); err != nil {
 			t.Fatal(err)
 		}
 	}

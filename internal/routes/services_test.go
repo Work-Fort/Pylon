@@ -12,8 +12,6 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-var superAdmin = Caller{Operator: true, Open: true, SuperAdmin: true}
-
 // serviceFixture has a service at hive.test on port, probed at hive-probe.test,
 // and the endpoints ep_1 and ep_2 of project prj.
 func serviceFixture(t *testing.T, port uint32) (*Registry, domain.Store) {
@@ -44,11 +42,11 @@ func tcpRoute(port uint32) *pylonv1.Route {
 	return r
 }
 
-func TestOnlySuperAdminsAddRoutesOnServices(t *testing.T) {
+func TestOnlyOperatorsAddRoutesOnServices(t *testing.T) {
 	ctx := context.Background()
 	port, other := freePort(t), freePort(t)
 	g, _ := serviceFixture(t, port)
-	if _, err := g.Create(ctx, endpointRoute(port, "hive.test"), superAdmin); err != nil {
+	if _, err := g.Create(ctx, endpointRoute(port, "hive.test"), operator); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,21 +66,23 @@ func TestOnlySuperAdminsAddRoutesOnServices(t *testing.T) {
 		"tls":                tls,
 		"tcp on its port":    tcpRoute(port),
 	} {
-		for who, c := range map[string]Caller{"operator": operator, "member": project("prj")} {
-			if _, err := g.Create(ctx, r, c); !hasCode(err, CodeForbidden) {
-				t.Errorf("%s by %s: %v, want forbidden", name, who, err)
-			}
+		// The check itself, because members get forbidden for other reasons too.
+		if err := g.checkService(ctx, nil, r, project("prj")); !hasCode(err, CodeForbidden) {
+			t.Errorf("%s by a member: %v, want forbidden", name, err)
+		}
+		if err := g.checkService(ctx, nil, r, operator); err != nil {
+			t.Errorf("%s by an operator: %v", name, err)
 		}
 	}
-	if _, err := g.Create(ctx, path(port, "hive.test"), superAdmin); err != nil {
-		t.Errorf("more specific path by a super admin: %v", err)
-	}
 	for name, r := range map[string]*pylonv1.Route{
-		"other host": path(port, "wiki.test"), "tcp on another port": tcpRoute(other),
+		"more specific path": path(port, "hive.test"), "other port": endpointRoute(other, "hive.test"),
 	} {
 		if _, err := g.Create(ctx, r, operator); err != nil {
 			t.Errorf("%s by an operator: %v", name, err)
 		}
+	}
+	if _, err := g.Create(ctx, path(port, "wiki.test"), project("prj")); err != nil {
+		t.Errorf("other host by a member: %v", err)
 	}
 }
 
@@ -96,18 +96,23 @@ func TestTCPRouteOnServiceAtIPAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := New(Config{PublicURL: ownURL, Store: store})
-		if _, err := g.Create(ctx, tcpRoute(port), operator); hasCode(err, CodeForbidden) != refused || !refused && err != nil {
+		// Members can't add tcp routes at all, so this asks the check itself.
+		if err := g.checkService(ctx, nil, tcpRoute(port), project("prj")); hasCode(err, CodeForbidden) != refused || !refused && err != nil {
 			t.Errorf("service at %s: %v, want refused = %v", ip, err, refused)
+		}
+		if err := g.checkService(ctx, nil, tcpRoute(port), operator); err != nil {
+			t.Errorf("service at %s by an operator: %v", ip, err)
 		}
 		g.Close()
 	}
 }
 
-func TestOnlySuperAdminsRedirectRoutesOfServices(t *testing.T) {
+func TestOnlyOperatorsRedirectRoutesOfServices(t *testing.T) {
 	ctx := context.Background()
 	port := freePort(t)
 	g, _ := serviceFixture(t, port)
-	r, err := g.Create(ctx, endpointRoute(port, "hive.test"), superAdmin)
+	member := project("prj")
+	r, err := g.Create(ctx, endpointRoute(port, "hive.test"), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,87 +125,83 @@ func TestOnlySuperAdminsRedirectRoutesOfServices(t *testing.T) {
 		return err
 	}
 
-	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), false, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("new upstream by an operator: %v", err)
+	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), false, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("new upstream by a member: %v", err)
 	}
 	named := endpointRoute(port, "hive.test")
 	named.DisplayName = "Hive"
-	if err := update(named, false, operator); err != nil {
-		t.Errorf("rename by an operator: %v", err)
+	if err := update(named, false, member); err != nil {
+		t.Errorf("rename by a member: %v", err)
 	}
-	if err := update(named, true, operator); err != nil {
-		t.Errorf("disable by an operator: %v", err)
+	if err := update(named, true, member); err != nil {
+		t.Errorf("disable by a member: %v", err)
 	}
-	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), true, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("new upstream of a disabled route by an operator: %v", err)
+	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), true, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("new upstream of a disabled route by a member: %v", err)
 	}
-	if err := update(named, false, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("enable by an operator: %v", err)
+	if err := update(named, false, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("enable by a member: %v", err)
 	}
-	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), false, superAdmin); err != nil {
-		t.Errorf("new upstream by a super admin: %v", err)
+	if err := update(toEndpoint(endpointRoute(port, "hive.test"), "ep_2"), false, operator); err != nil {
+		t.Errorf("new upstream by an operator: %v", err)
 	}
 
 	// Moving another route onto the host is the same as adding one.
-	wiki, err := g.Create(ctx, endpointRoute(port, "wiki.test"), operator)
+	wiki, err := g.Create(ctx, endpointRoute(port, "wiki.test"), member)
 	if err != nil {
 		t.Fatal(err)
 	}
 	moved := endpointRoute(port, "hive.test")
 	moved.Listener.Match.PathPrefix = "/api"
-	if _, err := g.Update(ctx, wiki.GetId(), moved, wiki.GetRevision(), nil, operator); !hasCode(err, CodeForbidden) {
+	if _, err := g.Update(ctx, wiki.GetId(), moved, wiki.GetRevision(), nil, member); !hasCode(err, CodeForbidden) {
 		t.Errorf("move onto the host of a service: %v", err)
 	}
-	if _, err := g.Update(ctx, wiki.GetId(), toEndpoint(endpointRoute(port, "wiki.test"), "ep_2"), wiki.GetRevision(), nil, operator); err != nil {
-		t.Errorf("new upstream of another host: %v", err)
+	if wiki, err = g.Update(ctx, wiki.GetId(), toEndpoint(endpointRoute(port, "wiki.test"), "ep_2"), wiki.GetRevision(), nil, member); err != nil {
+		t.Fatalf("new upstream of another host: %v", err)
+	}
+	if _, err := g.Update(ctx, wiki.GetId(), moved, wiki.GetRevision(), nil, operator); err != nil {
+		t.Errorf("move onto the host of a service by an operator: %v", err)
 	}
 }
 
-func TestOnlySuperAdminsMoveEndpointsOfServices(t *testing.T) {
+func TestOnlyOperatorsMoveEndpointsOfServices(t *testing.T) {
 	ctx := context.Background()
 	port := freePort(t)
 	g, store := serviceFixture(t, port)
-	if _, err := g.Create(ctx, endpointRoute(port, "hive.test"), superAdmin); err != nil {
+	member := project("prj")
+	if _, err := g.Create(ctx, endpointRoute(port, "hive.test"), operator); err != nil {
 		t.Fatal(err)
 	}
-	move := func(id string, state pylonv1.EndpointState, to uint32, c Caller) error {
+	move := func(to uint32, c Caller) error {
 		t.Helper()
-		e, err := g.GetEndpoint(ctx, id, operator)
+		e, err := g.GetEndpoint(ctx, "ep_1", operator)
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.State, e.Address.Port = state, to
-		_, err = g.UpdateEndpoint(ctx, id, e, e.GetRevision(), c)
+		e.Address.Port = to
+		_, err = g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), c)
 		return err
 	}
-	const available, stopped = pylonv1.EndpointState_ENDPOINT_STATE_AVAILABLE, pylonv1.EndpointState_ENDPOINT_STATE_STOPPED
-
-	if err := move("ep_1", available, 3, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("move by an operator: %v", err)
+	if err := move(3, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("move by a member: %v", err)
 	}
 	if e, err := store.GetEndpoint(ctx, "ep_1"); err != nil || e.URL != "http://127.0.0.1:1" {
 		t.Errorf("endpoint after a refused move: %+v, %v", e, err)
 	}
-	if err := move("ep_1", stopped, 1, operator); err != nil {
-		t.Errorf("stop by an operator: %v", err)
-	}
-	if err := move("ep_2", available, 3, operator); err != nil {
-		t.Errorf("move of an endpoint no service uses: %v", err)
-	}
-	if err := move("ep_1", available, 3, superAdmin); err != nil {
-		t.Errorf("move by a super admin: %v", err)
+	if err := move(3, operator); err != nil {
+		t.Errorf("move by an operator: %v", err)
 	}
 
-	// The route keeps the ID, which must not come back with another address.
+	// The route keeps the ID, so only operators bring it back.
 	if err := g.DeleteEndpoint(ctx, "ep_1", operator); err != nil {
 		t.Fatal(err)
 	}
 	again := domain.Endpoint{ID: "ep_1", ProjectID: "prj", URL: "http://127.0.0.1:4"}
-	if err := g.CreateEndpoint(ctx, again, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("deleted endpoint added again by an operator: %v", err)
+	if err := g.CreateEndpoint(ctx, again, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("deleted endpoint added again by a member: %v", err)
 	}
-	if err := g.CreateEndpoint(ctx, again, superAdmin); err != nil {
-		t.Errorf("deleted endpoint added again by a super admin: %v", err)
+	if err := g.CreateEndpoint(ctx, again, operator); err != nil {
+		t.Errorf("deleted endpoint added again by an operator: %v", err)
 	}
 }
 
@@ -214,7 +215,7 @@ func TestNexusEndpointOfServiceFollowsItsVM(t *testing.T) {
 		Source: domain.SourceNexus, SourceRef: "vm_1", Name: "web"}, nexus); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Create(ctx, toEndpoint(endpointRoute(port, "hive.test"), "ep_vm"), superAdmin); err != nil {
+	if _, err := g.Create(ctx, toEndpoint(endpointRoute(port, "hive.test"), "ep_vm"), operator); err != nil {
 		t.Fatal(err)
 	}
 	e, err := g.GetEndpoint(ctx, "ep_vm", nexus)
@@ -243,32 +244,34 @@ func TestIssuerIsProtectedLikeAService(t *testing.T) {
 	for name, r := range map[string]*pylonv1.Route{
 		"host": endpointRoute(other, "id.test"), "tcp on its port": tcpRoute(port),
 	} {
-		for who, c := range map[string]Caller{"operator": operator, "member": project("prj")} {
-			if _, err := g.Create(ctx, r, c); !hasCode(err, CodeForbidden) {
-				t.Errorf("%s by %s: %v, want forbidden", name, who, err)
-			}
+		// The check itself, because members get forbidden for other reasons too.
+		if err := g.checkService(ctx, nil, r, project("prj")); !hasCode(err, CodeForbidden) {
+			t.Errorf("%s by a member: %v, want forbidden", name, err)
+		}
+		if err := g.checkService(ctx, nil, r, operator); err != nil {
+			t.Errorf("%s by an operator: %v", name, err)
 		}
 	}
-	r, err := g.Create(ctx, endpointRoute(other, "id.test"), superAdmin)
+	r, err := g.Create(ctx, endpointRoute(other, "id.test"), operator)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Update(ctx, r.GetId(), toEndpoint(endpointRoute(other, "id.test"), "ep_tcp"), r.GetRevision(), nil, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("new upstream by an operator: %v", err)
+	if _, err := g.Update(ctx, r.GetId(), toEndpoint(endpointRoute(other, "id.test"), "ep_tcp"), r.GetRevision(), nil, project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("new upstream by a member: %v", err)
 	}
 	e, err := g.GetEndpoint(ctx, "ep_1", operator)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.Address.Port = 2
-	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), operator); !hasCode(err, CodeForbidden) {
+	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("endpoint moved by a member: %v", err)
+	}
+	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), operator); err != nil {
 		t.Errorf("endpoint moved by an operator: %v", err)
 	}
-	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), superAdmin); err != nil {
-		t.Errorf("endpoint moved by a super admin: %v", err)
-	}
-	if _, err := g.Create(ctx, endpointRoute(other, "wiki.test"), operator); err != nil {
-		t.Errorf("another host by an operator: %v", err)
+	if _, err := g.Create(ctx, endpointRoute(other, "wiki.test"), project("prj")); err != nil {
+		t.Errorf("another host by a member: %v", err)
 	}
 }
 
@@ -284,13 +287,15 @@ func TestOwnAddressIsProtectedLikeAService(t *testing.T) {
 	for name, r := range map[string]*pylonv1.Route{
 		"its port": endpointRoute(port, "fort.test"), "other port": endpointRoute(other, "fort.test"), "tcp on its port": tcpRoute(port),
 	} {
-		for who, c := range map[string]Caller{"operator": operator, "member": project("prj")} {
-			if _, err := g.Create(ctx, r, c); !hasCode(err, CodeForbidden) {
-				t.Errorf("%s by %s: %v, want forbidden", name, who, err)
-			}
+		// The check itself, because members get forbidden for other reasons too.
+		if err := g.checkService(ctx, nil, r, project("prj")); !hasCode(err, CodeForbidden) {
+			t.Errorf("%s by a member: %v, want forbidden", name, err)
+		}
+		if err := g.checkService(ctx, nil, r, operator); err != nil {
+			t.Errorf("%s by an operator: %v", name, err)
 		}
 	}
-	if _, err := g.Create(ctx, endpointRoute(other, "fort.test"), superAdmin); err != nil {
+	if _, err := g.Create(ctx, endpointRoute(other, "fort.test"), operator); err != nil {
 		t.Fatal(err)
 	}
 	e, err := g.GetEndpoint(ctx, "ep_1", operator)
@@ -298,18 +303,18 @@ func TestOwnAddressIsProtectedLikeAService(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Address.Port = 2
-	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), operator); !hasCode(err, CodeForbidden) {
+	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("endpoint moved by a member: %v", err)
+	}
+	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), operator); err != nil {
 		t.Errorf("endpoint moved by an operator: %v", err)
 	}
-	if _, err := g.UpdateEndpoint(ctx, "ep_1", e, e.GetRevision(), superAdmin); err != nil {
-		t.Errorf("endpoint moved by a super admin: %v", err)
-	}
-	if _, err := g.Create(ctx, endpointRoute(other, "wiki.test"), operator); err != nil {
-		t.Errorf("another host by an operator: %v", err)
+	if _, err := g.Create(ctx, endpointRoute(other, "wiki.test"), project("prj")); err != nil {
+		t.Errorf("another host by a member: %v", err)
 	}
 }
 
-func TestUnknownOwnAddressLimitsRoutesToSuperAdmins(t *testing.T) {
+func TestUnknownOwnAddressLimitsRoutesToOperators(t *testing.T) {
 	ctx := context.Background()
 	port := freePort(t)
 	store := openStore(t)
@@ -317,57 +322,56 @@ func TestUnknownOwnAddressLimitsRoutesToSuperAdmins(t *testing.T) {
 	addEndpoint(t, store, "ep_2", "prj", "http://127.0.0.1:2")
 	g := New(Config{Store: store})
 	defer g.Close()
-	if _, err := g.Create(ctx, endpointRoute(port, "first.test"), superAdmin); err != nil {
+	if _, err := g.Create(ctx, endpointRoute(port, "first.test"), operator); err != nil {
 		t.Fatal(err)
 	}
 
-	for who, c := range map[string]Caller{"operator": operator, "member": project("prj")} {
-		if _, err := g.Create(ctx, endpointRoute(port, who+".test"), c); !hasCode(err, CodeForbidden) || !strings.Contains(err.Error(), "public_url") {
-			t.Errorf("add by %s: %v", who, err)
+	member := project("prj")
+	if _, err := g.Create(ctx, endpointRoute(port, "wiki.test"), member); !hasCode(err, CodeForbidden) || !strings.Contains(err.Error(), "public_url") {
+		t.Errorf("add by a member: %v", err)
+	}
+	r, err := g.Create(ctx, endpointRoute(port, "wiki.test"), operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(in *pylonv1.Route, disabled bool, c Caller) error {
+		t.Helper()
+		out, err := g.Update(ctx, r.GetId(), in, r.GetRevision(), &disabled, c)
+		if err == nil {
+			r = out
 		}
-		r, err := g.Create(ctx, endpointRoute(port, who+".test"), superAdmin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		update := func(in *pylonv1.Route, disabled bool, c Caller) error {
-			t.Helper()
-			out, err := g.Update(ctx, r.GetId(), in, r.GetRevision(), &disabled, c)
-			if err == nil {
-				r = out
-			}
-			return err
-		}
-		named := endpointRoute(port, who+".test")
-		named.DisplayName = "Wiki"
-		if err := update(endpointRoute(port, "moved.test"), false, c); !hasCode(err, CodeForbidden) {
-			t.Errorf("move by %s: %v", who, err)
-		}
-		if err := update(toEndpoint(endpointRoute(port, who+".test"), "ep_2"), false, c); !hasCode(err, CodeForbidden) {
-			t.Errorf("new upstream by %s: %v", who, err)
-		}
-		if err := update(named, false, c); err != nil {
-			t.Errorf("rename by %s: %v", who, err)
-		}
-		if err := update(named, true, c); err != nil {
-			t.Errorf("disable by %s: %v", who, err)
-		}
-		if err := update(named, false, c); !hasCode(err, CodeForbidden) {
-			t.Errorf("enable by %s: %v", who, err)
-		}
-		if err := update(named, false, superAdmin); err != nil {
-			t.Errorf("enable by a super admin: %v", err)
-		}
-		if err := g.Delete(ctx, r.GetId(), c); err != nil {
-			t.Errorf("delete by %s: %v", who, err)
-		}
+		return err
+	}
+	named := endpointRoute(port, "wiki.test")
+	named.DisplayName = "Wiki"
+	if err := update(endpointRoute(port, "moved.test"), false, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("move by a member: %v", err)
+	}
+	if err := update(toEndpoint(endpointRoute(port, "wiki.test"), "ep_2"), false, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("new upstream by a member: %v", err)
+	}
+	if err := update(named, false, member); err != nil {
+		t.Errorf("rename by a member: %v", err)
+	}
+	if err := update(named, true, member); err != nil {
+		t.Errorf("disable by a member: %v", err)
+	}
+	if err := update(named, false, member); !hasCode(err, CodeForbidden) {
+		t.Errorf("enable by a member: %v", err)
+	}
+	if err := update(named, false, operator); err != nil {
+		t.Errorf("enable by an operator: %v", err)
+	}
+	if err := g.Delete(ctx, r.GetId(), member); err != nil {
+		t.Errorf("delete by a member: %v", err)
 	}
 
 	own := ownURL
 	if err := g.Reconfigure(ctx, Change{PublicURL: &own}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.Create(ctx, endpointRoute(port, "wiki.test"), operator); err != nil {
-		t.Errorf("add by an operator once the address is known: %v", err)
+	if _, err := g.Create(ctx, endpointRoute(port, "wiki.test"), member); err != nil {
+		t.Errorf("add by a member once the address is known: %v", err)
 	}
 }
 
@@ -391,7 +395,7 @@ func TestOwnAddressIsRefusedWhileRoutesAreOnIt(t *testing.T) {
 	defer g.Close()
 	add := func(in *pylonv1.Route) *pylonv1.Route {
 		t.Helper()
-		r, err := g.Create(ctx, in, superAdmin)
+		r, err := g.Create(ctx, in, operator)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -411,22 +415,22 @@ func TestOwnAddressIsRefusedWhileRoutesAreOnIt(t *testing.T) {
 	if stored != 0 || g.publicURL != "" {
 		t.Fatalf("a refused address was stored %d times and is %q", stored, g.publicURL)
 	}
-	if err := g.Delete(ctx, tcp.GetId(), superAdmin); err != nil {
+	if err := g.Delete(ctx, tcp.GetId(), operator); err != nil {
 		t.Fatal(err)
 	}
 	disabled := true
-	if web, err = g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &disabled, superAdmin); err != nil {
+	if web, err = g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &disabled, operator); err != nil {
 		t.Fatal(err)
 	}
 	if err := set(url); err != nil || stored != 1 {
 		t.Fatalf("with a disabled route: %v, stored %d times", err, stored)
 	}
 	enabled := false
-	if _, err := g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &enabled, operator); !hasCode(err, CodeForbidden) {
-		t.Errorf("enable by an operator: %v", err)
+	if _, err := g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &enabled, project("prj")); !hasCode(err, CodeForbidden) {
+		t.Errorf("enable by a member: %v", err)
 	}
-	if _, err := g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &enabled, superAdmin); err != nil {
-		t.Errorf("enable by a super admin: %v", err)
+	if _, err := g.Update(ctx, web.GetId(), endpointRoute(port, "fort.test"), web.GetRevision(), &enabled, operator); err != nil {
+		t.Errorf("enable by an operator: %v", err)
 	}
 	if err := set(url); err != nil {
 		t.Errorf("same address again: %v", err)

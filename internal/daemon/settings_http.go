@@ -49,13 +49,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 	if !readAdminProto(w, r, &patch) {
 		return
 	}
-	claims, _ := ClaimsFromContext(r.Context())
-	role, err := a.role(r.Context(), claims)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 
@@ -68,10 +61,6 @@ func (a *Admin) patchSettings(w http.ResponseWriter, r *http.Request) {
 	change := routes.Change{
 		AppDomain: changes(patch.AppDomain, settings.AppDomain),
 		PublicURL: changes(patch.PublicUrl, settings.PublicURL),
-	}
-	if role < domain.RoleSuperAdmin && (change.AppDomain != nil || change.PublicURL != nil) {
-		writeError(w, http.StatusForbidden, "only a super admin can change public_url or app_domain")
-		return
 	}
 	if patch.FortName != nil {
 		settings.FortName = strings.TrimSpace(patch.GetFortName())

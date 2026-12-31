@@ -115,7 +115,7 @@ func testBootstrapAdmins(t *testing.T, newDB New) {
 			t.Errorf("grant %+v: %v", g, err)
 		}
 	}
-	if err := s.DeleteGrant(ctx, "grt_none", true); !errors.Is(err, domain.ErrNotFound) {
+	if err := s.DeleteGrant(ctx, "grt_none", domain.RoleSuperAdmin, true); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("delete an unknown grant: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ func testGroupMemberOrder(t *testing.T, newDB New) {
 	ctx, s := t.Context(), newDB(t)(t)
 	want := []string{"B", "_x", "a", "a-b", "a.b", "ab", "é"}
 	for _, group := range []string{"é", "ab", "a.b", "a-b", "a", "_x", "B"} {
-		_, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: "user", Principal: "p"})
+		_, err := s.AddGroupMember(ctx, domain.GroupMember{Group: group, PrincipalType: "user", Principal: "p"}, domain.RoleSuperAdmin)
 		must(t, err)
 		must(t, s.AddInternalSuffix(ctx, group))
 		must(t, s.PutHostGrant(ctx, domain.HostGrant{ProjectID: "p", Suffix: group}, nil))
@@ -417,8 +417,8 @@ func testUnknownKeys(t *testing.T, newDB New) {
 			"GetService":           func() error { _, err := s.GetService(ctx, key); return err },
 			"UpdateService":        func() error { _, err := s.UpdateService(ctx, domain.ServiceRecord{ID: key}); return err },
 			"DeleteService":        func() error { return s.DeleteService(ctx, key) },
-			"DeleteGrant":          func() error { return s.DeleteGrant(ctx, key, true) },
-			"RemoveGroupMember":    func() error { return s.RemoveGroupMember(ctx, key, "", key, true) },
+			"DeleteGrant":          func() error { return s.DeleteGrant(ctx, key, domain.RoleSuperAdmin, true) },
+			"RemoveGroupMember":    func() error { return s.RemoveGroupMember(ctx, key, "", key, domain.RoleSuperAdmin, true) },
 			"GetRoute":             func() error { _, err := s.GetRoute(ctx, key); return err },
 			"DeleteRoute":          func() error { return s.DeleteRoute(ctx, key) },
 			"GetEndpoint":          func() error { _, err := s.GetEndpoint(ctx, key); return err },

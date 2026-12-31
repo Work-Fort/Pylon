@@ -162,8 +162,8 @@ func TestRoutesCLI(t *testing.T) {
 	refused("pylon answered 404: ", apitest.Operator, "update", "nope", "--file", wikiFile)
 	refused("pylon answered 404: ", apitest.Operator, "delete", "nope")
 	open := strings.Replace(route(apitest.Project, "Open", "open.example.com", "ep_wiki", "OPEN"), `"mode"`, `"policy_ref":"x","mode"`, 1)
-	refused("pylon answered 403: ", apitest.Operator, "create", "--file", file(open))
-	refused("(open_access_denied", apitest.Operator, "create", "--file", file(open))
+	refused("pylon answered 403: ", apitest.User, "create", "--file", file(open))
+	refused("(open_access_denied", apitest.User, "create", "--file", file(open))
 	refused("(listener_conflict", apitest.Operator, "create", "--file", wikiFile)
 	refused("(invalid_route, field route.project_id)", apitest.Operator, "create", "--file", file(`{}`))
 	const stale = "pylon answered 409: The route is at revision 1. (stale_revision, field base_revision)"

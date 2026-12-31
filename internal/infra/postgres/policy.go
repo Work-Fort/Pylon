@@ -98,7 +98,7 @@ func conflictIfUnchanged(res sql.Result, err error) error {
 }
 
 // DeleteGrant revokes a grant.
-func (s *Store) DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool) error {
+func (s *Store) DeleteGrant(ctx context.Context, id string, by domain.Role, keepSuperAdmin bool) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var role string
 		err := tx.QueryRowContext(ctx, `DELETE FROM policy_grants WHERE id = $1 RETURNING role`, id).Scan(&role)
@@ -108,10 +108,16 @@ func (s *Store) DeleteGrant(ctx context.Context, id string, keepSuperAdmin bool)
 		if err != nil {
 			return err
 		}
-		if keepSuperAdmin && role == domain.RoleNameSuperAdmin {
-			return requireSuperAdmin(ctx, tx)
+		if role != domain.RoleNameSuperAdmin {
+			return nil
 		}
-		return nil
+		if by < domain.RoleSuperAdmin {
+			return domain.ErrSuperAdminRequired // rolls the delete back
+		}
+		if !keepSuperAdmin {
+			return nil
+		}
+		return requireSuperAdmin(ctx, tx)
 	})
 }
 
@@ -158,38 +164,56 @@ func (s *Store) ListGroupMembers(ctx context.Context) ([]domain.GroupMember, err
 	return out, rows.Err()
 }
 
+// confersSuperAdmin reports whether group has a super_admin grant.
+func confersSuperAdmin(ctx context.Context, tx *sql.Tx, group string) (ok bool, err error) {
+	err = tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM policy_grants WHERE principal_type = $1 AND principal = $2 AND role = $3)`,
+		domain.PrincipalGroup, group, domain.RoleNameSuperAdmin).Scan(&ok)
+	return ok, err
+}
+
 // AddGroupMember inserts a membership, returning ErrConflict for a duplicate.
-func (s *Store) AddGroupMember(ctx context.Context, m domain.GroupMember) (domain.GroupMember, error) {
+func (s *Store) AddGroupMember(ctx context.Context, m domain.GroupMember, by domain.Role) (domain.GroupMember, error) {
 	m.CreatedAt = now()
-	res, err := s.exec(ctx,
-		`INSERT INTO policy_group_members (group_name, principal_type, principal, created_at) VALUES ($1, $2, $3, $4)
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		super, err := confersSuperAdmin(ctx, tx, m.Group)
+		if err != nil {
+			return err
+		}
+		if super && by < domain.RoleSuperAdmin {
+			return domain.ErrSuperAdminRequired
+		}
+		return conflictIfUnchanged(tx.ExecContext(ctx,
+			`INSERT INTO policy_group_members (group_name, principal_type, principal, created_at) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (group_name, principal_type, principal) DO NOTHING`,
-		m.Group, m.PrincipalType, m.Principal, formatTime(m.CreatedAt))
-	if err := conflictIfUnchanged(res, err); err != nil {
+			m.Group, m.PrincipalType, m.Principal, formatTime(m.CreatedAt)))
+	})
+	if err != nil {
 		return domain.GroupMember{}, err
 	}
 	return m, nil
 }
 
 // RemoveGroupMember deletes matching memberships.
-func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, principal string, keepSuperAdmin bool) error {
+func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, principal string, by domain.Role, keepSuperAdmin bool) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		super, err := confersSuperAdmin(ctx, tx, group)
+		if isNoRows(err) { // a name that PostgreSQL can't store
+			return domain.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if super && by < domain.RoleSuperAdmin {
+			return domain.ErrSuperAdminRequired
+		}
 		if err := affected(tx.ExecContext(ctx,
 			`DELETE FROM policy_group_members WHERE group_name = $1 AND principal = $2 AND ($3 = '' OR principal_type = $4)`,
 			group, principal, principalType, principalType)); err != nil {
 			return err
 		}
-		if !keepSuperAdmin {
-			return nil
-		}
 		// Groups that do not confer super_admin are never guarded.
-		var super bool
-		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM policy_grants WHERE principal_type = $1 AND principal = $2 AND role = $3)`,
-			domain.PrincipalGroup, group, domain.RoleNameSuperAdmin).Scan(&super); err != nil {
-			return err
-		}
-		if !super {
+		if !super || !keepSuperAdmin {
 			return nil
 		}
 		return requireSuperAdmin(ctx, tx)

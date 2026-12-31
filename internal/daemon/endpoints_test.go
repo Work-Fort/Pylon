@@ -243,7 +243,7 @@ func TestEndpointAPI(t *testing.T) {
 }
 
 // The catalog has a service at http://flow:1.
-func TestServiceRoutesNeedSuperAdmin(t *testing.T) {
+func TestServiceRoutesNeedOperator(t *testing.T) {
 	f := newHostedFixture(t)
 	port := testport.Free(t)
 	const older = "/api/admin/endpoints"
@@ -254,33 +254,43 @@ func TestServiceRoutesNeedSuperAdmin(t *testing.T) {
 	}
 	create := func(path string) string { return strings.Replace(route(path, "ep_flow"), `,"base_revision":1`, "", 1) }
 
-	refused := func(as, method, path, body string) {
+	// alice is a member of the project.
+	refused := func(method, path, body, message string) {
 		t.Helper()
 		var e pylonv1.RouteError
-		f.call(as, method, path, body, 403, &e)
-		if e.GetCode() != "forbidden" || !strings.Contains(e.GetMessage(), "super admin") {
-			t.Errorf("%s %s as %s: %v", method, path, as, &e)
+		f.call("alice", method, path, body, 403, &e)
+		if e.GetCode() != "forbidden" || !strings.Contains(e.GetMessage(), message) {
+			t.Errorf("%s %s: %v", method, path, &e)
 		}
 	}
-	refused("op", "POST", "/v1/routes", create("/"))
+	const service = "Only an operator can add or enable a route on the address of a service"
+	refused("POST", "/v1/routes", create("/"), service)
 	var created pylonv1.CreateRouteResponse
-	f.call("super", "POST", "/v1/routes", create("/"), 201, &created)
-	for _, as := range []string{"op", "alice"} { // alice is a member of the project
-		refused(as, "POST", "/v1/routes", create("/api"))
-		refused(as, "PATCH", "/v1/routes/"+created.GetRoute().GetId(), route("/api", "ep_flow"))
-	}
+	f.call("op", "POST", "/v1/routes", create("/"), 201, &created)
+	at := "/v1/routes/" + created.GetRoute().GetId()
+	refused("POST", "/v1/routes", create("/api"), service)
+	refused("PATCH", at, route("/api", "ep_flow"), service)
+	f.call("op", "POST", "/v1/routes", create("/more"), 201, nil)
+	f.call("op", "PATCH", at, route("/api", "ep_flow"), 200, nil)
 
 	// Both endpoint APIs, each with its own errors.
 	entry := `{"endpoint":{"protocol":"ROUTE_PROTOCOL_HTTP","address":{"host":"192.0.2.66","port":1},"state":"ENDPOINT_STATE_AVAILABLE"},"base_revision":1}`
-	f.refused("op", "PATCH", endpointsPath+"/ep_flow", entry, 403, "forbidden")
-	f.call("super", "PATCH", endpointsPath+"/ep_flow", entry, 200, nil)
+	f.refused("alice", "PATCH", endpointsPath+"/ep_flow", entry, 403, "forbidden")
+	f.call("op", "PATCH", endpointsPath+"/ep_flow", entry, 200, nil)
 	f.call("op", "DELETE", endpointsPath+"/ep_flow", "", 200, nil)
-	var e pylonv1.AdminError
-	f.call("op", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://192.0.2.66:1"}`, 403, &e)
-	if !strings.Contains(e.GetError(), "super admin") {
-		t.Errorf("older API: %v", &e)
-	}
-	f.call("super", "POST", older, `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
+	const again = `{"id":"ep_flow","project_id":"prj","url":"http://127.0.0.1:1"}`
+	f.call("alice", "POST", older, again, 403, &pylonv1.AdminError{})
+	f.call("op", "POST", older, again, 201, nil)
+}
+
+// Operators set open access, which members can't.
+func TestOpenRoutesNeedOperator(t *testing.T) {
+	f := newHostedFixture(t)
+	f.call("op", "POST", "/api/admin/endpoints", `{"id":"ep_open","project_id":"prj","url":"http://127.0.0.1:1"}`, 201, nil)
+	body := fmt.Sprintf(`{"route":{"project_id":"prj","listener":{"protocol":"ROUTE_PROTOCOL_HTTP","port":%d,"match":{"host":"open.example"}},`+
+		`"upstream":{"service_endpoint":{"endpoint_id":"ep_open"}},"access":{"mode":"ROUTE_ACCESS_MODE_OPEN","policy_ref":"pol"}}}`, testport.Free(t))
+	f.refused("alice", "POST", "/v1/routes", body, 403, "open_access_denied")
+	f.call("op", "POST", "/v1/routes", body, 201, nil)
 }
 
 func TestVMEventWebhook(t *testing.T) {

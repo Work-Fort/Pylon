@@ -194,9 +194,9 @@ func TestCertificateSettingsAPI(t *testing.T) {
 	}
 }
 
-// Operators get 403 for each change that loosens the rules, and nothing in the
-// request is applied. The same request works for a super admin.
-func TestLooseningNeedsSuperAdmin(t *testing.T) {
+// Operators may loosen the rules. Everybody else gets 403, and nothing in the
+// request is applied.
+func TestOperatorsLoosenRules(t *testing.T) {
 	const setup = `{"base_revision":"1","public_enabled":false,"public_names_per_week":3,"public_directory_url":"https://public.test/dir",
 		"internal_directory_url":"https://ca.test/dir","public_dns_provider":"route53","public_dns_zone_id":"Z1","check_http_names":true}`
 	for name, tc := range map[string]struct{ method, path, body string }{
@@ -230,16 +230,16 @@ func TestLooseningNeedsSuperAdmin(t *testing.T) {
 
 			before := state()
 			var refused pylonv1.RouteError
-			call("op", tc.method, tc.path, tc.body, http.StatusForbidden, &refused)
-			if refused.GetCode() != "forbidden" || !strings.Contains(refused.GetMessage(), "super admin") {
+			call("user", tc.method, tc.path, tc.body, http.StatusForbidden, &refused)
+			if refused.GetCode() != "forbidden" || !strings.Contains(refused.GetMessage(), "Only operators") {
 				t.Errorf("refused with %v", &refused)
 			}
 			if after := state(); !slices.EqualFunc(before, after, proto.Equal) {
 				t.Errorf("the refused change made %v of %v", after, before)
 			}
-			call("super", tc.method, tc.path, tc.body, http.StatusOK, nil)
+			call("op", tc.method, tc.path, tc.body, http.StatusOK, nil)
 			if after := state(); slices.EqualFunc(before, after, proto.Equal) {
-				t.Error("the super admin changed nothing")
+				t.Error("the operator changed nothing")
 			}
 		})
 	}
