@@ -25,7 +25,7 @@ import (
 // it on for.
 type optIn struct {
 	flag, path, enabled string
-	on                  string // turns it on, once the revision is added
+	on                  string // turns it on, for whichever destination is configured
 	// overdue makes the next start contact the destination at once.
 	overdue string
 	// v0540 brings the tables back to how v0.54.0 left them.
@@ -300,8 +300,8 @@ func TestOptInsAreIndependent(t *testing.T) {
 	})
 }
 
-// An operator turns a feature on only for the destination that they saw.
-func TestOptInNeedsTheCurrentRevision(t *testing.T) {
+// A request that names a revision turns a feature on only for that destination.
+func TestOptInRefusesAnotherRevision(t *testing.T) {
 	const quiet = 500 * time.Millisecond
 	off := map[string]string{"telemetry": `{"enabled":false}`, "update notices": `{"update_notices_enabled":false}`}
 	for name, o := range map[string]optIn{"telemetry": telemetryOptIn, "update notices": noticesOptIn} {
@@ -325,15 +325,16 @@ func TestOptInNeedsTheCurrentRevision(t *testing.T) {
 					for _, r := range old {
 						s.refuse(t, o, o.enable(r), http.StatusConflict)
 					}
-					s.refuse(t, o, o.on, http.StatusBadRequest) // an old client
 					s.refuse(t, o, o.enable(""), http.StatusBadRequest)
 					s.expect(t, o, "GET", "", false)
 					time.Sleep(quiet)
 					if gotA, gotB := a.conns.Load(), b.conns.Load(); gotA != connsA || gotB != connsB {
 						t.Errorf("start %d: %d and %d connections after refused requests", i, gotA-connsA, gotB-connsB)
 					}
+					s.expect(t, o, "PATCH", o.on, true) // a revision is optional
+					s.expect(t, o, "PATCH", off[name], false)
 					s.turnOn(t, o)
-					s.refuse(t, o, o.on, http.StatusBadRequest) // also while it is on
+					s.expect(t, o, "PATCH", o.on, true) // also while it is on
 					s.refuse(t, o, o.enable("stale"), http.StatusConflict)
 					s.expect(t, o, "GET", "", true)
 					s.expect(t, o, "PATCH", off[name], false) // needs no revision

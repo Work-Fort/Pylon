@@ -148,8 +148,10 @@ func (t *Telemetry) halt() {
 }
 
 // Patch applies a change of the settings, where nil means absent, and returns
-// the settings after it. An error that is domain.ErrTelemetryConsent,
-// domain.ErrDestinationRevision or domain.ErrDestinationChanged changed nothing.
+// the settings after it. With a revision, it turns telemetry on only if that is
+// the current one; nil means whichever receiver is configured. An error that is
+// domain.ErrTelemetryConsent, domain.ErrDestinationRevision or
+// domain.ErrDestinationChanged changed nothing.
 func (t *Telemetry) Patch(ctx context.Context, enabled *bool, version *uint32, revision *string) (*pylonv1.TelemetrySettings, error) {
 	// A caller that goes away must not leave the work out of step with the store.
 	if err := t.change(context.WithoutCancel(ctx), enabled, version, revision); err != nil {
@@ -186,7 +188,7 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32, 
 			return fmt.Errorf("%w: there is no receiver to agree to", domain.ErrTelemetryConsent)
 		case !stored && (*version != t.available || *version < cur.Consent.Version):
 			return fmt.Errorf("%w: consent_version %d can't be agreed to; the available one is %d", domain.ErrTelemetryConsent, *version, t.available)
-		case *revision != t.dest.Revision: // last, as an invalid request is never a conflict
+		case revision != nil && *revision != t.dest.Revision: // last, as an invalid request is never a conflict
 			return domain.ErrDestinationChanged
 		}
 	}
@@ -209,7 +211,7 @@ func (t *Telemetry) change(ctx context.Context, enabled *bool, version *uint32, 
 			}
 			next.InstallID = id.String()
 		}
-		apply = func() error { return t.cfg.Store.PutTelemetryConsent(ctx, next, *revision) }
+		apply = func() error { return t.cfg.Store.PutTelemetryConsent(ctx, next, t.dest.Revision) }
 	}
 	// First, so that nothing of the old consent goes out after the change.
 	t.halt()

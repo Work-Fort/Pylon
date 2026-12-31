@@ -2,6 +2,7 @@
 package domain_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -33,6 +34,27 @@ func TestParseHTTPSOrigin(t *testing.T) {
 		"https://user:secret@example.com", "https://secret@example.com", "https://example.com:99999/secret", "https://secret\x00"} {
 		if got, err := domain.ParseHTTPSOrigin(raw); err == nil || got != "" || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%q: got %q, %v; want an error that doesn't repeat it", raw, got, err)
+		}
+	}
+}
+
+func TestCheckExpectedRevision(t *testing.T) {
+	empty, some := "", "rev"
+	for _, tc := range []struct {
+		name     string
+		on       bool
+		revision *string
+		want     error
+	}{
+		{"on without", true, nil, nil},
+		{"on with", true, &some, nil},
+		{"on with empty", true, &empty, domain.ErrDestinationRevision},
+		{"off without", false, nil, nil},
+		{"off with", false, &some, domain.ErrDestinationRevision},
+		{"off with empty", false, &empty, domain.ErrDestinationRevision},
+	} {
+		if err := domain.CheckExpectedRevision(tc.on, tc.revision); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
 	}
 }

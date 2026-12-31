@@ -786,7 +786,7 @@ store the URL. A feed that can't be reached changes nothing. See also
 
 | Field | Meaning |
 |-------|---------|
-| `update_notices_enabled` | Missing: off. `PATCH` takes only this and, to turn the notices on, `expected_destination_revision`; `{}` changes nothing |
+| `update_notices_enabled` | Missing: off. `PATCH` takes only this and, optionally, to turn the notices on, `expected_destination_revision`; `{}` changes nothing |
 | `destination_origin`, `destination_revision` | The feed that is configured; see [Destination](#destination) |
 | `last_checked_at` | When the last check completed. Missing: never by this version of Pylon |
 | `latest_available_version` | Newest published version, whether or not it is newer than this one |
@@ -835,13 +835,15 @@ reached. With another one, or without one, it turns the feature off, and the nex
 gets a new revision. That is also so if an earlier URL comes back. The two features
 have separate revisions.
 
-To turn a feature on, `PATCH` must repeat the revision that the operator saw, as
-`expected_destination_revision`:
+To turn a feature on, `PATCH` may repeat the revision that the operator saw, as
+`expected_destination_revision`. Pylon then turns it on only if that is still the
+current one. Without it, Pylon turns the feature on for whichever URL is configured:
 
 | `PATCH` | Answer |
 |---------|--------|
 | Turns on (also if it is on already), with the current revision | `200` |
-| Turns on, without a revision or with an empty one, as clients do that don't know the field | `400` |
+| Turns on (also if it is on already), without a revision | `200` |
+| Turns on, with an empty revision | `400` |
 | Turns on, with another revision | `409`: the destination changed since the settings were loaded |
 | Turns off, or `{}`, without a revision | `200`, also from a page that is out of date |
 | Turns off or changes nothing, with a revision, even an empty one | `400` |
@@ -867,14 +869,14 @@ that can't be reached changes nothing. The settings show the receiver's
 
 | `PATCH` body | Effect |
 |--------------|--------|
-| `{"enabled": true, "consent_version": N, "expected_destination_revision": "..."}` while off | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
+| `{"enabled": true, "consent_version": N}` while off, optionally with `"expected_destination_revision": "..."` | Turns telemetry on with a new `install_id`. `N` must be `available_consent_version` |
 | the same while on | Nothing if `N` is the stored version. If it is a newer `available_consent_version`: keeps `install_id`, sets a new `consented_at` and discards a report that waits for another try |
 | `{"enabled": false}` | Turns telemetry off, and deletes the install ID, the consent and what was last sent |
 | `{}` | Nothing |
 
 Anything else is refused with `400` and changes nothing: `enabled: true` with a missing,
 zero or other `consent_version`, and a `consent_version` without `enabled: true`. The
-revision is refused with `400` or `409` as in [Destination](#destination).
+optional revision is refused with `400` or `409` as in [Destination](#destination).
 
 While telemetry is off, Pylon asks no other service, sends nothing, not even a DNS
 lookup, and `preview` is a made-up example (`preview_is_example`). While it is on,

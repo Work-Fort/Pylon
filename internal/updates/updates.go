@@ -117,8 +117,10 @@ func (n *Notices) Destination() domain.Destination { return n.dest }
 
 // Patch turns the notices on, which checks at once, or off, which cancels a
 // running check and returns after it ended. Repeating the current value, or nil
-// for enabled, changes nothing. An error that is domain.ErrDestinationRevision
-// or domain.ErrDestinationChanged changed nothing either.
+// for enabled, changes nothing. With a revision, it turns them on only if that is
+// the current one; nil means whichever feed is configured. An error that is
+// domain.ErrDestinationRevision or domain.ErrDestinationChanged changed nothing
+// either.
 func (n *Notices) Patch(ctx context.Context, enabled *bool, revision *string) (domain.UpdateNotices, error) {
 	on := enabled != nil && *enabled
 	if err := domain.CheckExpectedRevision(on, revision); err != nil {
@@ -142,12 +144,12 @@ func (n *Notices) Patch(ctx context.Context, enabled *bool, revision *string) (d
 		err = n.store.DisableUpdateNotices(ctx)
 	case n.feedURL == "":
 		err = errNoFeed
-	case *revision != n.dest.Revision:
+	case revision != nil && *revision != n.dest.Revision:
 		err = domain.ErrDestinationChanged
 	case cur.Enabled && cur.FeedURL == n.feedURL:
 		return cur, nil
 	default:
-		err = n.store.EnableUpdateNotices(ctx, n.feedURL, *revision)
+		err = n.store.EnableUpdateNotices(ctx, n.feedURL, n.dest.Revision)
 	}
 	if err != nil {
 		return domain.UpdateNotices{}, err
