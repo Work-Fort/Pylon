@@ -42,6 +42,8 @@ Pylon, with the same sign-in and the same permissions as the API
 | `pylon telemetry` | Usage telemetry, off by default: `get` (with a preview of the report), `enable`, `disable` |
 | `pylon update-notices` | Notices about new releases and security problems, off by default: `get`, `enable`, `disable` |
 | `pylon ceremony-origins` | The origins for hardware keys: `list`, `get`, `create`, `update`, `delete`. Changes need a super admin |
+| `pylon routes` | The routes of projects: `list`, `get`, `create`, `update`, `delete`. `create` and `update` read the route from a JSON file (`--file`). Members of a project's team manage its routes too |
+| `pylon network-policies` | The networks that clients of a route may connect from: `list`, `get`, `create`, `update`, `delete` |
 
 All but `pylon settings` print the API's JSON with `--json`.
 

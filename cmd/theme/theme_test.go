@@ -67,7 +67,7 @@ func TestThemeCLI(t *testing.T) {
 	api.Sent()
 	refused("--file: not valid JSON", apitest.Operator, "set", "--file", file(`{"a"`))
 	refused("--file: not valid JSON", apitest.Operator, "set", "--file", file(""))
-	refused("--file: larger than", apitest.Operator, "set", "--file", file(strings.Repeat(" ", maxFile+1)))
+	refused("--file: larger than", apitest.Operator, "set", "--file", file(strings.Repeat(" ", 1<<20+1)))
 	refused("no such file", apitest.Operator, "set", "--file", filepath.Join(t.TempDir(), "missing"))
 	refused(`"file" not set`, apitest.Operator, "set")
 	if got := api.Sent(); len(got) != 0 {

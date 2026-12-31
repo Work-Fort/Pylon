@@ -61,7 +61,9 @@ func TestCommandsAreRegistered(t *testing.T) {
 		"theme get", "theme set", "theme delete",
 		"telemetry get", "telemetry enable", "telemetry disable",
 		"update-notices get", "update-notices enable", "update-notices disable",
-		"ceremony-origins list", "ceremony-origins get", "ceremony-origins create", "ceremony-origins update", "ceremony-origins delete"} {
+		"ceremony-origins list", "ceremony-origins get", "ceremony-origins create", "ceremony-origins update", "ceremony-origins delete",
+		"routes list", "routes get", "routes create", "routes update", "routes delete",
+		"network-policies list", "network-policies get", "network-policies create", "network-policies update", "network-policies delete"} {
 		cmd, _, err := rootCmd.Find(strings.Fields(path))
 		if err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -134,6 +136,16 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 		"ceremony-origins create":     {"", "not set"},
 		"ceremony-origins update":     {"x", "not set"},
 		"ceremony-origins delete":     {"x", ""},
+		"routes list":                 {"", ""},
+		"routes get":                  {"x", ""},
+		"routes create":               {"", "not set"},
+		"routes update":               {"x", "not set"},
+		"routes delete":               {"x", ""},
+		"network-policies list":       {"", ""},
+		"network-policies get":        {"x", ""},
+		"network-policies create":     {"x", "not set"},
+		"network-policies update":     {"x", "not set"},
+		"network-policies delete":     {"x", ""},
 	}
 	var check func(cmd *cobra.Command)
 	check = func(cmd *cobra.Command) {
@@ -145,7 +157,7 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 			t.Errorf("%s isn't tested here", name)
 		}
 	}
-	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins"} {
+	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies"} {
 		cmd, _, err := rootCmd.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)

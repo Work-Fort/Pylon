@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -20,12 +19,7 @@ import (
 // Name is the name of the parent command.
 const Name = "theme"
 
-const (
-	path = "/api/admin/theme"
-	// maxFile bounds what set reads. The daemon has the real limit, on the
-	// compacted theme.
-	maxFile = 1 << 20
-)
+const path = "/api/admin/theme"
 
 type command struct {
 	conn apiclient.Connection
@@ -103,21 +97,9 @@ func (c *command) set() *cobra.Command {
 // read returns the JSON in the named file without its insignificant space, so
 // that a theme that get printed fits again.
 func read(stdin io.Reader, name string) ([]byte, error) {
-	in := stdin
-	if name != "-" {
-		f, err := os.Open(name)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close() //nolint:errcheck // only read
-		in = f
-	}
-	raw, err := io.ReadAll(io.LimitReader(in, maxFile+1))
+	raw, err := apiclient.ReadFile(stdin, name)
 	if err != nil {
 		return nil, err
-	}
-	if len(raw) > maxFile {
-		return nil, fmt.Errorf("larger than %d bytes", maxFile)
 	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, raw); err != nil {
