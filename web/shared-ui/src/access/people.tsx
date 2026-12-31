@@ -192,10 +192,12 @@ export const PeopleEditor: Component<PeopleProps> = (props) => {
                 </Show>
               </div>
               <div class="reach">
-                <p>
-                  Can use <void-badge class="count figure" size="lg" variant="outline">{usable()} of {service().capabilities.length}</void-badge> capabilities in {service().label}.
-                </p>
-                <void-progress size="sm" aria-hidden="true" prop:value={usable()} prop:max={Math.max(1, service().capabilities.length)} />
+                <div class="measure">
+                  <p>
+                    Can use <void-badge class="count figure" size="lg" variant="outline">{usable()} of {service().capabilities.length}</void-badge> capabilities in {service().label}.
+                  </p>
+                  <void-progress color="info" aria-hidden="true" prop:value={usable()} prop:max={Math.max(1, service().capabilities.length)} />
+                </div>
                 <p data-void-type="caption">
                   This comes from the rules, bundles and teams. {builtInNote(service())}
                 </p>

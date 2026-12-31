@@ -58,6 +58,16 @@
 :is(.access, .access-dialog) :is(.chip, .count) { --void-badge-border: var(--void-color-border); background: var(--void-color-bg-hover); color: var(--void-color-text); }
 :is(.access, .access-dialog) .figure { font-weight: 600; }
 :is(.access, .access-dialog) .reach { flex: 1; display: flex; flex-direction: column; gap: var(--void-space-2); min-inline-size: 0; }
+/* A count and its bar are one thing: the bar is short, coloured and beside the words. Across the card it reads as a divider. */
+:is(.access, .access-dialog) .measure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--void-space-2) var(--void-space-4); }
+:is(.access, .access-dialog) .measure > :is(h2, p) { min-inline-size: 0; }
+:is(.access, .access-dialog) .measure > void-progress {
+  /* The bar's track. Its usual colour hardly shows on a card, and the rest of the total has to. */
+  --void-color-bg-hover: var(--void-color-border-strong);
+  flex: none;
+  inline-size: 14rem;
+  max-inline-size: 100%;
+}
 :is(.access, .access-dialog) .bundle-head { gap: var(--void-space-2) !important; }
 
 /* Editor */

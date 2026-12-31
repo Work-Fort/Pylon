@@ -130,6 +130,27 @@ describe('no borderless action buttons', () => {
   });
 });
 
+describe('a count and its bar are one thing', () => {
+  const css = readFileSync('src/access/access.css', 'utf8');
+
+  it.each(PARTS.filter(([part]) => part === 'Checker' || part === 'Access, with an unsaved change'))('%s: the bar is coloured and beside its count, not a divider', async (_, open) => {
+    await open();
+    const bars = all('void-progress');
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) {
+      expect(bar.getAttribute('color')).toBe('info');
+      expect(bar.parentElement!.className).toBe('measure');
+      expect(bar.previousElementSibling!.textContent).toMatch(/[\d,]+ of [\d,]+/);
+    }
+  }, 20_000);
+
+  it('the bar has a width of its own, so it never runs across the card', () => {
+    const rule = css.match(/\.measure > void-progress \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/flex: none;/);
+    expect(rule).toMatch(/[^-]inline-size: \d+rem;/);
+  });
+});
+
 describe('keyboard and touch reachability', () => {
   const focusable = (e: HTMLElement) => e.tabIndex >= 0 && !e.hasAttribute('disabled');
   /** The control itself, or the native one that it wraps. */

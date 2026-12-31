@@ -77,10 +77,12 @@ export const Checker: Component<{ world: World; unsaved: boolean }> = (props) =>
         </void-card-body>
         <void-card-footer>
           <div class="reach">
-            <h2 aria-live="polite">
-              {number(answer().can.length)} of {number(props.world.actors.length)} people and agents have “{cap().label || cap().name}” {place()}
-            </h2>
-            <void-progress size="sm" aria-hidden="true" prop:value={answer().can.length} prop:max={Math.max(1, props.world.actors.length)} />
+            <div class="measure">
+              <h2 aria-live="polite">
+                {number(answer().can.length)} of {number(props.world.actors.length)} people and agents have “{cap().label || cap().name}” {place()}
+              </h2>
+              <void-progress color="info" aria-hidden="true" prop:value={answer().can.length} prop:max={Math.max(1, props.world.actors.length)} />
+            </div>
             <p data-void-type="caption">
               {props.unsaved ? 'This answer includes your unsaved changes. ' : ''}
               It comes from the rules, bundles and teams. {builtInNote(service())}
