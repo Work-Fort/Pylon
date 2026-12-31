@@ -150,6 +150,15 @@ back, and once after the upgrade from v0.54.0 or older. A feed that is down does
 
 `security_advisory_url` is there only if an advisory affects the running version. Turning the notices off cancels a running check; while off, Pylon sends nothing.
 
+The same with the CLI. Sign in as in section 3. `enable` reads the current `destination_revision` first, unless you give
+the one that a person saw. `--json` prints the API's answer.
+
+```sh
+pylon update-notices get
+pylon update-notices enable                                  # or: --expected-revision <destination_revision>
+pylon update-notices disable
+```
+
 ### Usage telemetry (`operator`)
 
 Off by default. Turn it on only when a person who runs the fort asked for that and saw the preview.
@@ -169,6 +178,17 @@ Without `--telemetry-url` both routes answer `404`. The consent is only for the 
 Pylon starts without the flag or with another URL, it deletes the consent, the install ID and what was last sent. A person
 has to agree again, also if the old URL is back, and once after the upgrade from v0.54.0. A receiver that is down doesn't do
 that.
+
+The same with the CLI. `get` prints the preview as `preview.*` lines: show it, and `destination_origin`, to the person
+first. `enable` agrees to `available_consent_version` and the current `destination_revision`, unless you give the ones
+that the person saw. `--json` prints the API's answer.
+
+```sh
+pylon telemetry get
+pylon telemetry enable --consent-version 1 --expected-revision "$REVISION"   # what the person saw
+pylon telemetry enable                                                       # the current ones
+pylon telemetry disable
+```
 
 ### Destination of update notices and telemetry
 
@@ -249,6 +269,14 @@ An opaque JSON object (at most 16 KiB) that Scope applies; Pylon never interpret
 | `PUT /api/admin/theme` | `operator` | `200` compacted object; `400` if not a single JSON object; `413` if too large |
 | `DELETE /api/admin/theme` | `operator` | `204` (idempotent) |
 
+The same with the CLI. Sign in as in section 3. `--json` prints the API's answer, which is nothing when unset.
+
+```sh
+pylon theme get
+pylon theme set --file theme.json      # or - for standard input
+pylon theme delete
+```
+
 ## 5. Policy (`super_admin`)
 
 | Method & path | Body | Answer |
@@ -314,4 +342,16 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/a
   -d '{"id":"keys","origin":"https://keys.example.com","rp_id":"keys.example.com"}'
 curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/admin/ceremony-origins/keys \
   -d '{"expected_revision":"1"}'
+```
+
+The same with the CLI. Sign in as in section 3. `--rp-id` is the host name of `--origin` unless given, and `--id` that
+name with `-` for every dot. `update` and `delete` read the current revision first, unless you give `--expected-revision`.
+`--json` prints the API's answer.
+
+```sh
+pylon ceremony-origins list
+pylon ceremony-origins get keys
+pylon ceremony-origins create --id keys --origin https://keys.example.com   # super_admin
+pylon ceremony-origins update keys --origin https://keys2.example.com       # super_admin
+pylon ceremony-origins delete keys                                          # super_admin
 ```
