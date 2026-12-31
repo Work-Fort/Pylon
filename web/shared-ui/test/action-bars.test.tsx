@@ -1,10 +1,10 @@
 /**
- * Two rules of every WorkFort screen, checked on each part of the access editor with Voidable's own elements:
- * no line has more than four controls, and every control works from the keyboard. jsdom has no layout, so a line
+ * Three rules of every WorkFort screen, checked on each part of the access editor with Voidable's own elements:
+ * no line has more than four controls, every button has a border, and every control works from the keyboard. jsdom has no layout, so a line
  * is an element that puts its children side by side; the stylesheet's own rules stand for the narrow screen.
  */
 import '@voidable/ui';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { answerRead, FORT, machinesEntry, MACHINES_BASE, machinesReport, machinesSource, serviceEntry } from './fixture';
@@ -109,6 +109,25 @@ describe('action bar max 4 controls', () => {
     const crowded = [...new Set(all('void-button').map((b) => b.parentElement!))].filter((p) => p.querySelectorAll(':scope > void-button').length > MOST);
     expect(crowded).toEqual([]);
   }, 20_000);
+});
+
+describe('no borderless action buttons', () => {
+  /** The looks that Voidable draws with an edge or a fill. Any other reads as loose text beside a real button. */
+  const BORDERED = ['outline', 'filled'];
+
+  it.each(PARTS)('%s: every button has a border', async (_, open) => {
+    await open();
+    const buttons = all('void-button');
+    expect(buttons.length).toBeGreaterThan(0);
+    const bare = buttons.filter((b) => !BORDERED.includes((b as HTMLElement & { variant?: string }).variant ?? '')).map(name);
+    expect(bare).toEqual([]);
+  }, 20_000);
+
+  it('no part of the editor asks for a ghost button, also where the parts above do not reach', () => {
+    const files = readdirSync('src/access').filter((f) => f.endsWith('.tsx'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((f) => /['"`]ghost['"`]/.test(readFileSync(`src/access/${f}`, 'utf8')))).toEqual([]);
+  });
 });
 
 describe('keyboard and touch reachability', () => {

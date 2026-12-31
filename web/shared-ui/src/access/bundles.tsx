@@ -230,7 +230,7 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
             </void-card>
             <section class="people-detail stack" aria-label={`${bundle()!.label || bundle()!.name} bundle`}>
               <div class="people-back">
-                <Button variant="ghost" size="sm" onPress={() => setInside(false)}>Back to the list</Button>
+                <Button size="sm" onPress={() => setInside(false)}>Back to the list</Button>
               </div>
               <void-card>
                 <void-card-body class="stack bundle-head">
@@ -276,7 +276,7 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
                                 }
                               >
                                 <Show when={editable() && has().some((a) => !isRole(a))}>
-                                  <Button variant="ghost" size="sm" label={`Remove from ${h.name}`} onPress={() => take(h.id)}>Remove</Button>
+                                  <Button size="sm" label={`Remove from ${h.name}`} onPress={() => take(h.id)}>Remove</Button>
                                 </Show>
                               </Show>
                             </void-row>
@@ -319,7 +319,7 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
                             </void-row-text>
                             <Show when={editable()}>
                               <Button
-                                variant="ghost" size="sm" label={`Remove ${g.permission}`}
+                                size="sm" label={`Remove ${g.permission}`}
                                 onPress={() => { const key = grantKey(g); changeBundle((b) => { b.grants = b.grants.filter((x) => grantKey(x) !== key); }); }}
                               >
                                 Remove

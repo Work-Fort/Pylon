@@ -54,7 +54,7 @@ export const AddDialog: Component<EditProps & { who: string; takesBundles: boole
     <Dialog
       title={`Add access to ${service().label}`} class="picker" onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>Cancel</Button>
+        <Button onPress={props.onClose}>Cancel</Button>
         <Button variant="filled" disabled={!ready()} onPress={add}>
           {what() === 'bundle' ? 'Add bundle' : chosen().length ? `Add ${plural(chosen().length, 'capability', 'capabilities')}` : 'Add'}
         </Button>
@@ -150,7 +150,7 @@ export const WhereDialog: Component<EditProps & { entry: Entry }> = (props) => {
     <Dialog
       title={`Where: ${entryLabel(props.world, props.entry)}`} onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>Cancel</Button>
+        <Button onPress={props.onClose}>Cancel</Button>
         <Button variant="filled" onPress={() => { props.onChange(changeEntry(props.world, props.entry, cleanScope(where()))); props.onClose(); }}>
           Change
         </Button>
@@ -221,7 +221,7 @@ export const ReviewDialog: Component<{
     <Dialog
       title={props.title} onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>{props.back}</Button>
+        <Button onPress={props.onClose}>{props.back}</Button>
         <Button variant="filled" disabled={(!props.groups.length && !props.source?.length) || busy() || checking() || refused() || conflict()} onPress={save}>{props.action}</Button>
       </>}
     >

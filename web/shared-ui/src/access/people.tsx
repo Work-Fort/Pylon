@@ -107,7 +107,7 @@ const EntryRow: Component<PeopleProps & { entry: Entry }> = (props) => {
             <Button size="sm" label={`Change where: ${label()}`} onPress={() => props.onLimit(props.entry)}>Change where</Button>
           </Show>
           <Button
-            variant="ghost" size="sm" label={`Remove ${label()}`}
+            size="sm" label={`Remove ${label()}`}
             onPress={() => props.onChange(changeEntry(props.world, props.entry))}
           >
             Remove
@@ -181,7 +181,7 @@ export const PeopleEditor: Component<PeopleProps> = (props) => {
       <Show when={who()} fallback={<p class="quiet">Nobody has access set yet.</p>}>
         <section class="people-detail stack" aria-label={`Access of ${person().name}`}>
           <div class="people-back">
-            <Button variant="ghost" size="sm" onPress={() => setInside(false)}>Back to the list</Button>
+            <Button size="sm" onPress={() => setInside(false)}>Back to the list</Button>
           </div>
           <void-card>
             <void-card-body class="stack">

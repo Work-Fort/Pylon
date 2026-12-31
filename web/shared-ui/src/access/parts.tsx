@@ -11,7 +11,7 @@ const initials = (name: string) =>
   name.split(/[\s_:.-]+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).slice(0, 2).join('') || '*';
 
 export const Button: Component<{
-  onPress: () => void; variant?: 'outline' | 'filled' | 'ghost'; size?: 'sm' | 'md'; label?: string;
+  onPress: () => void; variant?: 'outline' | 'filled'; size?: 'sm' | 'md'; label?: string;
   disabled?: boolean; children: JSX.Element;
 }> = (props) => (
   <void-button
@@ -212,7 +212,7 @@ export const HolderPicker: Component<{ world: World; label: string; value: strin
         <div class="between chosen">
           <Identity world={props.world} who={props.world.holder(props.value)} />
           <Button
-            variant="ghost" size="sm" label={`Choose someone other than ${props.world.holder(props.value).name}`}
+            size="sm" label={`Choose someone other than ${props.world.holder(props.value).name}`}
             onPress={() => props.onChange('')}
           >
             Change
@@ -345,7 +345,7 @@ const Messages: Component<{
           <li>
             {m.text}
             <Show when={props.onLine && m.line}>
-              {' '}<Button size="sm" variant="ghost" onPress={() => props.onLine!(m.line!)}>Go to line {m.line}</Button>
+              {' '}<Button size="sm" onPress={() => props.onLine!(m.line!)}>Go to line {m.line}</Button>
             </Show>
           </li>
         )}</For></ul>
@@ -443,7 +443,7 @@ export const ChangeBar: Component<{ count: number; unit?: string; blocked?: bool
     <div class="change-bar" role="region" aria-label="Unsaved changes">
       <span class="strong">{plural(props.count, props.unit ?? 'unsaved change')}</span>
       <void-actions>
-        <Button variant="ghost" onPress={props.onDiscard}>Discard</Button>
+        <Button onPress={props.onDiscard}>Discard</Button>
         <Button variant="filled" disabled={props.blocked} onPress={props.onReview}>Review and save</Button>
       </void-actions>
     </div>
