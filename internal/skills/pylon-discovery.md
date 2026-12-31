@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, and the ceremony_origins for hardware keys).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, and the oidc_audience and oidc_jwks_url for checking tokens).
 ---
 
 # Pylon Service Discovery
@@ -40,7 +40,8 @@ sign-in; get a token from the issuer in another way:
 {"oidc": {"issuer_url": "https://passport.example.com", "client_id": "", "scopes": []}}
 ```
 
-The accepted audiences and the JWKS URL (`--oidc-jwks-url`) are never published.
+The audience and the JWKS URL are never here. Authenticated callers get them from `GET /api/services` (`oidc_audience`,
+`oidc_jwks_url`).
 
 On the mTLS listener this route also needs a client certificate (only `/v1/health` is exempt there).
 
@@ -56,10 +57,25 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "preview_origin_pattern": "https://*.apps.example"}`. The services are in
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
 registration order, served from cache (no probe per request). `preview_origin_pattern` is the CSP `frame-src` source for the
 origins of Live Design previews, from Pylon's own settings; it is omitted when there are none, and `GET /api/discovery`
 doesn't have it.
+
+`oidc_audience` and `oidc_jwks_url` are what a service on this fort needs, with `oidc.issuer_url` from
+`GET /api/discovery`, to check the fort's tokens. Every authenticated caller gets them, on both listeners:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `oidc_audience` | string? | The primary JWT audience: the first entry of `--oidc-audiences`, else `--oidc-client-id`. With `--local-auth`, the audience chosen by `local-init`. |
+| `oidc_jwks_url` | string? | `http(s)://` URL of the keys: `--oidc-jwks-url`, else the `jwks_uri` Pylon last fetched the issuer's keys from. With `--local-auth`, `<issuer>/.well-known/jwks.json`. |
+
+- `oidc_jwks_url` is omitted when the URL has a user name or password in it, and while Pylon hasn't reached the issuer
+  since it started and runs on the keys in `--jwks-cache-file`. Handle its absence.
+- With `--local-auth` the issuer is a loopback address, so containers usually can't fetch keys from `oidc_jwks_url`; they need
+  Pylon's address on the container network (`pylon skills show pylon-local`).
+- Both come from Pylon's own configuration and token validator, never from a service's health answer. Pylon makes no
+  request to the issuer to answer, and `GET /api/discovery` doesn't have them.
 
 ### ServiceEntry
 

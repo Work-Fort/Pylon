@@ -133,6 +133,54 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 	}
 }
 
+// The registry test above can't see the fields next to services, so a new one in
+// the contract must be added here and to handleServices.
+func TestServiceListWireContract_OIDC(t *testing.T) {
+	fields := protoFieldNames((&pylonv1.ServiceList{}).ProtoReflect().Descriptor())
+	if want := []string{"ceremony_origins", "oidc_audience", "oidc_jwks_url", "preview_origin_pattern", "services"}; !reflect.DeepEqual(fields, want) {
+		t.Errorf("ServiceList fields = %v, want %v", fields, want)
+	}
+
+	for name, tc := range map[string]struct {
+		audience string
+		jwksURL  func() string
+		want     *pylonv1.ServiceList
+	}{
+		"both":           {"https://fort.example", func() string { return "https://id.example/jwks?a=1&b=2" }, &pylonv1.ServiceList{OidcAudience: "https://fort.example", OidcJwksUrl: "https://id.example/jwks?a=1&b=2"}},
+		"not configured": {"", nil, &pylonv1.ServiceList{}},
+		"not resolved":   {"fort", func() string { return "" }, &pylonv1.ServiceList{OidcAudience: "fort"}},
+		"user name":      {"", func() string { return "https://me@id.example/jwks" }, &pylonv1.ServiceList{}},
+		"empty userinfo": {"", func() string { return "https://@id.example/jwks" }, &pylonv1.ServiceList{}},
+		"other scheme":   {"", func() string { return "file://id.example/jwks" }, &pylonv1.ServiceList{}},
+		"no host":        {"", func() string { return "https://:8443/jwks" }, &pylonv1.ServiceList{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, err := daemon.NewServer(daemon.ServerConfig{
+				Registry: daemon.NewRegistry(&fakeProber{}, nil), Validator: tokens{"ann": {Subject: "ann"}},
+				OIDCAudience: tc.audience, OIDCJWKSURL: tc.jwksURL,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+			req.Header.Set("Authorization", "Bearer ann")
+			rr := httptest.NewRecorder()
+			srv.Handler.ServeHTTP(rr, req)
+			var got pylonv1.ServiceList
+			if err := strictProtoJSON.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+				t.Fatalf("body is not a valid workfort.pylon.v1.ServiceList: %v\n%s", err, rr.Body)
+			}
+			if !proto.Equal(&got, tc.want) {
+				t.Errorf("ServiceList = %v, want %v", &got, tc.want)
+			}
+			// Empty fields are left out, not sent as "".
+			if n := strings.Count(rr.Body.String(), `"oidc_`); n != strings.Count(tc.want.String(), "oidc_") {
+				t.Errorf("%d OIDC fields in %s", n, rr.Body)
+			}
+		})
+	}
+}
+
 // Scope <= v0.28.1 requires these fields to be present on the wire even when
 // false/empty (#workfort#1048).
 func TestServicesWireContract_EmitsDefaultsForOlderScope(t *testing.T) {

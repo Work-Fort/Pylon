@@ -24,7 +24,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--fort-name` | | Deprecated one-time import of the `fort_name` setting (see section 3). |
 | `--public-url` | | First value of the `public_url` setting, an `https` origin such as `https://fort.example.com` (seed only). |
 | `--oidc-issuer` | | OIDC issuer URL; required unless `--local-auth`. |
-| `--oidc-jwks-url` | | `http(s)://` URL to fetch the JWKS from directly (`PYLON_OIDC_JWKS_URL`). Pylon then never reads `/.well-known/openid-configuration` of the issuer, not even when this URL fails. Never published. Empty: found through the issuer's OIDC discovery. |
+| `--oidc-jwks-url` | | `http(s)://` URL to fetch the JWKS from directly (`PYLON_OIDC_JWKS_URL`). Pylon then never reads `/.well-known/openid-configuration` of the issuer, not even when this URL fails. Authenticated callers see it as `oidc_jwks_url` in `GET /api/services`, unless it has a user name or password in it; `GET /api/discovery` never has it. Empty: found through the issuer's OIDC discovery. |
 | `--oidc-client-id` | | Public client ID advertised to Scope, also an accepted JWT audience. Required unless `--oidc-audiences` (see below) or `--local-auth` is set. |
 | `--oidc-audiences` | | Accepted JWT audiences (CSV), in addition to `--oidc-client-id` if that is set. |
 | `--oidc-scopes` | `openid,profile,email,groups` | Scopes advertised in discovery; not without `--oidc-client-id`. |

@@ -25,6 +25,13 @@ type ServerConfig struct {
 	Registry  *Registry
 	Discovery domain.DiscoveryResponse
 	Validator domain.TokenValidator
+	// OIDCAudience is the audience services accept, for GET /api/services only.
+	// Optional.
+	OIDCAudience string
+	// OIDCJWKSURL returns the URL of the keys that verify the fort's tokens, for
+	// GET /api/services only, which leaves out a URL that isn't safe to share.
+	// It is called for each request, so it must not do I/O. Optional.
+	OIDCJWKSURL func() string
 	// Public holds additional routes by exact path that need no authentication.
 	// Only NewServer serves them, not the mTLS listener. Optional.
 	Public map[string]http.Handler
@@ -109,7 +116,7 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	if cfg.Routes != nil {
 		previews = cfg.Routes.Previews()
 	}
-	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects, previews))
+	mux.HandleFunc("GET /api/services", handleServices(cfg, previews))
 	if previews != nil {
 		registerPreviews(mux, previews, cfg)
 	}

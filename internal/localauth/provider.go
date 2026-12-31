@@ -162,6 +162,12 @@ func (p *Provider) Discovery() domain.OIDCDiscovery {
 	return domain.OIDCDiscovery{IssuerURL: p.auth.Issuer, ClientID: p.auth.ClientID, Scopes: slices.Clone(scopes)}
 }
 
+// Audience is what services must accept in the tokens of this provider.
+func (p *Provider) Audience() string { return p.auth.Audience }
+
+// JWKSURL is where the public key is, on the host of the issuer.
+func (p *Provider) JWKSURL() string { return p.auth.Issuer + jwksPath }
+
 // ShellURL is where the WorkFort application, the only client there is, listens.
 func (p *Provider) ShellURL() string { return strings.TrimSuffix(redirectURI, "/auth/callback") }
 
