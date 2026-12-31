@@ -14,6 +14,7 @@ import (
 
 	ceremonyoriginsCmd "github.com/Work-Fort/Pylon/cmd/ceremonyorigins"
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
+	endpointsCmd "github.com/Work-Fort/Pylon/cmd/endpoints"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
 	networkpoliciesCmd "github.com/Work-Fort/Pylon/cmd/networkpolicies"
@@ -100,15 +101,21 @@ var oneShotCommands = []string{
 	localinitCmd.Name, localsecretCmd.Name, skillsCmd.Name,
 	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
 	themeCmd.Name, telemetryCmd.Name, updatenoticesCmd.Name, ceremonyoriginsCmd.Name,
-	routesCmd.Name, networkpoliciesCmd.Name,
+	routesCmd.Name, networkpoliciesCmd.Name, endpointsCmd.Name,
 }
 
-// isOneShot reports whether cmd is one of oneShotCommands or below one.
+// isOneShot reports whether cmd is one of oneShotCommands or below one. The
+// route-certs commands are too when they talk to a daemon, and not when they
+// use its database, which they find in its config.
 func isOneShot(cmd *cobra.Command) bool {
-	for cmd.HasParent() && cmd.Parent().HasParent() {
-		cmd = cmd.Parent()
+	top := cmd
+	for top.HasParent() && top.Parent().HasParent() {
+		top = top.Parent()
 	}
-	return cmd.HasParent() && slices.Contains(oneShotCommands, cmd.Name())
+	if !top.HasParent() {
+		return false
+	}
+	return slices.Contains(oneShotCommands, top.Name()) || top.Name() == routecertsCmd.Name && routecertsCmd.OverHTTP(cmd)
 }
 
 func Execute() {
@@ -143,6 +150,7 @@ func init() {
 
 	rootCmd.AddCommand(ceremonyoriginsCmd.NewCmd())
 	rootCmd.AddCommand(daemonCmd.NewCmd())
+	rootCmd.AddCommand(endpointsCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
 	rootCmd.AddCommand(networkpoliciesCmd.NewCmd())

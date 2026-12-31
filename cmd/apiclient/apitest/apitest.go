@@ -7,13 +7,23 @@ package apitest
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -35,6 +45,10 @@ const (
 // Project is the Hive ID of the only project whose routes User may manage.
 const Project = "prj_alice"
 
+// Node is the name in the client certificate that stands for the endpoint source
+// "nexus". See API.Certificate.
+const Node = "node-1"
+
 type projects struct{}
 
 func (projects) AllowsProject(c domain.Claims, id string) bool {
@@ -44,6 +58,8 @@ func (projects) AllowsProject(c domain.Claims, id string) bool {
 // API is a running management API.
 type API struct {
 	Store domain.Store
+
+	config daemon.ServerConfig
 
 	mu     sync.Mutex
 	sent   []string
@@ -145,15 +161,24 @@ func start(t *testing.T, configure func(domain.Store, *daemon.Registry, *daemon.
 	}
 	reg := routes.New(routes.Config{Store: store, PublicURL: "https://pylon.example", Projects: projects{}})
 	t.Cleanup(reg.Close)
-	server, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Routes: reg, Projects: projects{}, Validator: validator{
+	api.config = daemon.ServerConfig{Registry: registry, Admin: admin, Routes: reg, Projects: projects{}, Validator: validator{
 		User:     {Subject: "1", Username: "alice"},
 		Operator: {Subject: "2", Username: "oscar", Groups: []string{"operators"}},
 		Super:    {Subject: "3", Username: "root"},
-	}})
+	}, Sources: map[string]string{Node: domain.SourceNexus}}
+	server, err := daemon.NewServer(api.config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(api.record(t, server.Handler))
+	t.Cleanup(srv.Close)
+	t.Setenv("PYLON_URL", srv.URL)
+	return api
+}
+
+// record notes every request for Sent, and passes it on.
+func (a *API) record(t *testing.T, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
@@ -163,14 +188,70 @@ func start(t *testing.T, configure func(domain.Store, *daemon.Registry, *daemon.
 		if len(body) > 0 {
 			line += " " + string(body)
 		}
-		api.mu.Lock()
-		api.sent = append(api.sent, line)
-		api.mu.Unlock()
-		server.Handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("PYLON_URL", srv.URL)
-	return api
+		a.mu.Lock()
+		a.sent = append(a.sent, line)
+		a.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Certificate runs the mTLS listener of the API until the test ends. It returns
+// the flags for a caller whose client certificate has this name.
+func (a *API) Certificate(t *testing.T, name string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(file, kind string, der []byte) string {
+		path := filepath.Join(dir, file)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	newKey := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	template := func(serial int64, name string) *x509.Certificate {
+		return &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: name},
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	}
+	ca, caKey := template(1, "test CA"), newKey()
+	ca.IsCA, ca.BasicConstraintsValid, ca.KeyUsage = true, true, x509.KeyUsageCertSign
+	issue := func(file string, cert *x509.Certificate, key *ecdsa.PrivateKey) (certFile, keyFile string) {
+		der, err := x509.CreateCertificate(rand.Reader, cert, ca, &key.PublicKey, caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write(file+".crt", "CERTIFICATE", der), write(file+".key", "PRIVATE KEY", keyDER)
+	}
+	caFile, _ := issue("ca", ca, caKey)
+	server := template(2, "pylon")
+	server.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
+	server.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	serverCert, serverKey := issue("server", server, newKey())
+	client := template(3, name)
+	client.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	clientCert, clientKey := issue("client", client, newKey())
+
+	mtls, err := daemon.NewMTLSServer(a.config, daemon.MTLSConfig{CertFile: serverCert, KeyFile: serverKey, ClientCAFile: caFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mtls.Handler = a.record(t, mtls.Handler)
+	go mtls.ServeTLS(ln, "", "")       //nolint:errcheck // stops with Close
+	t.Cleanup(func() { mtls.Close() }) //nolint:errcheck // test
+	return []string{"--url", "https://" + ln.Addr().String(), "--cert", clientCert, "--key", clientKey, "--ca-cert", caFile}
 }
 
 // Sent returns the requests since the last call: method, address and body.

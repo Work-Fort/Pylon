@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), /api/admin/policy grants and groups, and the CLI for routes and network policies (/v1/routes, /v1/network-policies).
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
 ---
 
 # Pylon Management API
@@ -398,3 +398,45 @@ pylon network-policies create office --cidrs 10.20.0.0/16,fd00:20::/64
 pylon network-policies update office --cidrs 10.20.0.0/16,10.21.0.0/16   # the complete new list; or with --base-revision 1
 pylon network-policies delete office                                     # routes that name it fail
 ```
+
+## 8. Endpoints and route certificates with the CLI (`operator`; members of a project's team: reading its endpoints)
+
+The rules are in `pylon skills show pylon-daemon` (*Endpoints* and *Route certificates*). Sign-in, `--json` and errors are as in
+section 7.
+
+```sh
+pylon endpoints list                                 # or: --project prj_1 --source nexus --source-ref vm_1
+pylon endpoints get ep_1
+pylon endpoints create --name wiki --project prj_1 --address http://10.0.0.5:8080 --roles ui
+pylon endpoints update ep_1 --address http://10.0.0.6:8080
+pylon endpoints disable ep_1                         # of any source; --disabled false turns it on again
+pylon endpoints delete ep_1                          # for good: its routes can't serve again
+```
+
+- Pylon chooses the ID of an endpoint, and `create` prints it. `--source` is `operator` unless given, `--source-ref` the
+  name, and `--state` `available`.
+- `--address` is a protocol (`http`, `https`, `tcp`, `tls`, `udp`), host and port. Only `http` and `https` have a default
+  port. `--url` is the daemon's URL.
+- `update` takes `--address`, `--roles` (the complete new list) and `--state` (`available`, `stopped`, `missing`), and
+  keeps the rest. It uses the current revision unless `--base-revision` gives the one you read.
+- Only the source of an endpoint creates, updates and deletes it, not even a `super_admin` does for another source:
+  `403 forbidden`. A source signs in with its client certificate (`--cert`, `--key`).
+
+`pylon route-certs` uses the API when `--url` or `PYLON_URL` is set, and changes the database directly when neither is or
+when `--db-path` or `--database-url` is given. `PYLON_DB_PATH`, `PYLON_DATABASE_URL` and the config file don't count
+against `PYLON_URL`. There is no default URL here. Over the API, changes apply at once:
+
+```sh
+export PYLON_URL=http://127.0.0.1:18000
+pylon route-certs settings                                       # or with flags, to change those
+pylon route-certs settings --public-names-per-week 5             # super_admin to raise it
+pylon route-certs grant list
+pylon route-certs grant add prj_1 wiki.hosted.example.com        # super_admin with --public
+pylon route-certs grant remove prj_1 wiki.hosted.example.com
+pylon route-certs internal list
+pylon route-certs internal add hosted.example.com
+pylon route-certs internal remove hosted.example.com             # super_admin
+```
+
+`grant add` replaces the sources of a grant that exists. Adding and removing print nothing; `--json`, which works only
+over the API, prints the answer to `add`.
