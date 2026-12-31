@@ -95,7 +95,7 @@ const CONTROL = [
 /** What puts its children side by side, on a wide screen at least. */
 const LINE = [
   'void-tabs-list', 'void-segmented-control', 'void-actions', 'void-dialog-actions', 'void-row', '.between', '.filters', '.reason-end',
-  '.change-bar', '.question', '.pair',
+  '.change-bar', '.question', '.pair', 'void-card-header', 'void-card-footer', '.toolbar.filters',
 ].join();
 
 describe('action bar max 4 controls', () => {

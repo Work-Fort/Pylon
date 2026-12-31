@@ -7,9 +7,9 @@ import { AccessError } from './api';
 import { useBusy } from './busy';
 import {
   addAccess, alwaysEverywhere, bundleCapabilities, byCategory, capabilityText, changeEntry, cleanScope, countChanges, entryLabel,
-  findCapability, fits, isUnscoped, matcher, plainMessage, plural, scopeText, sourceName, type DiffGroup, type Entry, type Scope, type World,
+  findCapability, fits, isUnscoped, matcher, plainMessage, plural, sourceName, type DiffGroup, type Entry, type Scope, type World,
 } from './model';
-import { Banner, Button, BY_NAME_ONLY, Described, Dialog, HolderPicker, Identity, Lines, Report, Search, Segments, SourceLines, WhereFields } from './parts';
+import { Banner, Button, BY_NAME_ONLY, Described, Dialog, HolderPicker, Identity, Lines, Report, ScopeChips, Search, Segments, SourceLines, WhereFields } from './parts';
 import { errorText } from './state';
 
 interface EditProps { world: World; onChange: (policy: World['policy']) => void; onClose: () => void }
@@ -65,7 +65,7 @@ export const AddDialog: Component<EditProps & { who: string; takesBundles: boole
         service={service()} value={where()} onChange={setWhere}
         off={lock() ? `${lock()} is privileged. It always applies everywhere in ${service().label}.` : undefined}
       />
-      <p>Will apply to: <span class="strong">{scopeText(service(), scope())}</span></p>
+      <p class="source">Will apply to: <ScopeChips service={service()} scope={scope()} /></p>
       <Show when={props.takesBundles} fallback={<p class="quiet">{service().label} can’t use bundles from Hive yet, so give capabilities.</p>}>
         <Segments
           label="What to give" size="md" value={what()} onChange={setWhat}
@@ -156,9 +156,9 @@ export const WhereDialog: Component<EditProps & { entry: Entry }> = (props) => {
         </Button>
       </>}
     >
-      <Identity world={props.world} who={props.world.holder(props.entry.holder)} />
+      <div class="chosen"><Identity world={props.world} who={props.world.holder(props.entry.holder)} /></div>
       <WhereFields service={service()} value={where()} keys={keys()} onChange={setWhere} />
-      <p>Will apply to: <span class="strong">{scopeText(service(), cleanScope(where()))}</span></p>
+      <p class="source">Will apply to: <ScopeChips service={service()} scope={cleanScope(where())} /></p>
     </Dialog>
   );
 };

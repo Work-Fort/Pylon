@@ -83,16 +83,16 @@ export const cleanScope = (s: Scope): Scope =>
 
 const scopeId = (s: Scope) => (isUnscoped(s) ? '' : JSON.stringify(Object.entries(s).sort(([a], [z]) => (a < z ? -1 : 1))));
 
-/** "repository payments-api, branch release/*", or "Everywhere (unscoped)". */
-export function scopeText(service: Service, scope: Scope): string {
-  if (isUnscoped(scope)) return 'Everywhere (unscoped)';
-  return Object.entries(scope)
-    .map(([k, v]) => {
-      const label = lower(service.scopeKeys.find((s) => s.key === k)?.label || k);
-      return v === '*' ? `every ${label}` : `${label} ${v}`;
-    })
-    .join(', ');
+/** Each limit on its own: "repository payments-api" and "branch release/*", or only "Everywhere (unscoped)". */
+export function scopeParts(service: Service, scope: Scope): string[] {
+  if (isUnscoped(scope)) return ['Everywhere (unscoped)'];
+  return Object.entries(scope).map(([k, v]) => {
+    const label = lower(service.scopeKeys.find((s) => s.key === k)?.label || k);
+    return v === '*' ? `every ${label}` : `${label} ${v}`;
+  });
 }
+/** "repository payments-api, branch release/*", or "Everywhere (unscoped)". */
+export const scopeText = (service: Service, scope: Scope): string => scopeParts(service, scope).join(', ');
 /** Several scopes that all apply, for example a bundle's own and its assignment's. */
 export const scopesText = (service: Service, scopes: Scope[]) => {
   const limits = scopes.filter((s) => !isUnscoped(s));
@@ -339,14 +339,15 @@ export function buildWorld(source: Source): World {
 export const KIND_LABEL: Record<HolderKind, string> = {
   everyone: 'Everyone', group: 'Group', team: 'Team', person: 'Person', agent: 'Agent', other: 'Not in a Hive team',
 };
-export function aboutHolder(world: World, h: Holder): string {
-  if (h.kind === 'everyone') return 'Every person and agent';
-  if (h.kind === 'group') return `Group in ${world.service.label}, ${plural(h.members?.length ?? 0, 'member')}`;
-  if (h.kind === 'team') return h.members ? `Team, ${plural(h.members.length, 'member')}` : 'Team, members unknown';
-  if (h.kind === 'other') return KIND_LABEL.other;
+export function holderParts(world: World, h: Holder): string[] {
+  if (h.kind === 'everyone') return ['Every person and agent'];
+  if (h.kind === 'group') return [`Group in ${world.service.label}`, plural(h.members?.length ?? 0, 'member')];
+  if (h.kind === 'team') return ['Team', h.members ? plural(h.members.length, 'member') : 'members unknown'];
+  if (h.kind === 'other') return [KIND_LABEL.other];
   const [first, ...more] = world.containers(h.id).filter((c) => c.kind === 'team');
-  return first ? `${KIND_LABEL[h.kind]}, ${first.name}${more.length ? ` and ${more.length} more` : ''}` : KIND_LABEL[h.kind];
+  return first ? [KIND_LABEL[h.kind], `${first.name}${more.length ? ` and ${more.length} more` : ''}`] : [KIND_LABEL[h.kind]];
 }
+export const aboutHolder = (world: World, h: Holder): string => holderParts(world, h).join(', ');
 /** Where access comes from, in the same words on every screen. */
 export const sourceName = (service: Service, r: Reason) => (r.bundle
   ? `${r.bundle.label || r.bundle.name} bundle, ${r.local ? `set in ${service.label}` : 'from Hive'}`

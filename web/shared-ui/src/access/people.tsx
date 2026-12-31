@@ -3,10 +3,10 @@
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import {
   aboutHolder, alwaysEverywhere, bundleCapabilities, bundleLabel, capabilityText, changeEntry, entryId, entryLabel, findCapability,
-  groupBy, isWildcard, matcher, number, plural, scopesText, scopeText, sourceName, throughText,
+  groupBy, isWildcard, matcher, number, plural, scopesText, sourceName, throughText,
   type Entry, type Reason, type World,
 } from './model';
-import { Button, Choice, CountedItem, CountedTree, Described, Identity, KindTabs, ofKind, paged, Pager, Search } from './parts';
+import { Button, Chips, Choice, CountedItem, CountedTree, Described, Identity, KindTabs, ofKind, paged, PagerFooter, ScopeChips, Search } from './parts';
 
 export interface PeopleProps {
   world: World;
@@ -37,35 +37,39 @@ const HolderList: Component<{ world: World; value: string; onChange: (id: string
   });
   const pages = paged(list, 8);
   return (
-    <div class="people-list stack">
-      <Search label={`Search ${number(props.world.holders.length)} teams, people and agents`} onInput={(q) => { setQuery(q); pages.go(1); }} />
-      <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
-      <Show
-        when={!query().trim()}
-        fallback={<p class="quiet" aria-live="polite">{plural(list().length, 'match', 'matches')} among everyone</p>}
-      >
-        <Choice
-          label="Show" value={everyone() ? 'all' : 'here'} onChange={(v) => { setEveryone(v === 'all'); pages.go(1); }}
-          options={[
-            { value: 'here', label: `With access set in ${props.world.service.label} (${number(here().length)})` },
-            { value: 'all', label: `Everyone (${number(props.world.holders.length)})` },
-          ]}
-        />
-      </Show>
-      <Show when={list().length} fallback={<p class="quiet">{query().trim() ? 'No name matches. Check the spelling or the filter.' : 'Nobody here.'}</p>}>
-        <CountedTree label="Teams, people and agents" counts="Capabilities" value={props.value} onChange={props.onChange}>
-          <For each={pages.items()}>
-            {(h) => (
-              <CountedItem
-                avatar id={h.id} title={h.name} caption={aboutHolder(props.world, h)}
-                count={distinct(props.world.effective(h.id))} unit={['capability', 'capabilities']}
-              />
-            )}
-          </For>
-        </CountedTree>
-      </Show>
-      <Pager of={pages} label="Pages of teams, people and agents" />
-    </div>
+    <void-card class="people-list">
+      <void-card-body class="flush">
+        <div class="toolbar stack">
+          <Search label={`Search ${number(props.world.holders.length)} teams, people and agents`} onInput={(q) => { setQuery(q); pages.go(1); }} />
+          <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
+          <Show
+            when={!query().trim()}
+            fallback={<p class="quiet" aria-live="polite">{plural(list().length, 'match', 'matches')} among everyone</p>}
+          >
+            <Choice
+              label="Show" value={everyone() ? 'all' : 'here'} onChange={(v) => { setEveryone(v === 'all'); pages.go(1); }}
+              options={[
+                { value: 'here', label: `With access set in ${props.world.service.label} (${number(here().length)})` },
+                { value: 'all', label: `Everyone (${number(props.world.holders.length)})` },
+              ]}
+            />
+          </Show>
+        </div>
+        <Show when={list().length} fallback={<p class="quiet nothing">{query().trim() ? 'No name matches. Check the spelling or the filter.' : 'Nobody here.'}</p>}>
+          <CountedTree label="Teams, people and agents" counts="Capabilities" value={props.value} onChange={props.onChange}>
+            <For each={pages.items()}>
+              {(h) => (
+                <CountedItem
+                  avatar id={h.id} title={h.name} caption={aboutHolder(props.world, h)}
+                  count={distinct(props.world.effective(h.id))} unit={['capability', 'capabilities']}
+                />
+              )}
+            </For>
+          </CountedTree>
+        </Show>
+      </void-card-body>
+      <PagerFooter of={pages} label="Pages of teams, people and agents" />
+    </void-card>
   );
 };
 
@@ -93,13 +97,10 @@ const EntryRow: Component<PeopleProps & { entry: Entry }> = (props) => {
   const locked = () => props.entry.permission === '*' || (cap() ? alwaysEverywhere(cap()!) : privileged()) || !service().scopeKeys.length;
   return (
     <void-row class="reason">
-      <void-row-text>
-        <Described label={label()} description={[about(), props.entry.note].filter(Boolean).join(' ')} privileged={privileged()} />
-        <span class="source">
-          <span>{scopeText(service(), props.entry.scope)}</span>
-          <Show when={!props.saved.has(entryId(props.entry))}><void-badge size="sm" color="success">Not saved</void-badge></Show>
-        </span>
-      </void-row-text>
+      <Described label={label()} description={[about(), props.entry.note].filter(Boolean).join(' ')} privileged={privileged()}>
+        <ScopeChips service={service()} scope={props.entry.scope} />
+        <Show when={!props.saved.has(entryId(props.entry))}><void-badge size="sm" color="success">Not saved</void-badge></Show>
+      </Described>
       <Show when={props.editable}>
         <div class="reason-end">
           <Show when={!locked()}>
@@ -125,7 +126,12 @@ export const builtInNote = (service: World['service']) => `Administrators built 
 export const PeopleEditor: Component<PeopleProps> = (props) => {
   const service = () => props.world.service;
   const [picked, setPicked] = createSignal('');
-  const who = createMemo(() => picked() || props.world.entries[0]?.holder || props.world.holders[0]?.id || '');
+  /** Someone on the first page of the list, so that it shows who is selected. */
+  const first = createMemo(() => {
+    const ids = new Set(props.world.entries.map((e) => e.holder));
+    return props.world.holders.find((h) => ids.has(h.id) && h.kind !== 'everyone' && h.kind !== 'group')?.id;
+  });
+  const who = createMemo(() => picked() || first() || props.world.entries[0]?.holder || props.world.holders[0]?.id || '');
   // Narrow screens show the list or the person, not both.
   const [inside, setInside] = createSignal(false);
   const [query, setQuery] = createSignal('');
@@ -177,67 +183,80 @@ export const PeopleEditor: Component<PeopleProps> = (props) => {
           <div class="people-back">
             <Button variant="ghost" size="sm" onPress={() => setInside(false)}>Back to the list</Button>
           </div>
-          <div class="between">
-            <Identity size="lg" world={props.world} who={person()} />
-            <Show when={props.editable}>
-              <Button variant="filled" onPress={() => props.onAdd(who())}>Add access</Button>
-            </Show>
-          </div>
-          <p>
-            Can use <span class="strong">{usable()} of {service().capabilities.length}</span> capabilities in {service().label}.
-          </p>
-          <p class="quiet">
-            This comes from the rules, bundles and teams. {builtInNote(service())}
-          </p>
-          <Show when={reasons().length > 6}>
-            <Search label="Search what they can do" onInput={setQuery} />
-          </Show>
-          <section>
-            <h3>Set in {service().label}</h3>
-            <Show
-              when={own().length}
-              fallback={<p class="quiet">{query().trim() ? 'Nothing here matches.' : `Nothing is set for ${person().name} in ${service().label}.`}</p>}
-            >
-              <void-rows>
-                <For each={ownPages.items()}>{(x) => <EntryRow {...props} entry={x} />}</For>
-              </void-rows>
-            </Show>
-            <Pager of={ownPages} label="Pages of what is set here" />
-          </section>
+          <void-card>
+            <void-card-body class="stack">
+              <div class="between">
+                <Identity size="lg" badges world={props.world} who={person()} />
+                <Show when={props.editable}>
+                  <Button variant="filled" onPress={() => props.onAdd(who())}>Add access</Button>
+                </Show>
+              </div>
+              <div class="reach">
+                <p>
+                  Can use <void-badge class="count figure" size="lg" variant="outline">{usable()} of {service().capabilities.length}</void-badge> capabilities in {service().label}.
+                </p>
+                <void-progress size="sm" aria-hidden="true" prop:value={usable()} prop:max={Math.max(1, service().capabilities.length)} />
+                <p data-void-type="caption">
+                  This comes from the rules, bundles and teams. {builtInNote(service())}
+                </p>
+              </div>
+            </void-card-body>
+          </void-card>
+          <void-card>
+            <void-card-header>
+              <void-card-title><h3>Set in {service().label}</h3></void-card-title>
+              <Show when={reasons().length > 6}>
+                <div class="head-search"><Search label="Search what they can do" onInput={setQuery} /></div>
+              </Show>
+            </void-card-header>
+            <void-card-body class="flush">
+              <Show
+                when={own().length}
+                fallback={<p class="quiet nothing">{query().trim() ? 'Nothing here matches.' : `Nothing is set for ${person().name} in ${service().label}.`}</p>}
+              >
+                <void-rows>
+                  <For each={ownPages.items()}>{(x) => <EntryRow {...props} entry={x} />}</For>
+                </void-rows>
+              </Show>
+            </void-card-body>
+            <PagerFooter of={ownPages} label="Pages of what is set here" />
+          </void-card>
           <Show when={sections().length}>
-            <section>
-              <h3>Inherited</h3>
-              <void-accordion multiple>
-                <For each={sectionPages.items()} keyed={(s) => s.key}>
-                  {(s) => (
-                    <void-accordion-item prop:open={!!query().trim()}>
-                      <void-accordion-trigger>
-                        <span class="between trigger">
-                          <span>{s().title}</span>
-                          <span data-void-type="caption">{plural(distinct(s().rows), 'capability', 'capabilities')}</span>
-                        </span>
-                      </void-accordion-trigger>
-                      <void-accordion-content>
-                        <div class="inherited">
-                          <For each={partsOf(s().rows)} keyed={(g) => g.group}>
-                            {(g) => (
-                              <div>
-                                <span class="field-label">{g().group}</span>
-                                <ul><For each={g().items}>{(label) => <li>{label}</li>}</For></ul>
-                              </div>
-                            )}
-                          </For>
-                        </div>
-                        <Show when={s().open}>
-                          {(o) => <Button size="sm" label={`${o().label}: ${s().title}`} onPress={() => o().go()}>{o().label}</Button>}
-                        </Show>
-                      </void-accordion-content>
-                    </void-accordion-item>
-                  )}
-                </For>
-              </void-accordion>
-              <Pager of={sectionPages} label="Pages of inherited access" />
-            </section>
+            <void-card>
+              <void-card-header><void-card-title><h3>Inherited</h3></void-card-title></void-card-header>
+              <void-card-body class="flush">
+                <void-accordion multiple>
+                  <For each={sectionPages.items()} keyed={(s) => s.key}>
+                    {(s) => (
+                      <void-accordion-item prop:open={!!query().trim()}>
+                        <void-accordion-trigger>
+                          <span class="between trigger">
+                            <span>{s().title}</span>
+                            <void-badge class="count" variant="outline">{plural(distinct(s().rows), 'capability', 'capabilities')}</void-badge>
+                          </span>
+                        </void-accordion-trigger>
+                        <void-accordion-content>
+                          <div class="inherited">
+                            <For each={partsOf(s().rows)} keyed={(g) => g.group}>
+                              {(g) => (
+                                <div>
+                                  <span class="field-label">{g().group}</span>
+                                  <Chips list of={g().items} />
+                                </div>
+                              )}
+                            </For>
+                          </div>
+                          <Show when={s().open}>
+                            {(o) => <Button size="sm" label={`${o().label}: ${s().title}`} onPress={() => o().go()}>{o().label}</Button>}
+                          </Show>
+                        </void-accordion-content>
+                      </void-accordion-item>
+                    )}
+                  </For>
+                </void-accordion>
+              </void-card-body>
+              <PagerFooter of={sectionPages} label="Pages of inherited access" />
+            </void-card>
           </Show>
         </section>
       </Show>
