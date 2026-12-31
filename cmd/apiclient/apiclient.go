@@ -93,6 +93,28 @@ func (c *Connection) token() (string, error) {
 // returns it as it was sent. in is nil for a request without a body, and out
 // for an answer without one. path is escaped, and may have a query.
 func (c *Connection) Call(ctx context.Context, method, path string, in, out proto.Message) ([]byte, error) {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = wire.Marshal(in); err != nil {
+			return nil, fmt.Errorf("encode request: %w", err)
+		}
+	}
+	raw, err := c.CallJSON(ctx, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	if out != nil {
+		if err := wire.Unmarshal(raw, out); err != nil {
+			return nil, fmt.Errorf("decode response: %w", err)
+		}
+	}
+	return raw, nil
+}
+
+// CallJSON is Call for JSON that has no message type. body is nil for a request
+// without one, and the answer is empty if the daemon sends none (204).
+func (c *Connection) CallJSON(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	base := cmp.Or(c.url, os.Getenv("PYLON_URL"), defaultURL)
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -106,17 +128,11 @@ func (c *Connection) Call(ctx context.Context, method, path string, in, out prot
 	if err != nil {
 		return nil, err
 	}
-	var body []byte
-	if in != nil {
-		if body, err = wire.Marshal(in); err != nil {
-			return nil, fmt.Errorf("encode request: %w", err)
-		}
-	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	if in != nil {
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
@@ -135,14 +151,32 @@ func (c *Connection) Call(ctx context.Context, method, path string, in, out prot
 		return nil, fmt.Errorf("read response: larger than %d bytes", maxResponse)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		var refused pylonv1.AdminError
-		_ = wire.Unmarshal(raw, &refused) // the status says enough without it
-		return nil, fmt.Errorf("pylon answered %d: %s", resp.StatusCode, cmp.Or(refused.GetError(), http.StatusText(resp.StatusCode)))
-	}
-	if out != nil {
-		if err := wire.Unmarshal(raw, out); err != nil {
-			return nil, fmt.Errorf("decode response: %w", err)
-		}
+		return nil, fmt.Errorf("pylon answered %d: %s", resp.StatusCode, cmp.Or(refusal(raw), http.StatusText(resp.StatusCode)))
 	}
 	return raw, nil
+}
+
+// refusal returns the explanation in the body of a refused call, or "". Most
+// routes send an AdminError, those of ceremony origins a CeremonyOriginError.
+func refusal(raw []byte) string {
+	// The status says enough without an explanation, so errors don't matter.
+	var admin pylonv1.AdminError
+	if _ = wire.Unmarshal(raw, &admin); admin.GetError() != "" {
+		return admin.GetError()
+	}
+	var origin pylonv1.CeremonyOriginError
+	if _ = wire.Unmarshal(raw, &origin); origin.GetMessage() == "" {
+		return origin.GetCode()
+	}
+	var details []string
+	if origin.GetCode() != "" {
+		details = append(details, origin.GetCode())
+	}
+	if origin.GetField() != "" {
+		details = append(details, "field "+origin.GetField())
+	}
+	if len(details) == 0 {
+		return origin.GetMessage()
+	}
+	return origin.GetMessage() + " (" + strings.Join(details, ", ") + ")"
 }

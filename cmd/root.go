@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	ceremonyoriginsCmd "github.com/Work-Fort/Pylon/cmd/ceremonyorigins"
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
 	localsecretCmd "github.com/Work-Fort/Pylon/cmd/localsecret"
@@ -21,6 +22,9 @@ import (
 	servicesCmd "github.com/Work-Fort/Pylon/cmd/services"
 	settingsCmd "github.com/Work-Fort/Pylon/cmd/settings"
 	skillsCmd "github.com/Work-Fort/Pylon/cmd/skills"
+	telemetryCmd "github.com/Work-Fort/Pylon/cmd/telemetry"
+	themeCmd "github.com/Work-Fort/Pylon/cmd/theme"
+	updatenoticesCmd "github.com/Work-Fort/Pylon/cmd/updatenotices"
 	"github.com/Work-Fort/Pylon/internal/config"
 )
 
@@ -93,6 +97,7 @@ var rootCmd = &cobra.Command{
 var oneShotCommands = []string{
 	localinitCmd.Name, localsecretCmd.Name, skillsCmd.Name,
 	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
+	themeCmd.Name, telemetryCmd.Name, updatenoticesCmd.Name, ceremonyoriginsCmd.Name,
 }
 
 // isOneShot reports whether cmd is one of oneShotCommands or below one.
@@ -133,6 +138,7 @@ func init() {
 	rootCmd.SilenceUsage = true
 	rootCmd.SilenceErrors = true
 
+	rootCmd.AddCommand(ceremonyoriginsCmd.NewCmd())
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())
 	rootCmd.AddCommand(localsecretCmd.NewCmd())
@@ -142,4 +148,7 @@ func init() {
 	rootCmd.AddCommand(servicesCmd.NewCmd())
 	rootCmd.AddCommand(settingsCmd.NewCmd())
 	rootCmd.AddCommand(skillsCmd.NewCmd())
+	rootCmd.AddCommand(telemetryCmd.NewCmd())
+	rootCmd.AddCommand(themeCmd.NewCmd())
+	rootCmd.AddCommand(updatenoticesCmd.NewCmd())
 }

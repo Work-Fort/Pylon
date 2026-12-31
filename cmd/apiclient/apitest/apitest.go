@@ -7,6 +7,7 @@ package apitest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,8 @@ import (
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/telemetry"
+	"github.com/Work-Fort/Pylon/internal/updates"
 )
 
 // Tokens of the callers that the API knows.
@@ -60,8 +63,50 @@ func (a *API) Probe(_ context.Context, url string) domain.ProbeResult {
 	}
 }
 
-// Start runs the API until the test ends, and sets PYLON_URL to it.
+// Origins that telemetry and update notices connect to with StartWithDestinations.
+const (
+	TelemetryOrigin = "https://telemetry.example.com:8443"
+	FeedOrigin      = "https://releases.example.com"
+)
+
+// nowhere is a telemetry receiver and a release feed that are both down.
+type nowhere struct{}
+
+func (nowhere) Send(context.Context, []byte) error { return errors.New("down") }
+
+func (nowhere) Releases(context.Context) (domain.Releases, error) {
+	return domain.Releases{}, errors.New("down")
+}
+
+// Start runs the API until the test ends, and sets PYLON_URL to it. It has no
+// telemetry receiver and no release feed, like a daemon without their flags.
 func Start(t *testing.T, bootstrap ...domain.PrincipalRef) *API {
+	t.Helper()
+	return start(t, nil, bootstrap)
+}
+
+// StartWithDestinations is Start with a telemetry receiver and a release feed.
+func StartWithDestinations(t *testing.T) *API {
+	t.Helper()
+	return start(t, func(store domain.Store, registry *daemon.Registry, admin *daemon.Admin) {
+		tel := telemetry.New(telemetry.Config{Store: store, Services: registry.Services, Version: "v1.0.0",
+			Sender: nowhere{}, ReceiverURL: TelemetryOrigin + "/v1/reports?key=secret"})
+		if err := tel.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tel.Close)
+		admin.Telemetry = tel
+
+		notices := updates.New(store, nowhere{}, FeedOrigin+"/feed.json?key=secret", "v1.0.0")
+		if err := notices.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(notices.Close)
+		admin.UpdateNotices = notices
+	}, nil)
+}
+
+func start(t *testing.T, configure func(domain.Store, *daemon.Registry, *daemon.Admin), bootstrap []domain.PrincipalRef) *API {
 	t.Helper()
 	ctx := t.Context()
 	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pylon.db"))
@@ -84,6 +129,9 @@ func Start(t *testing.T, bootstrap ...domain.PrincipalRef) *API {
 	admin := daemon.NewAdmin(store, registry, bootstrap)
 	if err := admin.Load(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if configure != nil {
+		configure(store, registry, admin)
 	}
 	server, err := daemon.NewServer(daemon.ServerConfig{Registry: registry, Admin: admin, Validator: validator{
 		User:     {Subject: "1", Username: "alice"},

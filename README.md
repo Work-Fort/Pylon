@@ -34,7 +34,16 @@ pylon settings set route_private_addresses 10.20.0.5,10.20.0.6
 
 `pylon services` manages the service catalog, and `pylon policy` who may manage
 Pylon, with the same sign-in and the same permissions as the API
-(`pylon skills show pylon-admin`, sections 2 and 5).
+(`pylon skills show pylon-admin`, sections 2 and 5). So do these:
+
+| Command | Manages |
+|---------|---------|
+| `pylon theme` | The fort theme: `get`, `set --file theme.json` (`-` for standard input), `delete` |
+| `pylon telemetry` | Usage telemetry, off by default: `get` (with a preview of the report), `enable`, `disable` |
+| `pylon update-notices` | Notices about new releases and security problems, off by default: `get`, `enable`, `disable` |
+| `pylon ceremony-origins` | The origins for hardware keys: `list`, `get`, `create`, `update`, `delete`. Changes need a super admin |
+
+All but `pylon settings` print the API's JSON with `--json`.
 
 The flags `--fort-name`, `--route-private-addrs`, `--app-origin-domain` and
 `--games-domain` (also as environment variables and config keys) are deprecated
