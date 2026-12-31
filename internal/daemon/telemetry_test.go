@@ -108,8 +108,7 @@ func TestTelemetry_ReadAndPatch(t *testing.T) {
 		`{"enabled":true,"consent_version":0,"expected_destination_revision":"REV"}`, `{"enabled":true,"consent_version":2,"expected_destination_revision":"REV"}`,
 		`{"enabled":false,"consent_version":1}`, `{"consent_version":1}`, `{"consent_version":0}`,
 		`{"enabled":true,"consent_version":1,"expected_destination_revision":"REV","install_id":"x"}`,
-		`{"enabled":true,"consent_version":1}`, `{"enabled":true,"consent_version":1,"expected_destination_revision":""}`,
-		`{"enabled":true,"consent_version":1,"expected_destination_revision":null}`,
+		`{"enabled":true,"consent_version":1,"expected_destination_revision":""}`,
 		`{"enabled":true,"consent_version":2,"expected_destination_revision":"stale"}`,
 		`{"enabled":false,"expected_destination_revision":"REV"}`, `{"expected_destination_revision":"REV"}`)
 	refuse(http.StatusConflict, `{"enabled":true,"consent_version":1,"expected_destination_revision":"stale"}`)
@@ -138,11 +137,13 @@ func TestTelemetry_ReadAndPatch(t *testing.T) {
 	if raw, err := json.Marshal(on); err != nil || strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "/v1/reports") {
 		t.Errorf("the settings have more than the origin: %s, %v", raw, err)
 	}
-	refuse(http.StatusBadRequest, `{"enabled":true}`, `{"enabled":true,"consent_version":2,"expected_destination_revision":"REV"}`, `{"enabled":false,"consent_version":1}`,
-		`{"enabled":true,"consent_version":1}`)
+	refuse(http.StatusBadRequest, `{"enabled":true}`, `{"enabled":true,"consent_version":2,"expected_destination_revision":"REV"}`, `{"enabled":false,"consent_version":1}`)
 	refuse(http.StatusConflict, `{"enabled":true,"consent_version":1,"expected_destination_revision":"stale"}`)
-	if got := call("PATCH", fill(agree)); !reflect.DeepEqual(got, on) {
-		t.Errorf("agreeing again: %v, want %v", got, on)
+	// Without a revision, or with null, which means the same.
+	for _, body := range []string{agree, `{"enabled":true,"consent_version":1}`, `{"enabled":true,"consent_version":1,"expected_destination_revision":null}`} {
+		if got := call("PATCH", fill(body)); !reflect.DeepEqual(got, on) {
+			t.Errorf("agreeing again with %s: %v, want %v", body, got, on)
+		}
 	}
 	if got := call("PATCH", `{"enabled":false}`); !reflect.DeepEqual(got, off) {
 		t.Errorf("off again: %v", got)

@@ -135,7 +135,8 @@ func TestUpdateNotices_Optional(t *testing.T) {
 	newAdminFixture(t).call(t, "op", "GET", updateNoticesPath, "", http.StatusNotFound)
 }
 
-// The cases are from Proto's contract-tests/update_notices_destination.json.
+// The cases are from Proto's contract-tests/update_notices_destination.json, except
+// that expected_destination_revision may be missing (*-revision-missing).
 func TestUpdateNotices_Contract(t *testing.T) {
 	raw, err := os.ReadFile("testdata/update_notices_destination.json")
 	if err != nil {

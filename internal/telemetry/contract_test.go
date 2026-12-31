@@ -31,7 +31,8 @@ func (rootToken) Validate(_ context.Context, token string) (domain.Claims, error
 	return domain.Claims{Subject: "1", Username: "root"}, nil
 }
 
-// The cases are from Proto's contract-tests/telemetry_consent.json. They go
+// The cases are from Proto's contract-tests/telemetry_consent.json, except
+// that expected_destination_revision may be missing (*-revision-missing). They go
 // through the HTTP handlers and SQLite. This is here, and not with the handlers,
 // because only here the version of the consent text can be set.
 func TestConsentContract(t *testing.T) {

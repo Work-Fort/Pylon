@@ -439,8 +439,10 @@ func TestDestinationOfAnotherPylon(t *testing.T) {
 		patch(t, tel2, true, 1)
 		want := store.stored()
 		on, one := true, uint32(1)
-		if _, err := tel.Patch(t.Context(), &on, &one, &tel.dest.Revision); !errors.Is(err, domain.ErrDestinationChanged) || store.stored().Consent != want.Consent {
-			t.Errorf("replaced the consent for another receiver: %v, %+v", err, store.stored())
+		for _, revision := range []*string{&tel.dest.Revision, nil} {
+			if _, err := tel.Patch(t.Context(), &on, &one, revision); !errors.Is(err, domain.ErrDestinationChanged) || store.stored().Consent != want.Consent {
+				t.Errorf("replaced the consent for another receiver: %v, %+v", err, store.stored())
+			}
 		}
 		time.Sleep(2 * week)
 		synctest.Wait()

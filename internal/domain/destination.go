@@ -11,8 +11,7 @@ import (
 
 var (
 	// ErrDestinationRevision is returned when a request to turn a feature on
-	// doesn't name the destination revision that the operator saw, or when any
-	// other request names one.
+	// names an empty destination revision, or when any other request names one.
 	ErrDestinationRevision = errors.New("invalid expected_destination_revision")
 	// ErrDestinationChanged is returned when a request to turn a feature on names
 	// another destination revision than the current one.
@@ -65,14 +64,14 @@ func ParseHTTPSOrigin(raw string) (string, error) {
 }
 
 // CheckExpectedRevision returns ErrDestinationRevision unless revision, where
-// nil means absent, fits a request that turns a feature on or doesn't. It must
-// be there and not empty to turn one on, and must be absent otherwise.
+// nil means absent, fits a request that turns a feature on or doesn't. It may
+// always be absent. It must not be empty, and is only for turning one on.
 func CheckExpectedRevision(on bool, revision *string) error {
 	switch {
 	case !on && revision != nil:
 		return fmt.Errorf("%w: it is only for turning this on", ErrDestinationRevision)
-	case on && (revision == nil || *revision == ""):
-		return fmt.Errorf("%w: turning this on needs the destination_revision that was shown with destination_origin", ErrDestinationRevision)
+	case revision != nil && *revision == "":
+		return fmt.Errorf("%w: it must be the destination_revision that was shown with destination_origin, or absent", ErrDestinationRevision)
 	}
 	return nil
 }
