@@ -63,15 +63,21 @@ export const SourceEditor: Component<{ base: string; label: string; state: Polic
           <Button onPress={props.state.keepSource}>Keep my draft and compare</Button>
         </void-actions>
       </Show>
-      <void-field label="Policy source">
-        <void-textarea
-          rows={24} readonly={readOnly()} spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"
-          prop:value={toEditor(text())}
-          ref={[(el: HTMLElement) => { box = el; }, voidOn('void-textarea', 'void-input', (e) => props.state.changeSource(e.detail.value))]}
-        />
-      </void-field>
+      <void-card>
+        <void-card-body>
+          <void-field label="Policy source">
+            <void-textarea
+              rows={24} readonly={readOnly()} spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"
+              prop:value={toEditor(text())}
+              ref={[(el: HTMLElement) => { box = el; }, voidOn('void-textarea', 'void-input', (e) => props.state.changeSource(e.detail.value))]}
+            />
+          </void-field>
+        </void-card-body>
+        <Show when={!readOnly()}>
+          <void-card-footer><Button disabled={checking()} onPress={check}>{checking() ? 'Checking…' : 'Check for problems'}</Button></void-card-footer>
+        </Show>
+      </void-card>
       <Show when={!readOnly()}>
-        <div><Button disabled={checking()} onPress={check}>{checking() ? 'Checking…' : 'Check for problems'}</Button></div>
         <div class="stack" role="status">
           <Show when={answer()}>
             {(a) => (

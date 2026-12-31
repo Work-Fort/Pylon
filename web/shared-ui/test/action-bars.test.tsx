@@ -1,10 +1,10 @@
 /**
- * Two rules of every WorkFort screen, checked on each part of the access editor with Voidable's own elements:
- * no line has more than four controls, and every control works from the keyboard. jsdom has no layout, so a line
+ * Three rules of every WorkFort screen, checked on each part of the access editor with Voidable's own elements:
+ * no line has more than four controls, every button has a border, and every control works from the keyboard. jsdom has no layout, so a line
  * is an element that puts its children side by side; the stylesheet's own rules stand for the narrow screen.
  */
 import '@voidable/ui';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flush } from 'solid-js';
 import { answerRead, FORT, machinesEntry, MACHINES_BASE, machinesReport, machinesSource, serviceEntry } from './fixture';
@@ -95,7 +95,7 @@ const CONTROL = [
 /** What puts its children side by side, on a wide screen at least. */
 const LINE = [
   'void-tabs-list', 'void-segmented-control', 'void-actions', 'void-dialog-actions', 'void-row', '.between', '.filters', '.reason-end',
-  '.change-bar', '.question', '.pair',
+  '.change-bar', '.question', '.pair', 'void-card-header', 'void-card-footer', '.toolbar.filters',
 ].join();
 
 describe('action bar max 4 controls', () => {
@@ -109,6 +109,46 @@ describe('action bar max 4 controls', () => {
     const crowded = [...new Set(all('void-button').map((b) => b.parentElement!))].filter((p) => p.querySelectorAll(':scope > void-button').length > MOST);
     expect(crowded).toEqual([]);
   }, 20_000);
+});
+
+describe('no borderless action buttons', () => {
+  /** The looks that Voidable draws with an edge or a fill. Any other reads as loose text beside a real button. */
+  const BORDERED = ['outline', 'filled'];
+
+  it.each(PARTS)('%s: every button has a border', async (_, open) => {
+    await open();
+    const buttons = all('void-button');
+    expect(buttons.length).toBeGreaterThan(0);
+    const bare = buttons.filter((b) => !BORDERED.includes((b as HTMLElement & { variant?: string }).variant ?? '')).map(name);
+    expect(bare).toEqual([]);
+  }, 20_000);
+
+  it('no part of the editor asks for a ghost button, also where the parts above do not reach', () => {
+    const files = readdirSync('src/access').filter((f) => f.endsWith('.tsx'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((f) => /['"`]ghost['"`]/.test(readFileSync(`src/access/${f}`, 'utf8')))).toEqual([]);
+  });
+});
+
+describe('a count and its bar are one thing', () => {
+  const css = readFileSync('src/access/access.css', 'utf8');
+
+  it.each(PARTS.filter(([part]) => part === 'Checker' || part === 'Access, with an unsaved change'))('%s: the bar is coloured and beside its count, not a divider', async (_, open) => {
+    await open();
+    const bars = all('void-progress');
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) {
+      expect(bar.getAttribute('color')).toBe('info');
+      expect(bar.parentElement!.className).toBe('measure');
+      expect(bar.previousElementSibling!.textContent).toMatch(/[\d,]+ of [\d,]+/);
+    }
+  }, 20_000);
+
+  it('the bar has a width of its own, so it never runs across the card', () => {
+    const rule = css.match(/\.measure > void-progress \{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/flex: none;/);
+    expect(rule).toMatch(/[^-]inline-size: \d+rem;/);
+  });
 });
 
 describe('keyboard and touch reachability', () => {

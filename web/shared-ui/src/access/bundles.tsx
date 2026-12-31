@@ -12,10 +12,10 @@ import { applyChanges, changesBetween, grantKey, inSteps, isRole, type Sets } fr
 import { saveChanges } from './bundle-save';
 import { useBusy } from './busy';
 import {
-  aboutHolder, buildWorld, bundleCapabilities, byCategory, capabilityText, countChanges, findCapability, isUnscoped, isWildcard, matcher,
+  buildWorld, bundleCapabilities, byCategory, capabilityText, countChanges, findCapability, isUnscoped, isWildcard, matcher,
   number, permissionLabel, plural, scopeText, toService, type DiffGroup, type DiffLine, type Service, type World,
 } from './model';
-import { Banner, Button, ChangeBar, Choice, Described, Identity, KindTabs, ofKind, paged, Pager, Search } from './parts';
+import { Banner, Button, ChangeBar, CountedItem, CountedTree, Described, Identity, KindTabs, ofKind, paged, PagerFooter, Search } from './parts';
 import { PartlySaved, ReviewDialog } from './dialogs';
 import { errorText } from './state';
 
@@ -49,6 +49,8 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
       });
       setDraft(keep && before && edited ? applyChanges(sets, changesBetween(before.sets, edited)) : sets);
       setError(null);
+      // A link can be to a bundle that isn't on the first page.
+      if (!before) bundlePages.go(Math.floor(Math.max(0, sets.bundles.findIndex((b) => b.name === picked())) / bundlePages.size) + 1);
       return sets;
     } catch (e) {
       if (alive) setError(e instanceof AccessError ? e : new AccessError(0, errorText(e)));
@@ -103,7 +105,20 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
     // Hive gives bundles to teams, people and agents, not to a service's groups.
     return (who().trim() ? w.find(who()) : w.holders.filter((h) => given().has(h.id))).filter(ofKind(kind()));
   });
-  const pages = paged(list, 6);
+  const pages = paged(list, 5);
+  /** How many teams, people and agents have each bundle. */
+  const holdersOf = createMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const a of draft()?.assignments ?? []) {
+      const ids = map.get(a.bundle) ?? new Set<string>();
+      for (const p of a.principals) ids.add(world()!.holder(p).id);
+      map.set(a.bundle, ids);
+    }
+    return map;
+  });
+  const bundlePages = paged(() => draft()?.bundles ?? [], 8);
+  // Narrow screens show the list or the bundle, not both. A link to a bundle opens it.
+  const [inside, setInside] = createSignal(untrack(() => !!props.initial));
   const changeBundle = (change: (b: Bundle) => void) => setDraft((d) => d && ({
     ...d, bundles: d.bundles.map((b) => { if (b.name !== bundle()!.name) return b; const next = clone(BundleSchema, b); change(next); return next; }),
   }));
@@ -193,155 +208,191 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
           <Show when={loaded()!.missing.length}>
             <Banner color="warning">What bundles allow in {loaded()!.missing.join(', ')} couldn’t be loaded.</Banner>
           </Show>
-          <void-field label="Bundle">
-            <Choice
-              label="Bundle" value={bundle()!.name} onChange={(v) => { setPicked(v); pages.go(1); }}
-              options={draft()!.bundles.map((b) => ({ value: b.name, label: b.label || b.name }))}
-            />
-          </void-field>
-          <p class="quiet">{bundle()!.description} {editable() ? 'A change here' : 'It'} reaches {plural(reach(), 'person or agent', 'people and agents')}.</p>
-          <section class="stack">
-            <h2>Given to {plural(given().size, 'team, person or agent', 'teams, people and agents')}</h2>
-            <div class="filters">
-              <Search
-                label={`Search ${number(world()!.holders.length)} teams, people and agents`}
-                onInput={(q) => { setWho(q); pages.go(1); }}
-              />
-            </div>
-            {/* On its own line: next to the search, the line would have five controls. */}
-            <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
-            <Show when={list().length} fallback={<p class="quiet">{who().trim() ? 'No name matches.' : 'Nobody of this kind has it.'}</p>}>
-              <void-rows>
-                <For each={pages.items()}>
-                  {(h) => {
-                    const has = () => given().get(h.id) ?? [];
-                    const role = () => has().find(isRole);
-                    const caption = () => [
-                      aboutHolder(world()!, h), who().trim() && has().length ? 'has it' : '', role()?.description ?? '',
-                      ...has().filter((a) => !isUnscoped(a.scope)).map((a) => `only ${scopeText(allScopes(), a.scope)}`),
-                    ].filter(Boolean).join(', ');
-                    return (
-                      <void-row>
-                        <Identity world={world()!} who={h} caption={caption()} />
-                        <Show
-                          when={has().length}
-                          fallback={
+          <div class="people" data-inside={inside() ? '' : undefined}>
+            <void-card class="people-list">
+              <void-card-header><void-card-title><h2>Bundle</h2></void-card-title></void-card-header>
+              <void-card-body class="flush">
+                <CountedTree
+                  label="Bundle" counts="Teams, people and agents" value={bundle()!.name}
+                  onChange={(v) => { setPicked(v); pages.go(1); setInside(true); }}
+                >
+                  <For each={bundlePages.items()} keyed={(b) => b.name}>
+                    {(b) => (
+                      <CountedItem
+                        id={b().name} title={b().label || b().name} caption={b().description}
+                        count={holdersOf().get(b().name)?.size ?? 0} unit={['team, person or agent', 'teams, people and agents']}
+                      />
+                    )}
+                  </For>
+                </CountedTree>
+              </void-card-body>
+              <PagerFooter of={bundlePages} label="Bundle" />
+            </void-card>
+            <section class="people-detail stack" aria-label={`${bundle()!.label || bundle()!.name} bundle`}>
+              <div class="people-back">
+                <Button size="sm" onPress={() => setInside(false)}>Back to the list</Button>
+              </div>
+              <void-card>
+                <void-card-body class="stack bundle-head">
+                  <span class="source">
+                    <h2>{bundle()!.label || bundle()!.name}</h2>
+                    <Show when={bundle()!.privileged}><void-badge variant="outline" color="warning">Privileged</void-badge></Show>
+                  </span>
+                  <p class="quiet">{bundle()!.description} {editable() ? 'A change here' : 'It'} reaches {plural(reach(), 'person or agent', 'people and agents')}.</p>
+                </void-card-body>
+              </void-card>
+              <void-card>
+                <void-card-header>
+                  <void-card-title><h3>Given to {plural(given().size, 'team, person or agent', 'teams, people and agents')}</h3></void-card-title>
+                  <KindTabs value={kind()} onChange={(k) => { setKind(k); pages.go(1); }} />
+                </void-card-header>
+                <void-card-body class="flush">
+                  {/* On its own line: next to the kinds, the line would have five controls. */}
+                  <div class="toolbar filters">
+                    <Search
+                      label={`Search ${number(world()!.holders.length)} teams, people and agents`}
+                      onInput={(q) => { setWho(q); pages.go(1); }}
+                    />
+                  </div>
+                  <Show when={list().length} fallback={<p class="quiet nothing">{who().trim() ? 'No name matches.' : 'Nobody of this kind has it.'}</p>}>
+                    <void-rows>
+                      <For each={pages.items()}>
+                        {(h) => {
+                          const has = () => given().get(h.id) ?? [];
+                          const role = () => has().find(isRole);
+                          const facts = () => [
+                            who().trim() && has().length ? 'has it' : '', role()?.description ?? '',
+                            ...has().filter((a) => !isUnscoped(a.scope)).map((a) => `only ${scopeText(allScopes(), a.scope)}`),
+                          ].filter(Boolean);
+                          return (
+                            <void-row>
+                              <Identity world={world()!} who={h} chips={facts()} />
+                              <Show
+                                when={has().length}
+                                fallback={
+                                  <Show when={editable()}>
+                                    <Button size="sm" label={`Give to ${h.name}`} onPress={() => give(h.id)}>Give</Button>
+                                  </Show>
+                                }
+                              >
+                                <Show when={editable() && has().some((a) => !isRole(a))}>
+                                  <Button size="sm" label={`Remove from ${h.name}`} onPress={() => take(h.id)}>Remove</Button>
+                                </Show>
+                              </Show>
+                            </void-row>
+                          );
+                        }}
+                      </For>
+                    </void-rows>
+                  </Show>
+                </void-card-body>
+                <PagerFooter of={pages} label="Pages of teams, people and agents" />
+              </void-card>
+              <void-card>
+                <void-card-header>
+                  <void-card-title><h3>What it allows</h3></void-card-title>
+                  <div class="head-search"><Search label="Search capabilities in every service" onInput={setQuery} /></div>
+                </void-card-header>
+                <void-card-body class="flush">
+                  <Show when={rules().length}>
+                    <void-rows>
+                      <For each={rules()}>
+                        {(g) => (
+                          <void-row>
+                            <void-row-text>
+                              <Show
+                                when={explicit(g.permission)}
+                                fallback={
+                                  <Described
+                                    label={permissionLabel(allScopes(), g.permission)}
+                                    description={`${g.permission}: covers every service that has it, later ones too.`}
+                                  />
+                                }
+                              >
+                                {(c) => (
+                                  <Described
+                                    label={grantText(g)} privileged={c().privileged}
+                                    description={`Gives nothing here: only a rule in the service itself can give this.${editable() ? ' You can remove it.' : ''}`}
+                                  />
+                                )}
+                              </Show>
+                            </void-row-text>
                             <Show when={editable()}>
-                              <Button size="sm" label={`Give to ${h.name}`} onPress={() => give(h.id)}>Give</Button>
+                              <Button
+                                size="sm" label={`Remove ${g.permission}`}
+                                onPress={() => { const key = grantKey(g); changeBundle((b) => { b.grants = b.grants.filter((x) => grantKey(x) !== key); }); }}
+                              >
+                                Remove
+                              </Button>
                             </Show>
-                          }
-                        >
-                          <Show when={editable() && has().some((a) => !isRole(a))}>
-                            <Button variant="ghost" size="sm" label={`Remove from ${h.name}`} onPress={() => take(h.id)}>Remove</Button>
-                          </Show>
-                        </Show>
-                      </void-row>
-                    );
-                  }}
-                </For>
-              </void-rows>
-            </Show>
-            <Pager of={pages} label="Pages of teams, people and agents" />
-          </section>
-          <section class="stack">
-            <h2>What it allows</h2>
-            <Show when={rules().length}>
-              <void-rows>
-                <For each={rules()}>
-                  {(g) => (
-                    <void-row>
-                      <void-row-text>
-                        <Show
-                          when={explicit(g.permission)}
-                          fallback={
-                            <Described
-                              label={permissionLabel(allScopes(), g.permission)}
-                              description={`${g.permission}: covers every service that has it, later ones too.`}
-                            />
-                          }
-                        >
-                          {(c) => (
-                            <Described
-                              label={grantText(g)} privileged={c().privileged}
-                              description={`Gives nothing here: only a rule in the service itself can give this.${editable() ? ' You can remove it.' : ''}`}
-                            />
-                          )}
-                        </Show>
-                      </void-row-text>
-                      <Show when={editable()}>
-                        <Button
-                          variant="ghost" size="sm" label={`Remove ${g.permission}`}
-                          onPress={() => { const key = grantKey(g); changeBundle((b) => { b.grants = b.grants.filter((x) => grantKey(x) !== key); }); }}
-                        >
-                          Remove
-                        </Button>
-                      </Show>
-                    </void-row>
-                  )}
-                </For>
-              </void-rows>
-            </Show>
-            <div class="filters"><Search label="Search capabilities in every service" onInput={setQuery} /></div>
-            <void-accordion multiple>
-              <For each={loaded()!.services}>
-                {(s) => {
-                  const offered = s.capabilities.filter((c) => !c.explicitOnly);
-                  const found = createMemo(() => offered.filter((c) => hit()(capabilityText(c))));
-                  const allowed = createMemo(() => new Set(bundleCapabilities(s, bundle()!)));
-                  const named = (name: string) => bundle()!.grants.filter((g) => g.permission === name);
-                  return (
-                    <Show when={found().length}>
-                      <void-accordion-item prop:open={!!query().trim() || loaded()!.services.length === 1}>
-                        <void-accordion-trigger>
-                          <span class="between trigger">
-                            <span>{s.label}</span>
-                            <span data-void-type="caption">{allowed().size} of {offered.length} allowed</span>
-                          </span>
-                        </void-accordion-trigger>
-                        <void-accordion-content>
-                          <div class="bundle-services">
-                            <For each={byCategory(found())} keyed={(g) => g.group}>
-                              {(g) => (
-                                <section>
-                                  <h3>{g().group}</h3>
-                                  <For each={g().items} keyed={(c) => c.name}>
-                                    {(c) => {
-                                      const byWildcard = () => allowed().has(c()) && !named(c().name).length;
-                                      const limit = () => named(c().name).find((x) => !isUnscoped(x.scope));
-                                      const about = () => [
-                                        c().description, byWildcard() ? 'Included by a rule above.' : '', limit() ? `Only ${scopeText(s, limit()!.scope)}.` : '',
-                                      ].filter(Boolean).join(' ');
-                                      return (
-                                        <void-checkbox
-                                          prop:checked={allowed().has(c())} prop:disabled={!editable() || byWildcard()}
-                                          ref={voidOn('void-checkbox', 'void-change', (e) => {
-                                            const [on, permission] = [e.detail.checked, c().name];
-                                            changeBundle((b) => {
-                                              b.grants = b.grants.filter((x) => x.permission !== permission);
-                                              if (on) b.grants.push(create(GrantSchema, { permission }));
-                                            });
-                                          })}
-                                        >
-                                          <Described label={c().label || c().name} description={about()} privileged={c().privileged} />
-                                        </void-checkbox>
-                                      );
-                                    }}
+                          </void-row>
+                        )}
+                      </For>
+                    </void-rows>
+                  </Show>
+                  <void-accordion multiple>
+                    <For each={loaded()!.services}>
+                      {(s) => {
+                        const offered = s.capabilities.filter((c) => !c.explicitOnly);
+                        const found = createMemo(() => offered.filter((c) => hit()(capabilityText(c))));
+                        const allowed = createMemo(() => new Set(bundleCapabilities(s, bundle()!)));
+                        const named = (name: string) => bundle()!.grants.filter((g) => g.permission === name);
+                        return (
+                          <Show when={found().length}>
+                            <void-accordion-item prop:open={!!query().trim() || loaded()!.services.length === 1}>
+                              <void-accordion-trigger>
+                                <span class="between trigger">
+                                  <span>{s.label}</span>
+                                  <void-badge class="count" variant="outline">{allowed().size} of {offered.length} allowed</void-badge>
+                                </span>
+                              </void-accordion-trigger>
+                              <void-accordion-content>
+                                <div class="bundle-services">
+                                  <For each={byCategory(found())} keyed={(g) => g.group}>
+                                    {(g) => (
+                                      <section>
+                                        <h3>{g().group}</h3>
+                                        <For each={g().items} keyed={(c) => c.name}>
+                                          {(c) => {
+                                            const byWildcard = () => allowed().has(c()) && !named(c().name).length;
+                                            const limit = () => named(c().name).find((x) => !isUnscoped(x.scope));
+                                            const about = () => [
+                                              c().description, byWildcard() ? 'Included by a rule above.' : '', limit() ? `Only ${scopeText(s, limit()!.scope)}.` : '',
+                                            ].filter(Boolean).join(' ');
+                                            return (
+                                              <void-checkbox
+                                                prop:checked={allowed().has(c())} prop:disabled={!editable() || byWildcard()}
+                                                ref={voidOn('void-checkbox', 'void-change', (e) => {
+                                                  const [on, permission] = [e.detail.checked, c().name];
+                                                  changeBundle((b) => {
+                                                    b.grants = b.grants.filter((x) => x.permission !== permission);
+                                                    if (on) b.grants.push(create(GrantSchema, { permission }));
+                                                  });
+                                                })}
+                                              >
+                                                <Described label={c().label || c().name} description={about()} privileged={c().privileged} />
+                                              </void-checkbox>
+                                            );
+                                          }}
+                                        </For>
+                                      </section>
+                                    )}
                                   </For>
-                                </section>
-                              )}
-                            </For>
-                          </div>
-                        </void-accordion-content>
-                      </void-accordion-item>
-                    </Show>
-                  );
-                }}
-              </For>
-            </void-accordion>
-            <Show when={loaded()!.services.some((s) => s.capabilities.some((c) => c.explicitOnly))}>
-              <p class="quiet">Capabilities that only a rule in the service itself can give aren’t listed.</p>
-            </Show>
-          </section>
+                                </div>
+                              </void-accordion-content>
+                            </void-accordion-item>
+                          </Show>
+                        );
+                      }}
+                    </For>
+                  </void-accordion>
+                  <Show when={loaded()!.services.some((s) => s.capabilities.some((c) => c.explicitOnly))}>
+                    <p class="nothing" data-void-type="caption">Capabilities that only a rule in the service itself can give aren’t listed.</p>
+                  </Show>
+                </void-card-body>
+              </void-card>
+            </section>
+          </div>
         </div>
         <ChangeBar count={count()} onDiscard={() => setDraft(loaded()!.sets)} onReview={() => setReview(true)} />
       </Show>

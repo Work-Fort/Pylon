@@ -4,14 +4,14 @@ import { createMemo, createSignal, createUniqueId, For, Show, type Component } f
 import type { JSX } from '@solidjs/web';
 import type { AssertionResult, ValidationIssue, ValidationReport } from '@workfort/proto';
 import { voidOn } from '../lib/void-events';
-import { aboutHolder, matcher, number, plainMessage, plural, type DiffGroup, type DiffLine, type Holder, type Scope, type Service, type World } from './model';
+import { aboutHolder, holderParts, matcher, number, plainMessage, plural, scopeParts, type DiffGroup, type DiffLine, type Holder, type Scope, type Service, type World } from './model';
 import { countLines } from './source-text';
 
 const initials = (name: string) =>
   name.split(/[\s_:.-]+/).filter(Boolean).map((w) => w[0]!.toUpperCase()).slice(0, 2).join('') || '*';
 
 export const Button: Component<{
-  onPress: () => void; variant?: 'outline' | 'filled' | 'ghost'; size?: 'sm' | 'md'; label?: string;
+  onPress: () => void; variant?: 'outline' | 'filled'; size?: 'sm' | 'md'; label?: string;
   disabled?: boolean; children: JSX.Element;
 }> = (props) => (
   <void-button
@@ -74,6 +74,17 @@ export const Banner: Component<{ color?: 'info' | 'success' | 'warning' | 'error
   </void-banner>
 );
 
+// --- Badges -----------------------------------------------------------------
+
+/** Short facts to scan, each in its own badge. Long ones wrap inside it. `list`: also a list for screen readers. */
+export const Chips: Component<{ of: string[]; list?: boolean }> = (props) => (
+  <span class="chips" role={props.list ? 'list' : undefined}>
+    <For each={props.of}>{(text) => <void-badge class="chip" variant="outline" role={props.list ? 'listitem' : undefined}>{text}</void-badge>}</For>
+  </span>
+);
+/** Where something applies, one badge for each limit. */
+export const ScopeChips: Component<{ service: Service; scope: Scope }> = (props) => <Chips of={scopeParts(props.service, props.scope)} />;
+
 // --- Paging -----------------------------------------------------------------
 
 export interface Paged<T> { items: () => T[]; total: () => number; page: () => number; size: number; go: (page: number) => void }
@@ -96,14 +107,25 @@ export const Pager: Component<{ of: Paged<unknown>; label: string }> = (props) =
   </Show>
 );
 
+/** The pages of a list in a card, at the card's foot. Without a second page there is no foot. */
+export const PagerFooter: Component<{ of: Paged<unknown>; label: string }> = (props) => (
+  <Show when={props.of.total() > props.of.size}>
+    <void-card-footer><Pager of={props.of} label={props.label} /></void-card-footer>
+  </Show>
+);
+
 // --- People, agents, teams and groups ---------------------------------------
 
-export const Identity: Component<{ world: World; who: Holder; caption?: string; size?: 'sm' | 'md' | 'lg' }> = (props) => (
+/** `chips` are facts of this list beside the name. `badges` shows who it is as badges, for the head of a page. */
+export const Identity: Component<{ world: World; who: Holder; chips?: string[]; badges?: boolean; size?: 'sm' | 'md' | 'lg' }> = (props) => (
   <void-identity size={props.size ?? 'md'}>
     <void-avatar initials={initials(props.who.name)} alt="" aria-hidden="true" />
     <void-row-text>
       <span>{props.who.name}</span>
-      <span data-void-type="caption">{props.caption ?? aboutHolder(props.world, props.who)}</span>
+      <Show when={props.badges} fallback={<span data-void-type="caption">{aboutHolder(props.world, props.who)}</span>}>
+        <Chips of={holderParts(props.world, props.who)} />
+      </Show>
+      <Show when={props.chips?.length}><Chips of={props.chips!} /></Show>
     </void-row-text>
   </void-identity>
 );
@@ -113,7 +135,7 @@ export const Identity: Component<{ world: World; who: Holder; caption?: string; 
  * Each entry also says its own count in full, so the heading is only for the eye.
  */
 export const CountedTree: Component<{ label: string; counts: string; value: string; onChange: (id: string) => void; children: JSX.Element }> = (props) => (
-  <div>
+  <div class="counted">
     <div class="count-heading" data-void-type="caption" aria-hidden="true">{props.counts}</div>
     <void-tree
       aria-label={props.label} prop:value={props.value}
@@ -190,7 +212,7 @@ export const HolderPicker: Component<{ world: World; label: string; value: strin
         <div class="between chosen">
           <Identity world={props.world} who={props.world.holder(props.value)} />
           <Button
-            variant="ghost" size="sm" label={`Choose someone other than ${props.world.holder(props.value).name}`}
+            size="sm" label={`Choose someone other than ${props.world.holder(props.value).name}`}
             onPress={() => props.onChange('')}
           >
             Change
@@ -206,11 +228,13 @@ export const HolderPicker: Component<{ world: World; label: string; value: strin
 /** Said of an explicit-only capability, wherever someone could expect a wildcard to include it. */
 export const BY_NAME_ONLY = 'Not included in “everything” or in bundles, so it has to be added by name.';
 
-export const Described: Component<{ label: string; description: string; privileged?: boolean }> = (props) => (
+/** `children` are badges after the label. */
+export const Described: Component<{ label: string; description: string; privileged?: boolean; children?: JSX.Element }> = (props) => (
   <void-row-text>
     <span class="source">
-      {props.label}
+      <span>{props.label}</span>
       <Show when={props.privileged}><void-badge size="sm" variant="outline" color="warning">Privileged</void-badge></Show>
+      {props.children}
     </span>
     <span data-void-type="caption">{props.description}</span>
   </void-row-text>
@@ -321,7 +345,7 @@ const Messages: Component<{
           <li>
             {m.text}
             <Show when={props.onLine && m.line}>
-              {' '}<Button size="sm" variant="ghost" onPress={() => props.onLine!(m.line!)}>Go to line {m.line}</Button>
+              {' '}<Button size="sm" onPress={() => props.onLine!(m.line!)}>Go to line {m.line}</Button>
             </Show>
           </li>
         )}</For></ul>
@@ -347,26 +371,32 @@ const Tests: Component<{ tests: AssertionResult[] }> = (props) => {
   const passed = () => props.tests.filter((t) => t.passed).length;
   return (
     <Show when={props.tests.length}>
-      <section>
-        <h3>{passed() === props.tests.length ? `${plural(passed(), 'test')} passed` : `${number(passed())} of ${plural(props.tests.length, 'test')} passed`}</h3>
-        <void-rows aria-label="Test results">
-          <For each={pages.items()}>
-            {(t) => (
-              <void-row>
-                <void-row-text>
-                  <span>{t.testName || `Test ${t.testIndex + 1}`}</span>
-                  <span data-void-type="caption">
-                    {t.principal}, {t.permission}{Object.entries(t.resource).map(([k, v]) => `, ${k} ${v}`).join('')}:{' '}
-                    {t.passed ? access(t.allowed) : `should be ${access(t.wantAllowed)}, but is ${access(t.allowed)}`}
-                  </span>
-                </void-row-text>
-                <void-badge color={t.passed ? 'success' : 'error'}>{t.passed ? 'Passed' : 'Failed'}</void-badge>
-              </void-row>
-            )}
-          </For>
-        </void-rows>
-        <Pager of={pages} label="Pages of tests" />
-      </section>
+      <void-card>
+        <void-card-header>
+          <void-card-title>
+            <h3>{passed() === props.tests.length ? `${plural(passed(), 'test')} passed` : `${number(passed())} of ${plural(props.tests.length, 'test')} passed`}</h3>
+          </void-card-title>
+        </void-card-header>
+        <void-card-body class="flush">
+          <void-rows aria-label="Test results">
+            <For each={pages.items()}>
+              {(t) => (
+                <void-row>
+                  <void-row-text>
+                    <span>{t.testName || `Test ${t.testIndex + 1}`}</span>
+                    <span data-void-type="caption">
+                      {t.principal}, {t.permission}{Object.entries(t.resource).map(([k, v]) => `, ${k} ${v}`).join('')}:{' '}
+                      {t.passed ? access(t.allowed) : `should be ${access(t.wantAllowed)}, but is ${access(t.allowed)}`}
+                    </span>
+                  </void-row-text>
+                  <void-badge color={t.passed ? 'success' : 'error'}>{t.passed ? 'Passed' : 'Failed'}</void-badge>
+                </void-row>
+              )}
+            </For>
+          </void-rows>
+        </void-card-body>
+        <PagerFooter of={pages} label="Pages of tests" />
+      </void-card>
     </Show>
   );
 };
@@ -413,7 +443,7 @@ export const ChangeBar: Component<{ count: number; unit?: string; blocked?: bool
     <div class="change-bar" role="region" aria-label="Unsaved changes">
       <span class="strong">{plural(props.count, props.unit ?? 'unsaved change')}</span>
       <void-actions>
-        <Button variant="ghost" onPress={props.onDiscard}>Discard</Button>
+        <Button onPress={props.onDiscard}>Discard</Button>
         <Button variant="filled" disabled={props.blocked} onPress={props.onReview}>Review and save</Button>
       </void-actions>
     </div>

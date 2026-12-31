@@ -8,7 +8,7 @@ import { voidOn } from '../lib/void-events';
 import { AccessError, getRevision, listRevisions, rollbackPolicy } from './api';
 import { ReviewDialog } from './dialogs';
 import { countChanges, diffPolicies, matcher, number, placeOf, plural, type DiffGroup, type World } from './model';
-import { Banner, Button, Lines, paged, Pager, Search, SourceLines } from './parts';
+import { Banner, Button, Lines, paged, PagerFooter, Search, SourceLines } from './parts';
 import { diffLines } from './source-text';
 import { errorText } from './state';
 
@@ -119,66 +119,76 @@ export const History: Component<{
         fallback={<Show when={!error()}><p class="quiet">{empty()}</p></Show>}
       >
         <div class="history">
-          <div class="stack">
-            <Search
-              label={next() === undefined ? `Search ${plural(revisions().length, 'version')}` : `Search the newest ${number(revisions().length)} versions`}
-              onInput={(q) => { setQuery(q); pages.go(1); }}
-            />
-            <Show when={list().length} fallback={<p class="quiet">No version matches.</p>}>
-              <void-list class="versions" dividers aria-label="Versions">
-                <For each={pages.items()} keyed={(v) => String(v.revision)}>
-                  {(v) => (
-                    <void-list-item
-                      interactive prop:selected={v().revision === current()?.revision}
-                      aria-current={v().revision === current()?.revision ? 'true' : undefined}
-                      ref={voidOn('void-list-item', 'void-click', () => setPicked(v().revision))}
-                    >
-                      <void-row-text>
-                        <span>{noteOf(v())}</span>
-                        <span data-void-type="caption">
-                          {[`Version ${v().revision}`, v().createdBy, when(v())].filter(Boolean).join(', ')}
-                        </span>
-                      </void-row-text>
-                    </void-list-item>
-                  )}
-                </For>
-              </void-list>
-            </Show>
-            <Pager of={pages} label="Pages of versions" />
+          <void-card>
+            <void-card-body class="flush">
+              <div class="toolbar">
+                <Search
+                  label={next() === undefined ? `Search ${plural(revisions().length, 'version')}` : `Search the newest ${number(revisions().length)} versions`}
+                  onInput={(q) => { setQuery(q); pages.go(1); }}
+                />
+              </div>
+              <Show when={list().length} fallback={<p class="quiet nothing">No version matches.</p>}>
+                <void-list class="versions" dividers aria-label="Versions">
+                  <For each={pages.items()} keyed={(v) => String(v.revision)}>
+                    {(v) => (
+                      <void-list-item
+                        interactive prop:selected={v().revision === current()?.revision}
+                        aria-current={v().revision === current()?.revision ? 'true' : undefined}
+                        ref={voidOn('void-list-item', 'void-click', () => setPicked(v().revision))}
+                      >
+                        <void-row-text>
+                          <span>{noteOf(v())}</span>
+                          <span data-void-type="caption">
+                            {[`Version ${v().revision}`, v().createdBy, when(v())].filter(Boolean).join(', ')}
+                          </span>
+                        </void-row-text>
+                        <Show when={v().revision === props.revision}><void-badge size="sm" color="success">In use</void-badge></Show>
+                      </void-list-item>
+                    )}
+                  </For>
+                </void-list>
+              </Show>
+            </void-card-body>
+            <PagerFooter of={pages} label="Pages of versions" />
             <Show when={next() !== undefined}>
-              <Button size="sm" disabled={loading()} onPress={() => load(next())}>Load older versions</Button>
+              <void-card-footer><Button size="sm" disabled={loading()} onPress={() => load(next())}>Load older versions</Button></void-card-footer>
             </Show>
-          </div>
+          </void-card>
           <Show when={current()}>
             {(version) => (
-              <section class="stack" aria-label={`Version ${version().revision}`}>
-                <div class="between">
-                  <h2>Version {String(version().revision)}</h2>
-                  <Show
-                    when={version().revision !== props.revision}
-                    fallback={<void-badge color="success">In use</void-badge>}
-                  >
-                    <Show when={props.editable && policyOf(version().revision)}>
-                      <Button onPress={() => setRestoring(version().revision)}>Roll back to this version</Button>
+              <section aria-label={`Version ${version().revision}`}>
+                <void-card>
+                  <void-card-header>
+                    <void-card-title><h2>Version {String(version().revision)}</h2></void-card-title>
+                    <Show
+                      when={version().revision !== props.revision}
+                      fallback={<void-badge color="success">In use</void-badge>}
+                    >
+                      <Show when={props.editable && policyOf(version().revision)}>
+                        <Button onPress={() => setRestoring(version().revision)}>Roll back to this version</Button>
+                      </Show>
                     </Show>
-                  </Show>
-                </div>
-                <Show when={!cut()} fallback={<p class="quiet">Load older versions to see what this one changed.</p>}>
-                  <Show
-                    when={groups()}
-                    fallback={<p class="quiet">{unreadable() ? 'This version, or the one before it, can’t be shown in a readable form.' : 'Loading…'}</p>}
-                  >
-                    {(g) => (
-                      <>
-                        <Lines
-                          title={previous() ? `Changed since version ${previous()!.revision}` : 'Set in the first version'}
-                          groups={g()} empty="No access changed in this version."
-                        />
-                        <Show when={sourceGroups().length}><SourceLines groups={sourceGroups()} /></Show>
-                      </>
-                    )}
-                  </Show>
-                </Show>
+                    <void-card-description>{[noteOf(version()), version().createdBy, when(version())].filter(Boolean).join(', ')}</void-card-description>
+                  </void-card-header>
+                  <void-card-body class="stack">
+                    <Show when={!cut()} fallback={<p class="quiet">Load older versions to see what this one changed.</p>}>
+                      <Show
+                        when={groups()}
+                        fallback={<p class="quiet">{unreadable() ? 'This version, or the one before it, can’t be shown in a readable form.' : 'Loading…'}</p>}
+                      >
+                        {(g) => (
+                          <>
+                            <Lines
+                              title={previous() ? `Changed since version ${previous()!.revision}` : 'Set in the first version'}
+                              groups={g()} empty="No access changed in this version."
+                            />
+                            <Show when={sourceGroups().length}><SourceLines groups={sourceGroups()} /></Show>
+                          </>
+                        )}
+                      </Show>
+                    </Show>
+                  </void-card-body>
+                </void-card>
               </section>
             )}
           </Show>

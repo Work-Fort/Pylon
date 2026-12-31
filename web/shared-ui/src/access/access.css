@@ -31,9 +31,47 @@
 :is(.access, .access-dialog) .filters void-input { flex: 1 1 16rem; max-inline-size: 26rem; }
 :is(.access, .access-dialog) .filters void-select { flex: 0 0 auto; }
 
+/* Cards: every group of the screen is one. A flush body runs to the card's edges, and its rows bring their own padding. */
+:is(.access, .access-dialog) void-card { --void-card-padding: var(--void-space-4); min-inline-size: 0; }
+:is(.access, .access-dialog) void-card-title > :is(h2, h3) { margin: 0; font: inherit; }
+:is(.access, .access-dialog) void-card-body.stack { display: flex; }
+:is(.access, .access-dialog) void-card-body.flush { padding: 0; }
+:is(.access, .access-dialog) .flush > * { margin-block-start: 0; }
+:is(.access, .access-dialog) .flush void-row { padding: var(--void-space-3) var(--void-space-4); }
+:is(.access, .access-dialog) .flush void-rows { border-block-start: 0; }
+:is(.access, .access-dialog) .flush > :last-child:is(void-rows, void-accordion) > :last-child { border-block-end: 0; }
+:is(.access, .access-dialog) .flush .nothing { padding: var(--void-space-4); }
+:is(.access, .access-dialog) .toolbar { padding: var(--void-space-3) var(--void-space-4); border-block-end: 1px solid var(--void-color-border); }
+:is(.access, .access-dialog) .toolbar.stack { gap: var(--void-space-3); }
+:is(.access, .access-dialog) void-card-footer > [role=group] { flex: 1; min-inline-size: 0; }
+:is(.access, .access-dialog) .head-search { flex: 0 1 18rem; min-inline-size: 0; }
+:is(.access, .access-dialog) .counted { padding: var(--void-space-2); }
+/* None of these trees has branches, so they need no room for a chevron. */
+:is(.access, .access-dialog) .counted void-tree { --_void-tree-chevron: var(--void-space-1); }
+:is(.access, .access-dialog) .counted void-tree-item-description { white-space: normal; }
+:is(.access, .access-dialog) void-list-item > void-row-text { flex: 1; }
+:is(.access, .access-dialog) void-list-item > void-badge { flex: none; }
+
+/* Badges: facts to scan. A long name or pattern wraps instead of being cut off. */
+:is(.access, .access-dialog) .chips { display: inline-flex; flex-wrap: wrap; gap: var(--void-space-1); min-inline-size: 0; }
+:is(.access, .access-dialog) .chip { max-inline-size: 100%; padding-block: 2px; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-align: start; font-weight: 400; }
+:is(.access, .access-dialog) :is(.chip, .count) { --void-badge-border: var(--void-color-border); background: var(--void-color-bg-hover); color: var(--void-color-text); }
+:is(.access, .access-dialog) .figure { font-weight: 600; }
+:is(.access, .access-dialog) .reach { flex: 1; display: flex; flex-direction: column; gap: var(--void-space-2); min-inline-size: 0; }
+/* A count and its bar are one thing: the bar is short, coloured and beside the words. Across the card it reads as a divider. */
+:is(.access, .access-dialog) .measure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--void-space-2) var(--void-space-4); }
+:is(.access, .access-dialog) .measure > :is(h2, p) { min-inline-size: 0; }
+:is(.access, .access-dialog) .measure > void-progress {
+  /* The bar's track. Its usual colour hardly shows on a card, and the rest of the total has to. */
+  --void-color-bg-hover: var(--void-color-border-strong);
+  flex: none;
+  inline-size: 14rem;
+  max-inline-size: 100%;
+}
+:is(.access, .access-dialog) .bundle-head { gap: var(--void-space-2) !important; }
+
 /* Editor */
-:is(.access, .access-dialog) .people { display: grid; grid-template-columns: 21rem minmax(0, 1fr); gap: var(--void-space-8); align-items: start; }
-:is(.access, .access-dialog) .people-detail { gap: var(--void-space-6) !important; }
+:is(.access, .access-dialog) .people { display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: var(--void-space-5); align-items: start; }
 :is(.access, .access-dialog) .people-back { display: none; }
 :is(.access, .access-dialog) .reason-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--void-space-3); }
 
@@ -41,11 +79,13 @@
 :is(.access, .access-dialog) .picker-list :is(void-checkbox, void-radio), :is(.access, .access-dialog) .bundle-services void-checkbox { align-items: flex-start; }
 :is(.access, .access-dialog) .picker-list void-radio-group { gap: var(--void-space-4); }
 :is(.access, .access-dialog) .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--void-space-4); }
-:is(.access, .access-dialog) .picker-list { display: flex; flex-direction: column; gap: var(--void-space-5); block-size: 20rem; overflow-y: auto; }
+:is(.access, .access-dialog) .picker-list { display: flex; flex-direction: column; gap: var(--void-space-5); block-size: 20rem; overflow-y: auto; padding: var(--void-space-4); border: 1px solid var(--void-color-border); border-radius: var(--void-container-radius); }
+:is(.access, .access-dialog) .chosen { padding: var(--void-space-3); border: 1px solid var(--void-color-border); border-radius: var(--void-container-radius); }
 :is(.access, .access-dialog) .picker-list section, :is(.access, .access-dialog) .bundle-services section { display: flex; flex-direction: column; gap: var(--void-space-3); }
 :is(.access, .access-dialog) .question { display: grid; grid-template-columns: 1fr 2fr; gap: var(--void-space-4); align-items: start; }
-:is(.access, .access-dialog) .layers { flex: 0 0 15rem; display: flex; flex-direction: column; align-items: flex-start; gap: var(--void-space-2); }
-:is(.access, .access-dialog) .history { display: grid; grid-template-columns: 20rem minmax(0, 1fr); gap: var(--void-space-8); align-items: start; }
+:is(.access, .access-dialog) .layers { flex: 0 1 22rem !important; display: flex; flex-direction: column; align-items: flex-start; gap: var(--void-space-2); }
+:is(.access, .access-dialog) .layer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--void-space-1) var(--void-space-2); }
+:is(.access, .access-dialog) .history { display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: var(--void-space-5); align-items: start; }
 :is(.access, .access-dialog) .bundle-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--void-space-8); }
 
 /* What the counts of a tree are, right above them. */
@@ -54,13 +94,10 @@
 :is(.access, .access-dialog) void-tree-item-meta { position: relative; }
 :is(.access, .access-dialog) .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :is(.access, .access-dialog) .trigger { flex: 1; inline-size: 100%; }
-:is(.access, .access-dialog) .inherited { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--void-space-4); padding-block-end: var(--void-space-4); }
-:is(.access, .access-dialog) .inherited ul { margin: 0; padding: 0; list-style: none; }
-:is(.access, .access-dialog) .inherited li { display: flex; flex-direction: column; padding-block: var(--void-space-1); }
+:is(.access, .access-dialog) .inherited { display: flex; flex-direction: column; gap: var(--void-space-3); padding-block-end: var(--void-space-4); }
+:is(.access, .access-dialog) .inherited > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--void-space-1) var(--void-space-4); align-items: baseline; }
 :is(.access, .access-dialog) .field-label { display: block; font-size: var(--void-text-sm); font-weight: 600; }
 :is(.access, .access-dialog) .holder-picker, :is(.access, .access-dialog) .scope-fields { display: flex; flex-direction: column; gap: var(--void-space-2); }
-:is(.access, .access-dialog) .bundles { gap: var(--void-space-6) !important; }
-:is(.access, .access-dialog) .bundles > void-field { max-inline-size: 20rem; }
 
 :is(.access, .access-dialog) .change-bar {
   position: sticky;
@@ -91,6 +128,9 @@
   :is(.access, .access-dialog) .people, :is(.access, .access-dialog) .history, :is(.access, .access-dialog) .question, :is(.access, .access-dialog) .pair { grid-template-columns: minmax(0, 1fr); }
   :is(.access, .access-dialog) .people:not([data-inside], .results) .people-detail, :is(.access, .access-dialog) .people[data-inside] .people-list { display: none; }
   :is(.access, .access-dialog) .people-back { display: block; }
+  :is(.access, .access-dialog) .inherited > div { grid-template-columns: minmax(0, 1fr); }
+  :is(.access, .access-dialog) .head-search { flex: 1 1 100%; }
+  :is(.access, .access-dialog) void-card-header > void-segmented-control { margin-inline-start: 0; }
   /* The count goes above the buttons, which stay on one line. */
   :is(.access, .access-dialog) .change-bar { flex-wrap: wrap; gap: var(--void-space-2) var(--void-space-3); padding-inline: var(--void-space-4); }
   :is(.access, .access-dialog) .change-bar void-actions { flex-wrap: nowrap; margin-inline-start: auto; }

@@ -50,6 +50,19 @@ describe('when access can be changed', () => {
   });
 });
 
+describe('the person or team that is open', () => {
+  it('is on the first page of the list, with each limit of their access in a badge of its own', async () => {
+    fort();
+    show();
+    await until('Can use');
+    const open = el.querySelector('.people-detail')!.getAttribute('aria-label')!.replace('Access of ', '');
+    expect([...el.querySelectorAll('.people-list void-tree-item-label')].map((l) => l.textContent)).toContain(open);
+    const chips = [...el.querySelectorAll('.reason .chip')].map((c) => c.textContent!);
+    expect(chips.length).toBeGreaterThan(0);
+    expect(chips.filter((c) => !/^(Everywhere \(unscoped\)|(repository|branch) [^, ]+|every (repository|branch))$/.test(c))).toEqual([]);
+  });
+});
+
 describe('Hive’s bundles', () => {
   const press = (name: string) => {
     [...el.querySelectorAll('void-button')].find((b) => b.textContent === name)!.dispatchEvent(new CustomEvent('void-click'));

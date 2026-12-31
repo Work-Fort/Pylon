@@ -7,9 +7,9 @@ import { AccessError } from './api';
 import { useBusy } from './busy';
 import {
   addAccess, alwaysEverywhere, bundleCapabilities, byCategory, capabilityText, changeEntry, cleanScope, countChanges, entryLabel,
-  findCapability, fits, isUnscoped, matcher, plainMessage, plural, scopeText, sourceName, type DiffGroup, type Entry, type Scope, type World,
+  findCapability, fits, isUnscoped, matcher, plainMessage, plural, sourceName, type DiffGroup, type Entry, type Scope, type World,
 } from './model';
-import { Banner, Button, BY_NAME_ONLY, Described, Dialog, HolderPicker, Identity, Lines, Report, Search, Segments, SourceLines, WhereFields } from './parts';
+import { Banner, Button, BY_NAME_ONLY, Described, Dialog, HolderPicker, Identity, Lines, Report, ScopeChips, Search, Segments, SourceLines, WhereFields } from './parts';
 import { errorText } from './state';
 
 interface EditProps { world: World; onChange: (policy: World['policy']) => void; onClose: () => void }
@@ -54,7 +54,7 @@ export const AddDialog: Component<EditProps & { who: string; takesBundles: boole
     <Dialog
       title={`Add access to ${service().label}`} class="picker" onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>Cancel</Button>
+        <Button onPress={props.onClose}>Cancel</Button>
         <Button variant="filled" disabled={!ready()} onPress={add}>
           {what() === 'bundle' ? 'Add bundle' : chosen().length ? `Add ${plural(chosen().length, 'capability', 'capabilities')}` : 'Add'}
         </Button>
@@ -65,7 +65,7 @@ export const AddDialog: Component<EditProps & { who: string; takesBundles: boole
         service={service()} value={where()} onChange={setWhere}
         off={lock() ? `${lock()} is privileged. It always applies everywhere in ${service().label}.` : undefined}
       />
-      <p>Will apply to: <span class="strong">{scopeText(service(), scope())}</span></p>
+      <p class="source">Will apply to: <ScopeChips service={service()} scope={scope()} /></p>
       <Show when={props.takesBundles} fallback={<p class="quiet">{service().label} can’t use bundles from Hive yet, so give capabilities.</p>}>
         <Segments
           label="What to give" size="md" value={what()} onChange={setWhat}
@@ -150,15 +150,15 @@ export const WhereDialog: Component<EditProps & { entry: Entry }> = (props) => {
     <Dialog
       title={`Where: ${entryLabel(props.world, props.entry)}`} onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>Cancel</Button>
+        <Button onPress={props.onClose}>Cancel</Button>
         <Button variant="filled" onPress={() => { props.onChange(changeEntry(props.world, props.entry, cleanScope(where()))); props.onClose(); }}>
           Change
         </Button>
       </>}
     >
-      <Identity world={props.world} who={props.world.holder(props.entry.holder)} />
+      <div class="chosen"><Identity world={props.world} who={props.world.holder(props.entry.holder)} /></div>
       <WhereFields service={service()} value={where()} keys={keys()} onChange={setWhere} />
-      <p>Will apply to: <span class="strong">{scopeText(service(), cleanScope(where()))}</span></p>
+      <p class="source">Will apply to: <ScopeChips service={service()} scope={cleanScope(where())} /></p>
     </Dialog>
   );
 };
@@ -221,7 +221,7 @@ export const ReviewDialog: Component<{
     <Dialog
       title={props.title} onClose={props.onClose}
       actions={<>
-        <Button variant="ghost" onPress={props.onClose}>{props.back}</Button>
+        <Button onPress={props.onClose}>{props.back}</Button>
         <Button variant="filled" disabled={(!props.groups.length && !props.source?.length) || busy() || checking() || refused() || conflict()} onPress={save}>{props.action}</Button>
       </>}
     >
