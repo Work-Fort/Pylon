@@ -89,6 +89,11 @@ func (f *Feed) Releases(ctx context.Context) (domain.Releases, error) {
 		return domain.Releases{}, fmt.Errorf("release feed answered %s", failure.Status(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes+1))
+	// A server that sees the cancel can end its answer early, and that must not
+	// pass for a bad feed.
+	if ctx.Err() != nil {
+		return domain.Releases{}, ctx.Err()
+	}
 	if err != nil {
 		return domain.Releases{}, fmt.Errorf("read release feed: %w", err)
 	}
