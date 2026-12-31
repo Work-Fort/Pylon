@@ -329,7 +329,7 @@ func TestUpstreamTLS_ValidationAndPermissions(t *testing.T) {
 	for name, u := range map[string]string{"system": service("ep_tls", tlsProto, "", system), "internal": service("ep_tls", tlsProto, upstreamName, internal), "name": service("ep_tls", tlsProto, upstreamName, "")} {
 		refused[name+" on passthrough"] = raw(rawPort, "TLS", passthrough, u)
 	}
-	for _, n := range []string{"ledger", "localhost", "a.b.", "ep_123.internal.test", "127.0.0.1", "*.internal.test", "a.b:443", "A.b"} {
+	for _, n := range []string{"ledger.", "led_ger", "a.b.", "ep_123.internal.test", "127.0.0.1", "*.internal.test", "a.b:443", "A.b"} {
 		refused["name "+n] = web("x.test", service("ep_app", https, n, internal))
 	}
 	for name, r := range refused {

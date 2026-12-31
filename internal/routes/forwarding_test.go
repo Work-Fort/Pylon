@@ -3,6 +3,7 @@ package routes
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
+	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -149,7 +152,8 @@ func TestForwardingValidation(t *testing.T) {
 		field string // empty: allowed
 	}{
 		"https, open, service endpoint": {forwarding(443, "a.test"), ""},
-		"plain http":                    {mkRoute("", pHTTP, 80, "a.test", "/", mode(mOpen, "pol")), forwardField},
+		"plain http":                    {mkRoute("", pHTTP, 80, "a.test", "/", mode(mOpen, "pol")), ""},
+		"https passthrough":             {forwarding(443, "a.test", func(r *pylonv1.Route) { r.Listener.TlsMode = pylonv1.TlsMode_TLS_MODE_PASSTHROUGH }), "route.listener.tls_mode"},
 		"authenticated":                 {forwarding(443, "a.test", mode(mAuthenticated, "")), forwardField},
 		"ticket":                        {forwarding(443, "a.apps.test", mode(mTicket, "")), forwardField},
 		"network policy on https":       {forwarding(443, "a.test", mode(mNetworkPolicy, "pol")), "route.access.mode"},
@@ -233,43 +237,137 @@ func TestForwardingNeedsSuperAdminAndItsOwnHost(t *testing.T) {
 	}
 }
 
-func TestForwardingNeedsAProtectedHop(t *testing.T) {
-	ctx := context.Background()
-	f := newForwardFixture(t)
-	port := freePort(t)
-	https := func(r *pylonv1.Route) { r.GetUpstream().GetServiceEndpoint().Protocol = pHTTPS }
-	none := func(*pylonv1.Route) {}
-	for i, tt := range []struct {
-		url  string
-		edit func(*pylonv1.Route)
-		ok   bool
-	}{
-		{"http://10.0.0.9:80", none, false},
-		{"http://10.0.0.9:80", https, true},
-		{"https://10.0.0.9:443", none, true},
-		{"http://127.0.0.1:80", none, true},
-		{"http://[::1]:80", none, true},
-		{"http://localhost:80", none, false},
-		{"http://127.0.0.1.nip.test:80", none, false},
-	} {
-		id := fmt.Sprintf("ep_hop%d", i)
-		addEndpoint(t, f.store, id, "prj", tt.url)
-		in := toEndpoint(forwarding(port, fmt.Sprintf("hop%d.test", i), tt.edit), id)
-		_, err := f.g.Create(ctx, in, superAdmin)
-		if tt.ok && err != nil || !tt.ok && !hasCode(err, CodeUpstreamNotAllowed) {
-			t.Errorf("create to %s: %v, want allowed = %v", tt.url, err, tt.ok)
-		}
-		if tt.ok {
-			continue
-		}
-		// Without the flag any endpoint will do, until an update sets it.
-		in.Access.ForwardAuthorization = false
-		r := f.create(in)
-		in.Access.ForwardAuthorization = true
-		if _, err := f.g.Update(ctx, r.GetId(), in, r.GetRevision(), nil, superAdmin); !hasCode(err, CodeUpstreamNotAllowed) {
-			t.Errorf("update to %s: %v, want upstream_not_allowed", tt.url, err)
+// warnings returns the log lines about plaintext that f causes.
+func warnings(f func()) []string {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	f()
+	log.SetOutput(os.Stderr) // nothing writes to logs any more
+	var out []string
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "WARN") && strings.Contains(line, "plaintext HTTP") {
+			out = append(out, line)
 		}
 	}
+	return out
+}
+
+// A Fort without https can still run an app that signs its callers in itself:
+// Pylon warns about the plaintext, and only about it. What keeps other tokens
+// away from the app holds as on https.
+func TestForwardAuthorizationHTTPListenerWithWarning(t *testing.T) {
+	ctx := context.Background()
+	plain := func(port uint32, host string, edit ...func(*pylonv1.Route)) *pylonv1.Route {
+		r := endpointRoute(port, host)
+		r.Access = &pylonv1.Access{Mode: mOpen, PolicyRef: "pol", ForwardAuthorization: true}
+		for _, f := range edit {
+			f(r)
+		}
+		return r
+	}
+
+	t.Run("forwards and warns", func(t *testing.T) {
+		f := newForwardFixture(t)
+		// A name isn't known to be loopback, so this hop counts as plaintext to
+		// another computer, but the test's server answers there.
+		addEndpoint(t, f.store, "ep_name", "prj", "http://"+strings.Replace(f.up, "127.0.0.1", "localhost", 1))
+		off := func(r *pylonv1.Route) { r.Access.ForwardAuthorization = false }
+		httpPort, httpsPort := freePort(t), freePort(t)
+		for _, tt := range []struct {
+			route              *pylonv1.Route
+			listener, upstream bool // plaintext
+		}{
+			{plain(httpPort, "a.test"), true, false},
+			{toEndpoint(plain(httpPort, "b.test"), "ep_name"), true, true},
+			{toEndpoint(forwarding(httpsPort, "c.test"), "ep_name"), false, true},
+			{forwarding(httpsPort, "d.test"), false, false},
+			{toEndpoint(plain(httpPort, "e.test", off), "ep_name"), false, false},
+		} {
+			host, forwards := tt.route.GetListener().GetMatch().GetHost(), forwardsAuthorization(tt.route)
+			var r *pylonv1.Route
+			lines := warnings(func() { r = f.create(tt.route) })
+			lines = slices.DeleteFunc(lines, func(l string) bool { return !strings.Contains(l, r.GetId()) })
+			if !tt.listener && !tt.upstream {
+				if len(lines) != 0 {
+					t.Errorf("%s: warned %q", host, lines)
+				}
+			} else if len(lines) != 1 || !strings.Contains(lines[0], fmt.Sprintf("plaintext_listener=%v plaintext_upstream=%v", tt.listener, tt.upstream)) {
+				t.Errorf("%s: warned %q, want once with listener %v, upstream %v", host, lines, tt.listener, tt.upstream)
+			}
+			resp := f.send(r, host, "GET / HTTP/1.1\r\nHost: "+host+"\r\nAuthorization: Bearer app\r\n"+hostile+"\r\n")
+			got := f.reached()
+			if resp.StatusCode != 200 || got == nil {
+				t.Fatalf("%s: %d", host, resp.StatusCode)
+			}
+			want := map[bool]string{true: "Bearer app"}[forwards]
+			if v := got.Header.Get("Authorization"); v != want {
+				t.Errorf("%s: Authorization %q, want %q", host, v, want)
+			}
+			for _, h := range []string{"X-Workfort-User", "X_workfort_user", "Proxy-Authorization", "X-Real-Ip", "Forwarded"} {
+				if v := got.Header.Get(h); v != "" {
+					t.Errorf("%s: %s %q reached the service", host, h, v)
+				}
+			}
+			if !forwards {
+				continue
+			}
+			resp = f.send(r, host, "GET / HTTP/1.1\r\nHost: "+host+"\r\nAuthorization: Bearer a\r\nAuthorization: Bearer b\r\n\r\n")
+			if resp.StatusCode != http.StatusBadRequest || f.reached() != nil {
+				t.Errorf("%s: two Authorization headers: %d, want 400 before the service", host, resp.StatusCode)
+			}
+		}
+		// Also when Pylon loads or reloads its routes.
+		if lines := warnings(func() {
+			if err := f.g.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}); len(lines) != 3 {
+			t.Errorf("reload warned %q, want the three routes with plaintext", lines)
+		}
+	})
+
+	t.Run("still refused", func(t *testing.T) {
+		f := newForwardFixture(t)
+		port := freePort(t)
+		if _, err := f.store.CreateService(ctx, domain.ServiceRecord{Name: "hive", URL: "http://hive.test", ProbeURL: "http://probe.test"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{Origin: "https://keys.test"}); err != nil {
+			t.Fatal(err)
+		}
+		f.create(endpointRoute(port, "shared.test"))
+		mode := func(m pylonv1.RouteAccessMode, ref string) func(*pylonv1.Route) {
+			return func(r *pylonv1.Route) { r.Access.Mode, r.Access.PolicyRef = m, ref }
+		}
+		passthrough := func(r *pylonv1.Route) { r.Listener.TlsMode = pylonv1.TlsMode_TLS_MODE_PASSTHROUGH }
+		path := func(r *pylonv1.Route) { r.Listener.Match.PathPrefix = "/api" }
+		for name, tt := range map[string]struct {
+			route  *pylonv1.Route
+			caller Caller
+			code   string
+		}{
+			"passthrough":       {forwarding(freePort(t), "app.test", passthrough, func(r *pylonv1.Route) { r.Listener.Certificate = nil }), superAdmin, CodeInvalidRoute},
+			"authenticated":     {plain(port, "app.test", mode(mAuthenticated, "")), superAdmin, CodeInvalidRoute},
+			"ticket":            {plain(port, "a.apps.test", mode(mTicket, "")), superAdmin, CodeInvalidRoute},
+			"by an operator":    {plain(port, "app.test"), operator, CodeOpenAccessDenied},
+			"shared host":       {plain(port, "shared.test", path), superAdmin, CodeListenerConflict},
+			"host of Pylon":     {plain(port, "pylon.test"), superAdmin, CodeListenerConflict},
+			"host of issuer":    {plain(port, "id.test"), superAdmin, CodeListenerConflict},
+			"host of a service": {plain(port, "hive.test"), superAdmin, CodeListenerConflict},
+			"host of a probe":   {plain(port, "probe.test"), superAdmin, CodeListenerConflict},
+			"host of ceremony":  {plain(port, "keys.test"), superAdmin, CodeListenerConflict},
+			"app domain":        {plain(port, "one.apps.test"), superAdmin, CodeListenerConflict},
+		} {
+			if _, err := f.g.Create(ctx, tt.route, tt.caller); !hasCode(err, tt.code) {
+				t.Errorf("%s: %v, want %s", name, err, tt.code)
+			}
+		}
+		f.create(plain(port, "app.test"))
+		if _, err := f.g.Create(ctx, endpointRoute(freePort(t), "app.test"), superAdmin); !hasCode(err, CodeListenerConflict) {
+			t.Errorf("another route on the host later: %v, want listener_conflict", err)
+		}
+	})
 }
 
 func TestForwardingEndpointCutover(t *testing.T) {
@@ -302,57 +400,46 @@ func TestForwardingEndpointCutover(t *testing.T) {
 	if resp := f.send(r, "app.test", request); resp.StatusCode != 503 {
 		t.Errorf("deleted endpoint: %d, want 503", resp.StatusCode)
 	}
-	unsafe := e
-	unsafe.URL = "http://10.0.0.9:80"
-	if err := f.g.CreateEndpoint(ctx, unsafe, superAdmin); !hasCode(err, CodeUpstreamNotAllowed) {
-		t.Errorf("recreate with an unprotected hop: %v", err)
+	if err := f.g.CreateEndpoint(ctx, e, operator); !hasCode(err, CodeForbidden) {
+		t.Errorf("recreate by an operator: %v", err)
 	}
 	if err := f.g.CreateEndpoint(ctx, e, superAdmin); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(pHTTP, "10.0.0.9"), revision("ep_1"), superAdmin); !hasCode(err, CodeUpstreamNotAllowed) {
-		t.Errorf("move to an unprotected hop: %v", err)
 	}
 	if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(pHTTPS, "10.0.0.9"), revision("ep_1"), operator); !hasCode(err, CodeForbidden) {
 		t.Errorf("move by an operator: %v", err)
 	}
 	if resp := f.send(r, "app.test", request); resp.StatusCode != 200 || f.reached() == nil {
-		t.Errorf("after the refused moves: %d", resp.StatusCode)
+		t.Errorf("after the refused move: %d", resp.StatusCode)
 	}
-	if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(pHTTPS, "10.0.0.9"), revision("ep_1"), superAdmin); err != nil {
-		t.Errorf("move to https by a super admin: %v", err)
+	for p, want := range map[pylonv1.RouteProtocol]int{pHTTP: 1, pHTTPS: 0} {
+		lines := warnings(func() {
+			if _, err := f.g.UpdateEndpoint(ctx, "ep_1", entry(p, "10.0.0.9"), revision("ep_1"), superAdmin); err != nil {
+				t.Errorf("move to %v by a super admin: %v", p, err)
+			}
+		})
+		if len(lines) != want {
+			t.Errorf("move to %v: warned %q, want %d", p, lines, want)
+		}
 	}
 
-	// A source reports what it runs, so Pylon can only stop the traffic. The
-	// server is reachable at the name, so the check is what stops it.
+	// The route follows what a source reports, with a warning for plaintext. A
+	// name doesn't count as loopback.
 	sf := syncFixture{t, f.g, f.store}
 	sf.sync(true, vmEndpoint("vm", "prj", "http", f.up))
 	vm := f.create(toEndpoint(forwarding(freePort(t), "vm.test"), sf.entry("vm").GetEndpointId()))
 	for _, step := range []struct {
 		address string
-		status  int
-	}{{f.up, 200}, {strings.Replace(f.up, host, "localhost", 1), 503}, {f.up, 200}} {
-		sf.sync(true, vmEndpoint("vm", "prj", "http", step.address))
+		warned  bool
+	}{{f.up, false}, {strings.Replace(f.up, host, "localhost", 1), true}, {f.up, false}} {
+		lines := warnings(func() { sf.sync(true, vmEndpoint("vm", "prj", "http", step.address)) })
+		if slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, vm.GetId()) }) != step.warned {
+			t.Errorf("synced to %s: warned %q, want %v", step.address, lines, step.warned)
+		}
 		resp := f.send(vm, "vm.test", strings.Replace(request, "app.test", "vm.test", 1))
-		if got := f.reached(); resp.StatusCode != step.status || (got != nil) != (step.status == 200) {
-			t.Errorf("synced to %s: %d, reached %v, want %d", step.address, resp.StatusCode, got != nil, step.status)
+		if got := f.reached(); resp.StatusCode != 200 || got == nil || got.Header.Get("Authorization") != "Bearer app" {
+			t.Errorf("synced to %s: %d, reached %v", step.address, resp.StatusCode, got != nil)
 		}
-	}
-	// An unprotected endpoint also keeps a disabled route from being enabled.
-	set := func(disabled bool) error {
-		cur, err := f.g.Get(ctx, vm.GetId(), superAdmin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = f.g.Update(ctx, vm.GetId(), cur, cur.GetRevision(), &disabled, superAdmin)
-		return err
-	}
-	if err := set(true); err != nil {
-		t.Fatal(err)
-	}
-	sf.sync(true, vmEndpoint("vm", "prj", "http", "10.0.0.9:80"))
-	if err := set(false); !hasCode(err, CodeUpstreamNotAllowed) {
-		t.Errorf("enable with an unprotected hop: %v", err)
 	}
 }
 

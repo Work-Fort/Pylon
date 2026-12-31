@@ -67,13 +67,13 @@ func validateUpstreamTLS(r *pylonv1.Route) *Error {
 	case name == "" && source == caInternal:
 		return invalid(serverNameField, "tls_ca_source internal needs a tls_server_name.")
 	case name != "" && !validServerName(name):
-		return invalid(serverNameField, "tls_server_name must be a full lowercase host name with at least two labels, without wildcard, port or trailing dot, and not an IP address.")
+		return invalid(serverNameField, "tls_server_name must be a lowercase host name, without wildcard, port or trailing dot, and not an IP address.")
 	}
 	return nil
 }
 
 func validServerName(name string) bool {
-	return len(name) <= 253 && strings.Contains(name, ".") && hostName.MatchString(name) && net.ParseIP(name) == nil
+	return len(name) > 0 && len(name) <= 253 && hostName.MatchString(name) && net.ParseIP(name) == nil
 }
 
 // pinAllowed refuses to let anyone but operators create, change or delete a

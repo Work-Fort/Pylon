@@ -17,7 +17,6 @@ import (
 	"time"
 
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
-	"github.com/charmbracelet/log"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -477,8 +476,7 @@ func (g *Registry) check(ctx context.Context, cur, r *pylonv1.Route, c Caller) e
 	}
 	if servesAlike(cur, r) {
 		if disabledRoute(cur) && !disabledRoute(r) {
-			// reload doesn't check who may open a listener or share a host, and
-			// serves a route with an unprotected hop as unavailable.
+			// reload doesn't check who may open a listener or share a host.
 			return g.checkOthers(ctx, r, c)
 		}
 		return nil
@@ -517,7 +515,7 @@ func (g *Registry) checkOthers(ctx context.Context, r *pylonv1.Route, c Caller) 
 	if err := g.plane.checkInternalCA(r); err != nil {
 		return err
 	}
-	if err := g.checkForwarding(ctx, r); err != nil {
+	if err := g.checkAppHost(ctx, r); err != nil {
 		return err
 	}
 	all, err := g.all(ctx)
@@ -543,8 +541,7 @@ func errEndpointNotAllowed() *Error {
 // upstream resolves the endpoint URL a route names (nil for a static
 // bundle, and for an endpoint that takes no traffic now), refusing upstreams
 // not registered for the route's project. It returns domain.ErrNotFound when
-// the endpoint doesn't exist, and errUnprotectedHop when the route must not send
-// the Authorization header there.
+// the endpoint doesn't exist.
 func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, error) {
 	if sb := r.GetUpstream().GetStaticBundle(); sb != nil {
 		// Files of a ticket route come from TicketConfig.Files, which answers only
@@ -571,9 +568,6 @@ func (g *Registry) upstream(ctx context.Context, r *pylonv1.Route) (*url.URL, er
 	}
 	if !slices.Contains(EndpointSchemes(r.GetListener().GetProtocol()), u.Scheme) {
 		return nil, &Error{Code: CodeUpstreamNotAllowed, Message: "The endpoint's protocol doesn't fit a " + protoName(r.GetListener().GetProtocol()) + " listener.", Field: "route.upstream.service_endpoint.endpoint_id"}
-	}
-	if err := checkHop(r, e); err != nil {
-		return nil, err
 	}
 	if !e.Serving() {
 		return nil, nil
@@ -668,11 +662,6 @@ func (g *Registry) reload(ctx context.Context) error {
 		if errors.Is(uerr, domain.ErrNotFound) {
 			uerr = nil // a deleted endpoint is one that takes no traffic
 		}
-		if errors.Is(uerr, errUnprotectedHop) {
-			// Its source moved the endpoint since the route was stored.
-			log.Warn("route is unavailable: "+errUnprotectedHop.Message, "route", r.GetId(), "endpoint", r.GetUpstream().GetServiceEndpoint().GetEndpointId())
-			uerr = nil
-		}
 		switch {
 		case berr != nil:
 			status[r.GetId()] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: berr.Message}
@@ -691,8 +680,14 @@ func (g *Registry) reload(ctx context.Context) error {
 		targets = append(targets, t)
 		status[r.GetId()] = st
 	}
-	for id, msg := range g.plane.apply(targets) {
+	failed := g.plane.apply(targets)
+	for id, msg := range failed {
 		status[id] = &pylonv1.RouteStatus{State: pylonv1.RouteState_ROUTE_STATE_FAILED, Message: msg}
+	}
+	for _, t := range targets {
+		if _, ok := failed[t.route.GetId()]; !ok {
+			warnPlaintext(t)
+		}
 	}
 	g.status = status
 	serving := g.endpointRoutes(all)

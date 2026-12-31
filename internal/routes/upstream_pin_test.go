@@ -200,10 +200,10 @@ func TestValidateUpstreamTLS(t *testing.T) {
 	}
 	label := strings.Repeat("a", 63)
 	longest := strings.Join([]string{label, label, label, label[:61]}, ".") // 253
-	for _, n := range []string{"a.b", "1a.b-c.test", label + ".test", longest} {
+	for _, n := range []string{"ledger", "localhost", label, "a.b", "1a.b-c.test", label + ".test", longest} {
 		checks = append(checks, check{"name " + n, web(pHTTPS, n, caInternal), ""})
 	}
-	for _, n := range []string{"ledger", "localhost", "a.b.", ".a.b", "a..b", "ep_123.internal.test", "127.0.0.1", "::1", "[::1]", "*.internal.test",
+	for _, n := range []string{"ledger.", "led_ger", "Ledger", "*", "ledger:443", label + "a", "a.b.", ".a.b", "a..b", "ep_123.internal.test", "127.0.0.1", "::1", "[::1]", "*.internal.test",
 		"a.b:443", "A.b", "-a.b", "a-.b", "a.b\n", " a.b", "a.b/c", "é.test", label + "a.test", longest + "a"} {
 		checks = append(checks, check{"name " + strconv.Quote(n), web(pHTTPS, n, caInternal), serverNameField},
 			check{"name with system CAs " + strconv.Quote(n), web(pHTTPS, n, caUnspecified), serverNameField})
@@ -237,6 +237,48 @@ func TestPinnedHTTPSUpstream(t *testing.T) {
 				t.Errorf("the service saw SNI %q and Host %q, want %q and %q", sni, host, pinName, own)
 			}
 		})
+	}
+}
+
+// Services on an internal network often have a name of one label.
+func TestUpstreamTLSSingleLabelServerName(t *testing.T) {
+	ca := newUpstreamCA(t)
+	serve := func(t *testing.T, name string, cert *tls.Certificate) (status int, sni string) {
+		t.Helper()
+		g, store := newPinRegistry(t, ca.pool())
+		srv := tlsServer(t, cert, func(_ http.ResponseWriter, r *http.Request) { sni = r.TLS.ServerName })
+		addEndpoint(t, store, "ep_1", "prj", srv.URL)
+		port := freePort(t)
+		mustCreate(t, g, pinned(port, pin(pHTTPS, name, caInternal)))
+		status, _ = httpStatus(t, port, "ann")
+		return status, sni
+	}
+	for _, name := range []string{"localhost", "hive"} {
+		if status, sni := serve(t, name, ca.leaf(t, name)); status != 200 || sni != name {
+			t.Errorf("%s: status %d, SNI %q, want 200 and the name", name, status, sni)
+		}
+		for what, cert := range map[string]*tls.Certificate{
+			"another name":       ca.leaf(t, "ledger"),
+			"the name in a zone": ca.leaf(t, name+".upstream.test"),
+			"a wildcard":         ca.leaf(t, "*", "*."+name),
+			"no name":            ca.leaf(t),
+			"another CA":         newUpstreamCA(t).leaf(t, name),
+		} {
+			if status, _ := serve(t, name, cert); status != 502 {
+				t.Errorf("%s with a certificate for %s: status %d, want 502", name, what, status)
+			}
+		}
+	}
+
+	g, store := newPinRegistry(t, ca.pool())
+	addEndpoint(t, store, "ep_1", "prj", "https://127.0.0.1:1")
+	for _, source := range []pylonv1.UpstreamCASource{caInternal, caSystem, caUnspecified} {
+		mustCreate(t, g, pinned(freePort(t), pin(pHTTPS, "hive", source)))
+		for _, name := range []string{"127.0.0.1", "::1", "*", "*.hive", "hive:443", "hive.", "hi_ve", "Hive", "-hive"} {
+			if _, err := g.Create(context.Background(), pinned(freePort(t), pin(pHTTPS, name, source)), operator); !hasCode(err, CodeInvalidRoute) {
+				t.Errorf("%q with %v: %v, want invalid_route", name, source, err)
+			}
+		}
 	}
 }
 
