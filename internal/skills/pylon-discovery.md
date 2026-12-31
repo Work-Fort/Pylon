@@ -56,8 +56,10 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...]}`. The services are in
-registration order, served from cache (no probe per request).
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "preview_origin_pattern": "https://*.apps.example"}`. The services are in
+registration order, served from cache (no probe per request). `preview_origin_pattern` is the CSP `frame-src` source for the
+origins of Live Design previews, from Pylon's own settings; it is omitted when there are none, and `GET /api/discovery`
+doesn't have it.
 
 ### ServiceEntry
 

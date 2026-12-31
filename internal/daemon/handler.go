@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
 // HandleDiscovery returns the fort's public OIDC sign-in configuration.
@@ -30,14 +31,15 @@ func handleDiscovery(cfg domain.DiscoveryResponse, fortName func() string) http.
 
 // HandleServices returns the cached listing of the fort-wide services for
 // authenticated callers.
-func HandleServices(reg *Registry) http.HandlerFunc { return handleServices(reg, nil, nil) }
+func HandleServices(reg *Registry) http.HandlerFunc { return handleServices(reg, nil, nil, nil) }
 
 // handleServices also lists the hosted services of the projects the caller can
 // access: those projects allows, and all of them for operators. Only people whom
 // projects allows get the route_id, because only they can launch the service.
 // The ceremony origins come from the store at every request, for every caller.
-// Both admin and projects are optional.
-func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) http.HandlerFunc {
+// So does the pattern of the origins of previews, from Pylon's own settings.
+// admin, projects and previews are optional.
+func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess, previews *routes.Previews) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		list := reg.Services()
 		if slices.ContainsFunc(list, func(e domain.ServiceEntry) bool { return e.ProjectID != "" }) {
@@ -77,6 +79,9 @@ func handleServices(reg *Registry, admin *Admin, projects domain.ProjectAccess) 
 			if len(origins) > 0 {
 				body["ceremony_origins"] = origins
 			}
+		}
+		if pattern := previews.OriginPattern(); pattern != "" {
+			body["preview_origin_pattern"] = pattern
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(body)

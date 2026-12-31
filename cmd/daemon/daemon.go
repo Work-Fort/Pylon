@@ -39,6 +39,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/releasefeed"
 	"github.com/Work-Fort/Pylon/internal/infra/route53"
 	"github.com/Work-Fort/Pylon/internal/infra/sharedui"
+	"github.com/Work-Fort/Pylon/internal/infra/sharkfin"
 	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
@@ -327,8 +328,12 @@ func NewCmd() *cobra.Command {
 	for _, s := range []struct {
 		flag, name string
 		cfg        *usage.Config
-	}{{"sharkfin", "Sharkfin", &opts.sharkfin}, {"flow", "Flow", &opts.flow}} {
-		cmd.Flags().StringVar(&s.cfg.URL, s.flag+"-url", "", s.name+" https:// URL, asked for usage ranges only while an operator has usage telemetry on (empty: reports leave them out)")
+		also       string
+	}{
+		{"sharkfin", "Sharkfin", &opts.sharkfin, ", and who may open a Live Design preview (empty: nobody, except the --local-auth user)"},
+		{"flow", "Flow", &opts.flow, ""},
+	} {
+		cmd.Flags().StringVar(&s.cfg.URL, s.flag+"-url", "", s.name+" https:// URL, asked for usage ranges only while an operator has usage telemetry on (empty: reports leave them out)"+s.also)
 		cmd.Flags().StringVar(&s.cfg.CertFile, s.flag+"-cert", "", "PEM client certificate presented to "+s.name+" (required with --"+s.flag+"-url)")
 		cmd.Flags().StringVar(&s.cfg.KeyFile, s.flag+"-key", "", "PEM client key presented to "+s.name+" (required with --"+s.flag+"-url)")
 		cmd.Flags().StringVar(&s.cfg.CACertFile, s.flag+"-ca-cert", "", "Optional PEM CA certificate bundle for "+s.name)
@@ -714,9 +719,9 @@ func endpointSources(opts runOptions) (map[string]string, error) {
 	return sources, nil
 }
 
-// newFollower returns what keeps reg in step with the VMs of Nexus, or nil
-// without --nexus-urls. sources are those of endpointSources.
-func newFollower(opts runOptions, sources map[string]string, reg *routes.Registry) (*nexus.Follower, error) {
+// newFollower returns what follows the endpoints with the VMs of Nexus, or nil
+// without --nexus-urls. sync gets its reports, and sources are those of endpointSources.
+func newFollower(opts runOptions, sources map[string]string, sync func(context.Context, domain.EndpointReport) error) (*nexus.Follower, error) {
 	urls := config.ParseCSV(opts.nexusURLs)
 	if len(urls) == 0 {
 		if opts.nexusCert+opts.nexusKey+opts.nexusCACert+opts.nexusSecretFile != "" {
@@ -730,13 +735,33 @@ func newFollower(opts runOptions, sources map[string]string, reg *routes.Registr
 	f, err := nexus.New(nexus.Config{
 		URLs: urls, CertFile: opts.nexusCert, KeyFile: opts.nexusKey, CACertFile: opts.nexusCACert,
 		WebhookSecretFile: opts.nexusSecretFile,
-	}, func(ctx context.Context, rep domain.EndpointReport) error {
-		return reg.SyncEndpoints(ctx, domain.SourceNexus, rep)
-	})
+	}, sync)
 	if err != nil {
 		return nil, fmt.Errorf("--nexus-urls: %w", err)
 	}
 	return f, nil
+}
+
+// previewConfig returns how Live Designs are shown. follower is optional.
+func previewConfig(opts runOptions, store domain.Store, follower *nexus.Follower, shellURL string) (*routes.PreviewConfig, error) {
+	cfg := &routes.PreviewConfig{Store: store, SingleUser: opts.localAuth, LocalShellURL: shellURL}
+	if follower != nil {
+		cfg.VMs = follower
+	}
+	if opts.sharkfin.URL == "" {
+		if !opts.localAuth {
+			log.Info("--sharkfin-url is not set, so nobody can open Live Design previews")
+		}
+		return cfg, nil
+	}
+	access, err := sharkfin.NewPreviews(sharkfin.Config{
+		URL: opts.sharkfin.URL, CertFile: opts.sharkfin.CertFile, KeyFile: opts.sharkfin.KeyFile, CACertFile: opts.sharkfin.CACertFile,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("--sharkfin-url: %w", err)
+	}
+	cfg.Access = access
+	return cfg, nil
 }
 
 // newBuilds returns the client that asks Combine about app builds, or nil
@@ -1266,7 +1291,19 @@ func run(opts runOptions) error {
 	if err != nil {
 		return err
 	}
+	var routeRegistry *routes.Registry // set before the follower runs
+	follower, err := newFollower(opts, sources, func(ctx context.Context, rep domain.EndpointReport) error {
+		return routeRegistry.SyncEndpoints(ctx, domain.SourceNexus, rep)
+	})
+	if err != nil {
+		return err
+	}
+	previews, err := previewConfig(opts, store, follower, auth.shellURL)
+	if err != nil {
+		return err
+	}
 	routeConfig := routes.Config{
+		Previews:  previews,
 		Reserved:  ownPorts(opts),
 		Store:     store,
 		Binds:     binds,
@@ -1298,7 +1335,7 @@ func run(opts runOptions) error {
 			return fmt.Errorf("--route-upstream-ca-cert: %w", err)
 		}
 	}
-	routeRegistry := routes.New(routeConfig)
+	routeRegistry = routes.New(routeConfig)
 	if err := routeRegistry.Load(daemonCtx); err != nil {
 		return fmt.Errorf("load routes: %w", err)
 	}
@@ -1317,10 +1354,6 @@ func run(opts runOptions) error {
 		}()
 	}
 	admin.Reconfigure, admin.LockRoutes = routeRegistry.Reconfigure, routeRegistry.Locked
-	follower, err := newFollower(opts, sources, routeRegistry)
-	if err != nil {
-		return err
-	}
 
 	// Both start also without their URL, which turns off what is still on. Only
 	// their API needs one.
@@ -1423,11 +1456,15 @@ func run(opts runOptions) error {
 		serve = append(serve, func(s *http.Server) error { return pylonDaemon.ServeMetrics(s, metricsLn) })
 	}
 
-	for _, s := range servers {
+	for i, s := range servers {
 		if local != nil {
 			s.Handler = pylonDaemon.RefuseLocalApps(local.PublicPort, s.Handler)
 		} else {
 			s.Handler = pylonDaemon.RefuseAppHosts(routeRegistry.AppDomain, s.Handler)
+			if i == 0 {
+				// The proxy in front of Pylon may send the app domain here.
+				s.Handler = routeRegistry.Previews().ServeOrigins(s.Handler)
+			}
 		}
 	}
 

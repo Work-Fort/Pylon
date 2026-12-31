@@ -100,6 +100,12 @@ var typedEndpoints = map[string]bodies{
 	"POST /v1/browser-checks":     {&pylonv1.CreateBrowserCheckRequest{}, &pylonv1.CreateBrowserCheckResponse{}},
 	"GET /v1/browser-checks/{id}": {nil, &pylonv1.GetBrowserCheckResponse{}},
 
+	"POST /v1/preview-targets": {&pylonv1.CreatePreviewTargetRequest{}, &pylonv1.CreatePreviewTargetResponse{}},
+	"POST /v1/previews":        {&pylonv1.CreatePreviewRequest{}, &pylonv1.CreatePreviewResponse{}},
+
+	// Below /.well-known/workfort/preview-launch/ on the hosts of previews.
+	"Previews.serveLaunch > redeem": {&pylonv1.RedeemPreviewTicketRequest{}, &pylonv1.RedeemPreviewTicketResponse{}},
+
 	// Below /.well-known/workfort/app-launch/ and app-state/ on app hosts.
 	"Tickets.serveLaunch > redeem": {&pylonv1.RedeemAppTicketRequest{}, &pylonv1.RedeemAppTicketResponse{}},
 	"stateCall.serve > load":       {&combinev1.LoadAppStateRequest{}, &combinev1.LoadAppStateResponse{}},
@@ -114,6 +120,7 @@ const (
 	oauthBody    = "local sign-in: the body is defined by OAuth 2.0 and OpenID Connect"
 	notJSON      = "not JSON"
 	noBody       = "no body: errors are AppAccessError"
+	targetsOwn   = "the preview target's own HTTP and WebSocket"
 	superNoMatch = "404 for unknown policy paths"
 )
 
@@ -138,6 +145,12 @@ var untypedEndpoints = map[string]string{
 	"DELETE /api/admin/endpoints/{id}": noContent,
 
 	"DELETE /api/admin/catalog-sources/{id}": noContent,
+
+	"DELETE /v1/preview-targets/{preview_ref}": noContent,
+	"DELETE /v1/previews/{id}":                 noContent,
+	"/v1/previews/{id}/proxy":                  targetsOwn,
+	"/v1/previews/{id}/proxy/{path...}":        targetsOwn,
+	"Previews.serveLaunch > returnCookie":      noBody,
 
 	"POST /v1/webhooks/nexus": "a Standard Webhooks envelope around nexus.v1 VmEvent, answered without a body",
 
@@ -165,9 +178,10 @@ var dynamicRegistrations = map[string]string{
 // dispatchers are the functions that pick a handler by path themselves, with
 // the methods they call that aren't endpoints.
 var dispatchers = map[string][]string{
-	"Tickets.serveLaunch": nil,
-	"stateCall.serve":     {"method"},
-	"browserChecks.serve": {"update"},
+	"Tickets.serveLaunch":  nil,
+	"stateCall.serve":      {"method"},
+	"browserChecks.serve":  {"update"},
+	"Previews.serveLaunch": nil,
 }
 
 // TestEndpointsHaveProtoTypes fails when an HTTP endpoint is registered that

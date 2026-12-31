@@ -4,6 +4,7 @@ package routes
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"slices"
@@ -60,9 +61,37 @@ func (l *httpListener) tlsConfig(challenge challengeSource) *tls.Config {
 					return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}, GetCertificate: s.cert.get}, nil
 				}
 			}
+			if cert := l.previewCert(h, host); cert != nil {
+				return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}, Certificates: []tls.Certificate{*cert}}, nil
+			}
 			return nil, errors.New("no route for this host")
 		},
 	}
+}
+
+// previewCert returns the certificate of a ticket route that also covers the host
+// of a preview, as a wildcard one does, or nil.
+func (l *httpListener) previewCert(h *tls.ClientHelloInfo, host string) *tls.Certificate {
+	if _, _, ok := l.previews.previewAt(host); !ok {
+		return nil
+	}
+	for _, s := range *l.routes.Load() {
+		if s.cert == nil || !isTicket(s.route) {
+			continue
+		}
+		cert, err := s.cert.get(h)
+		if err != nil || len(cert.Certificate) == 0 {
+			continue
+		}
+		leaf := cert.Leaf
+		if leaf == nil {
+			leaf, err = x509.ParseCertificate(cert.Certificate[0])
+		}
+		if err == nil && leaf.VerifyHostname(host) == nil {
+			return cert
+		}
+	}
+	return nil
 }
 
 // challengeListener answers tls-alpn-01 challenges on an address where no

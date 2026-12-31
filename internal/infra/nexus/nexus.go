@@ -62,7 +62,12 @@ type Follower struct {
 	client *http.Client
 	sync   func(context.Context, domain.EndpointReport) error
 	nudge  chan struct{}
+
+	mu   sync.Mutex
+	runs map[string]string // VM ID to the URL of its node's VM list
 }
+
+var _ domain.VMEndpoints = (*Follower)(nil)
 
 // New validates cfg. It doesn't contact Nexus. sync gets every new report.
 func New(cfg Config, sync func(context.Context, domain.EndpointReport) error) (*Follower, error) {
@@ -194,10 +199,50 @@ func (f *Follower) Sync(ctx context.Context) error {
 	}
 	wg.Wait()
 	err := errors.Join(errs...)
+	f.locate(lists, errs)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return errors.Join(err, f.sync(ctx, report(slices.Concat(lists...), err == nil)))
+}
+
+// locate remembers which node runs each VM. During a move two nodes may list the
+// same VM; the running one counts. VMs of nodes that didn't answer stay known.
+func (f *Follower) locate(lists [][]*nexusv1.Vm, errs []error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs, running := map[string]string{}, map[string]bool{}
+	for i, vms := range lists {
+		for _, vm := range vms {
+			if id := vm.GetId(); runs[id] == "" || (!running[id] && vm.GetState() == stateRunning) {
+				runs[id], running[id] = f.nodes[i], vm.GetState() == stateRunning
+			}
+		}
+	}
+	for id, node := range f.runs {
+		if i := slices.Index(f.nodes, node); runs[id] == "" && i >= 0 && errs[i] != nil {
+			runs[id] = node
+		}
+	}
+	f.runs = runs
+}
+
+// VMEndpoint implements domain.VMEndpoints with Nexus's proxy to the VM.
+func (f *Follower) VMEndpoint(vmID, endpointName string) (*url.URL, http.RoundTripper, error) {
+	f.mu.Lock()
+	node := f.runs[vmID]
+	f.mu.Unlock()
+	if node == "" && len(f.nodes) == 1 {
+		node = f.nodes[0] // a VM may be newer than the last list
+	}
+	if node == "" {
+		return nil, nil, domain.ErrNotFound
+	}
+	u, err := url.Parse(node + "/" + url.PathEscape(vmID) + "/endpoints/" + url.PathEscape(endpointName) + "/proxy")
+	if err != nil {
+		return nil, nil, errors.New("build the address of a VM endpoint")
+	}
+	return u, f.client.Transport, nil
 }
 
 func (f *Follower) list(ctx context.Context, address string) ([]*nexusv1.Vm, error) {

@@ -54,6 +54,7 @@ func Run(t *testing.T, newDB New) {
 		{"Routes", testRoutes},
 		{"Endpoints", testEndpoints},
 		{"RouteAccess", testRouteAccess},
+		{"Previews", testPreviews},
 		{"UnknownKeys", testUnknownKeys},
 		{"ConcurrentWriters", testConcurrentWriters},
 	} {

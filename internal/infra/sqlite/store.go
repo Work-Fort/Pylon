@@ -248,6 +248,27 @@ CREATE TABLE IF NOT EXISTS route_sessions (
 	used_at       INTEGER NOT NULL DEFAULT 0 -- Unix milliseconds; see upgrade
 );
 CREATE INDEX IF NOT EXISTS route_sessions_expires_at ON route_sessions (expires_at);
+CREATE TABLE IF NOT EXISTS preview_targets (
+	preview_ref   TEXT PRIMARY KEY,
+	vm_id         TEXT NOT NULL, -- '' for an endpoint of Pylon
+	endpoint_name TEXT NOT NULL,
+	endpoint_id   TEXT NOT NULL, -- '' for an endpoint of a VM
+	created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS preview_sessions (
+	preview_id        TEXT PRIMARY KEY,
+	preview_ref       TEXT NOT NULL,
+	issuer            TEXT NOT NULL,
+	subject           TEXT NOT NULL,
+	host              TEXT NOT NULL, -- '' for a preview that is only relayed
+	parent_origin     TEXT NOT NULL,
+	ticket_hash       TEXT NOT NULL, -- '' once used
+	ticket_expires_at INTEGER NOT NULL, -- Unix milliseconds
+	cookie_hash       TEXT NOT NULL, -- '' until the ticket is used
+	expires_at        INTEGER NOT NULL  -- Unix milliseconds
+);
+CREATE INDEX IF NOT EXISTS preview_sessions_ref ON preview_sessions (preview_ref);
+CREATE INDEX IF NOT EXISTS preview_sessions_expires_at ON preview_sessions (expires_at);
 -- Per-user app addresses of older versions, from v0.23 on. They never served an app, and their
 -- tickets worked for 60 seconds, so nothing in these tables is worth keeping.
 DROP TABLE IF EXISTS app_launch_tickets;

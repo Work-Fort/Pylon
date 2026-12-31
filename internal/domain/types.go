@@ -110,6 +110,10 @@ type Claims struct {
 	// Machine is set when the token was issued to an OIDC client itself, not to
 	// a person who signed in through it.
 	Machine bool
+	// Class is the class of the issuer policy that accepted a client
+	// certificate, such as ClassService. It is empty for tokens, and without
+	// issuer policies.
+	Class string
 	// ExpiresAt is when the token expires. It is zero for a token without an
 	// expiry and for a client certificate.
 	ExpiresAt time.Time

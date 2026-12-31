@@ -606,6 +606,44 @@ the same `idempotency_key`. Pylon itself answers:
 | 500 | `internal` | Unexpected failure; the detail is logged |
 | 502 | `upstream_unreachable` | Combine can't be reached, refuses Pylon itself, or gave an answer Pylon doesn't know; the detail is logged |
 
+## Live Design previews: Sharkfin and viewers → Pylon
+
+`workfort.pylon.v1` `preview.proto`. Errors are `AppAccessError`, except `401` and the
+`403` of `/v1/preview-targets`, which are `AdminError`.
+
+| Request | Status | Code | When |
+|---------|--------|------|------|
+| `POST /v1/preview-targets` | 201 | | Registered |
+| | 400 | `invalid_request` | Not exactly one target, an unknown endpoint, or one that isn't `http` or `https`, or a VM or endpoint name that isn't a plain path segment |
+| `DELETE /v1/preview-targets/{preview_ref}` | 204 | | Deleted, with its previews |
+| | 404 | `not_found` | Unknown |
+| both | 403 | | Neither a service of the fort nor an operator |
+| `POST /v1/previews` | 201 | | Opened |
+| | 400 | `invalid_request` | A field that the request doesn't have, no `preview_ref`, or a `parent_origin` that isn't an origin |
+| | 403 | `people_only` | Not a signed-in person |
+| | 403 | `no_access` | Sharkfin says no, doesn't answer, or isn't configured |
+| | 403 | `invalid_request` | `parent_origin` isn't the origin of the fort |
+| | 404 | `not_found` | Unknown `preview_ref` |
+| | 409 | `preview_unavailable` | `parent_origin` without an app domain |
+| `DELETE /v1/previews/{id}` | 204 | | Deleted |
+| | 403 | `no_access` | Neither its viewer nor a service of the fort |
+| | 404 | `not_found` | Unknown or ended |
+| `/v1/previews/{id}/proxy/...` | any | | The target's answer |
+| | 400 | `invalid_request` | A path with dot segments, encoded slashes or backslashes |
+| | 403 | `no_access` | Not its viewer, or no longer allowed to see it |
+| | 403 | `invalid_request` | A browser opens the address as a page, or for a service worker |
+| | 404 | `no_access` | Unknown or ended |
+| | 502 | `upstream_unreachable` | The target can't be reached |
+
+At a preview's own host, `POST /.well-known/workfort/preview-launch/redeem` answers `200`,
+or `403` `ticket_invalid` for a ticket that is used, expired or of another preview.
+`GET /.well-known/workfort/preview-launch/session` answers `204` if the browser sent the
+preview's cookie back and `401` otherwise. If the launch page can't open the preview, it
+sends its parent the message `{"type": "workfort.preview.failed", "code": "..."}`, with the
+code of the refusal, `cookie_dropped` or `unreachable`. Every other request needs the
+cookie (`401` `session_expired`), and must come from the preview itself or open it in a
+frame (`403` `invalid_request`).
+
 ## Pylon health
 
 Scope (or any monitoring tool) can check Pylon itself at

@@ -6,7 +6,7 @@ go 1.26.0
 ignore ./web/shared-ui/node_modules
 
 require (
-	github.com/Work-Fort/Proto v0.180.1-0.20261231053649-5f4da6a49604
+	github.com/Work-Fort/Proto v0.182.1-0.20261231073319-011e41d732d4
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.3
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17
