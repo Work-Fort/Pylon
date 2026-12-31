@@ -65,6 +65,7 @@ func TestCommandsAreRegistered(t *testing.T) {
 		"routes list", "routes get", "routes create", "routes update", "routes delete",
 		"network-policies list", "network-policies get", "network-policies create", "network-policies update", "network-policies delete",
 		"endpoints list", "endpoints get", "endpoints create", "endpoints update", "endpoints disable", "endpoints delete",
+		"catalog-sources list", "catalog-sources get", "catalog-sources create", "catalog-sources update", "catalog-sources delete",
 		"route-certs settings",
 		"route-certs grant list", "route-certs grant add", "route-certs grant remove",
 		"route-certs internal list", "route-certs internal add", "route-certs internal remove"} {
@@ -156,6 +157,11 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 		"endpoints update":            {"x", "at least one of the flags"},
 		"endpoints disable":           {"x", ""},
 		"endpoints delete":            {"x", ""},
+		"catalog-sources list":        {"", ""},
+		"catalog-sources get":         {"x", ""},
+		"catalog-sources create":      {"", "not set"},
+		"catalog-sources update":      {"x", "at least one of the flags"},
+		"catalog-sources delete":      {"x", ""},
 		// These use the database without PYLON_URL.
 		"route-certs settings":        {"", ""},
 		"route-certs grant list":      {"", ""},
@@ -175,7 +181,7 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 			t.Errorf("%s isn't tested here", name)
 		}
 	}
-	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "route-certs"} {
+	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "catalog-sources", "route-certs"} {
 		cmd, _, err := rootCmd.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)

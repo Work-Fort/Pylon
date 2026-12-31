@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,10 +120,18 @@ var policyRoutes = []struct{ method, path string }{
 	{"PUT", "/api/admin/policy/grants"},
 }
 
+var catalogSourceRoutes = []struct{ method, path string }{
+	{"GET", "/api/admin/catalog-sources"},
+	{"POST", "/api/admin/catalog-sources"},
+	{"GET", "/api/admin/catalog-sources/workfort-official"},
+	{"PATCH", "/api/admin/catalog-sources/workfort-official"},
+	{"DELETE", "/api/admin/catalog-sources/workfort-official"},
+}
+
 func TestAdmin_Authorization(t *testing.T) {
 	f := newAdminFixture(t, root)
 
-	for _, r := range append(operatorRoutes, policyRoutes...) {
+	for _, r := range slices.Concat(operatorRoutes, policyRoutes, catalogSourceRoutes) {
 		f.call(t, "", r.method, r.path, "{}", http.StatusUnauthorized)
 		f.call(t, "bogus", r.method, r.path, "{}", http.StatusUnauthorized)
 		f.call(t, "user", r.method, r.path, "{}", http.StatusForbidden)
@@ -131,6 +140,11 @@ func TestAdmin_Authorization(t *testing.T) {
 		f.call(t, "op", r.method, r.path,
 			`{"principal_type":"user","principal":"oscar","role":"super_admin"}`, http.StatusForbidden)
 	}
+	for _, r := range catalogSourceRoutes {
+		f.call(t, "op", r.method, r.path, "{}", http.StatusForbidden)
+	}
+	f.call(t, "", "GET", "/api/catalog-sources", "", http.StatusUnauthorized)
+	f.call(t, "bogus", "GET", "/api/catalog-sources", "", http.StatusUnauthorized)
 	f.call(t, "user", "GET", "/api/services", "", http.StatusOK)
 	f.call(t, "op", "GET", "/api/admin/settings", "", http.StatusOK)
 	f.call(t, "super", "GET", "/api/admin/settings", "", http.StatusOK)

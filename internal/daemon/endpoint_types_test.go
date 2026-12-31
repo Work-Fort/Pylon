@@ -59,6 +59,12 @@ var typedEndpoints = map[string]bodies{
 	"PUT /api/admin/ceremony-origins/{id}":    {&pylonv1.UpdateCeremonyOriginRequest{}, &pylonv1.UpdateCeremonyOriginResponse{}},
 	"DELETE /api/admin/ceremony-origins/{id}": {&pylonv1.DeleteCeremonyOriginRequest{}, &pylonv1.DeleteCeremonyOriginResponse{}},
 
+	"GET /api/catalog-sources":              {nil, &pylonv1.ListCatalogSourcesResponse{}},
+	"GET /api/admin/catalog-sources":        {nil, &pylonv1.ListCatalogSourcesResponse{}},
+	"POST /api/admin/catalog-sources":       {&pylonv1.CreateCatalogSourceRequest{}, &pylonv1.CatalogSource{}},
+	"GET /api/admin/catalog-sources/{id}":   {nil, &pylonv1.CatalogSource{}},
+	"PATCH /api/admin/catalog-sources/{id}": {&pylonv1.PatchCatalogSourceRequest{}, &pylonv1.CatalogSource{}},
+
 	"POST /v1/routes":        {&pylonv1.CreateRouteRequest{}, &pylonv1.CreateRouteResponse{}},
 	"GET /v1/routes":         {nil, &pylonv1.ListRoutesResponse{}},
 	"GET /v1/routes/{id}":    {nil, &pylonv1.GetRouteResponse{}},
@@ -130,6 +136,8 @@ var untypedEndpoints = map[string]string{
 	"DELETE /api/admin/policy/groups/{group}/members/{principal}": noContent,
 
 	"DELETE /api/admin/endpoints/{id}": noContent,
+
+	"DELETE /api/admin/catalog-sources/{id}": noContent,
 
 	"POST /v1/webhooks/nexus": "a Standard Webhooks envelope around nexus.v1 VmEvent, answered without a body",
 

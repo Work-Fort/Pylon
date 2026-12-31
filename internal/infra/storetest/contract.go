@@ -40,6 +40,8 @@ func Run(t *testing.T, newDB New) {
 		{"CeremonyOriginRevisionsAreNeverReused", testCeremonyOriginRevisionsAreNeverReused},
 		{"NetworkPolicyRecords", testNetworkPolicyRecords},
 		{"ImportNetworkPoliciesAfterCreate", testImportNetworkPoliciesAfterCreate},
+		{"CatalogSourceRecords", testCatalogSourceRecords},
+		{"CatalogSourceSeedIsOnce", testCatalogSourceSeedIsOnce},
 		{"Telemetry", testTelemetry},
 		{"UpdateNotices", testUpdateNotices},
 		{"ServiceOrder", testServiceOrder},

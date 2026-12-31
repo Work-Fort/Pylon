@@ -107,6 +107,14 @@ CREATE TABLE IF NOT EXISTS ceremony_origins (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+-- App catalogs that the fort approves. See seedCatalogSources.
+CREATE TABLE IF NOT EXISTS catalog_sources (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	url        TEXT NOT NULL UNIQUE,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_auth (
 	id                 INTEGER PRIMARY KEY CHECK (id = 1),
 	issuer             TEXT NOT NULL,
@@ -327,7 +335,7 @@ func open(ctx context.Context, abs string) (domain.Store, error) {
 	return s, nil
 }
 
-// upgrade adds the columns that tables created by older versions lack.
+// upgrade adds the columns and rows that databases of older versions lack.
 func upgrade(ctx context.Context, tx *sql.Tx) error {
 	for _, c := range []struct{ table, column, ddl string }{
 		{"local_auth", "client_secret_hash", `ALTER TABLE local_auth ADD COLUMN client_secret_hash TEXT NOT NULL DEFAULT ''`},
@@ -389,6 +397,9 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 	}
 	if err := trackSettings(ctx, tx); err != nil {
 		return fmt.Errorf("upgrade settings: %w", err)
+	}
+	if err := seedCatalogSources(ctx, tx); err != nil {
+		return fmt.Errorf("add the official catalog source: %w", err)
 	}
 	return nil
 }

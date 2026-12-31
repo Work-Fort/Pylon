@@ -92,6 +92,24 @@ type CeremonyOriginStore interface {
 	DeleteCeremonyOrigin(ctx context.Context, id string, expected int64) error
 }
 
+// CatalogSourceStore persists the app catalogs that the fort approves. A new
+// store has the official one; it never comes back once it is deleted.
+type CatalogSourceStore interface {
+	// ListCatalogSources returns every catalog source, oldest first.
+	ListCatalogSources(ctx context.Context) ([]CatalogSource, error)
+	// GetCatalogSource returns ErrNotFound for an unknown ID.
+	GetCatalogSource(ctx context.Context, id string) (CatalogSource, error)
+	// CreateCatalogSource assigns the ID and times. It returns ErrConflict when
+	// the URL is taken.
+	CreateCatalogSource(ctx context.Context, name, url string) (CatalogSource, error)
+	// UpdateCatalogSource changes the fields in p, and nothing for an empty p,
+	// and returns the result. It returns ErrNotFound for an unknown ID and
+	// ErrConflict when another source has the URL.
+	UpdateCatalogSource(ctx context.Context, id string, p CatalogSourcePatch) (CatalogSource, error)
+	// DeleteCatalogSource returns ErrNotFound for an unknown ID.
+	DeleteCatalogSource(ctx context.Context, id string) error
+}
+
 // LocalStore sets up single-host installs.
 type LocalStore interface {
 	// InitLocal writes the initial content and the identity provider state of a
@@ -138,6 +156,7 @@ type Store interface {
 	TelemetryStore
 	PolicyStore
 	CeremonyOriginStore
+	CatalogSourceStore
 	LocalStore
 	LocalAuthStore
 	RouteStore

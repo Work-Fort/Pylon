@@ -984,9 +984,9 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 
 | Role | Allows | Held by |
 |------|--------|---------|
-| any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/shared-ui/*` | everyone who passes authentication |
+| any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
 | `operator` | plus `/api/admin/services*` except for adding or deleting a service or changing its `name`, `url`, `probe_url` or `health_path`, `/api/admin/settings` except for changing `public_url` or `app_domain`, `/api/admin/theme`, `/api/admin/update-notices`, `/api/admin/telemetry`, reading `/api/admin/ceremony-origins`, and `/v1/host-suffix-grants`, `/v1/internal-suffixes` and `/v1/certificate-settings` except for changes that loosen the rules | `operator` grants |
-| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
+| `super_admin` | plus `/api/admin/policy/*`, adding, renaming, moving and deleting services, changing `public_url` and `app_domain`, writing `/api/admin/ceremony-origins`, all of `/api/admin/catalog-sources`, routes on the addresses of services, the sign-in provider and Pylon itself, and changes that loosen the rules for host names and certificates (`pylon-daemon` skill) | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
 certificate name, or a `group`. `user` and `mtls` never match each other.
@@ -1050,7 +1050,7 @@ HTTPS route `409` with the `RouteError` code `listener_conflict`.
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
 (`service_admin.proto`, `settings.proto`, `update_notices.proto`, `telemetry.proto`,
-`policy_admin.proto`, `endpoint_admin.proto`), except the theme, which Pylon stores as it is. An answer
+`policy_admin.proto`, `endpoint_admin.proto`, `catalog_source.proto`), except the theme, which Pylon stores as it is. An answer
 leaves out empty fields: a missing string is `""`, a missing boolean `false`, a
 missing number `0` and a missing list `[]`. Only the probe result writes them. A
 request with a key that Pylon doesn't know is refused with `400`.
@@ -1073,6 +1073,12 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/ceremony-origins`, `GET /api/admin/ceremony-origins/{id}` | 200; see [Ceremony origins](#ceremony-origins) |
 | `POST /api/admin/ceremony-origins` | 201; `super_admin` only |
 | `PUT /api/admin/ceremony-origins/{id}`, `DELETE /api/admin/ceremony-origins/{id}` | 200; `super_admin` only |
+| `GET /api/catalog-sources` | 200 `{"catalog_sources": [...]}`; any authenticated caller, on both listeners |
+| `GET /api/admin/catalog-sources` | 200, the same list; `super_admin` only, like the rest below it |
+| `POST /api/admin/catalog-sources` | 201 source (`name`, `url`); 409 if another source has the `url` |
+| `GET /api/admin/catalog-sources/{id}` | 200 source |
+| `PATCH /api/admin/catalog-sources/{id}` | 200 source after the change; an absent field is unchanged; 400 and 409 change nothing |
+| `DELETE /api/admin/catalog-sources/{id}` | 204 |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
 | `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`) |
 | `DELETE /api/admin/policy/grants/{id}` | 204 |

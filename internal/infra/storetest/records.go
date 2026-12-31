@@ -427,6 +427,12 @@ func testUnknownKeys(t *testing.T, newDB New) {
 			"DeleteNetworkPolicy":  func() error { return s.DeleteNetworkPolicy(ctx, key) },
 			"GetCeremonyOrigin":    func() error { _, err := s.GetCeremonyOrigin(ctx, key); return err },
 			"DeleteCeremonyOrigin": func() error { return s.DeleteCeremonyOrigin(ctx, key, 1) },
+			"GetCatalogSource":     func() error { _, err := s.GetCatalogSource(ctx, key); return err },
+			"UpdateCatalogSource": func() error {
+				_, err := s.UpdateCatalogSource(ctx, key, domain.CatalogSourcePatch{Name: &key})
+				return err
+			},
+			"DeleteCatalogSource":  func() error { return s.DeleteCatalogSource(ctx, key) },
 			"DeleteInternalSuffix": func() error { return s.DeleteInternalSuffix(ctx, key) },
 			"DeleteHostGrant":      func() error { return s.DeleteHostGrant(ctx, key, key) },
 			"GetRouteTicket":       func() error { _, err := s.GetRouteTicket(ctx, key, key, key, time.Now()); return err },

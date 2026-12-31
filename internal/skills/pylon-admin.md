@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
 ---
 
 # Pylon Management API
@@ -12,9 +12,9 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 
 | Role | Can |
 |---|---|
-| none | Read `GET /api/services` and `GET /api/theme`. |
+| none | Read `GET /api/services`, `GET /api/theme` and `GET /api/catalog-sources`. |
 | `operator` | Manage services, settings and the theme, but not add or delete services or change their `name`, `url`, `probe_url` or `health_path`. |
-| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, ceremony origins, and the settings `public_url` and `app_domain`. |
+| `super_admin` | Everything, plus policy (grants and groups), where services live and what they are called, ceremony origins, catalog sources, and the settings `public_url` and `app_domain`. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
 groups (token `groups` claim plus Pylon group memberships). With `--local-auth` the local user is always super admin.
@@ -440,3 +440,34 @@ pylon route-certs internal remove hosted.example.com             # super_admin
 
 `grant add` replaces the sources of a grant that exists. Adding and removing print nothing; `--json`, which works only
 over the API, prints the answer to `add`.
+
+## 9. Catalog sources (read: any authenticated caller; the rest: `super_admin`)
+
+The app catalogs that the fort approves (`pylon.v1` catalog_source.proto). Pylon only stores the list: it doesn't fetch
+the catalogs. Approving one gives nobody permission to install its apps.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/catalog-sources` (any user, or a service with a client certificate) | | `200 {"catalog_sources":[...]}`, oldest first |
+| `GET /api/admin/catalog-sources` | | same |
+| `POST /api/admin/catalog-sources` | `{name, url}` | `201` source: `{id, name, url, created_at, updated_at}` |
+| `GET /api/admin/catalog-sources/{id}` | | `200` source |
+| `PATCH /api/admin/catalog-sources/{id}` | any of `{name, url}`; an absent field is unchanged | `200` source, after the change |
+| `DELETE /api/admin/catalog-sources/{id}` | | `204` |
+
+- `name`: 1 to 128 characters. `url`: absolute `https`, or `http` for a self-hosted catalog, without credentials, at most
+  2048 bytes. Anything else is `400`, and a `url` that another source has `409`.
+- Pylon chooses the `id`, which never changes. An empty list answers `{}`.
+- A database gets the official WorkFort Armory (`workfort-official`) once, when it is created or upgraded. Change or delete it like any
+  other: it never comes back by itself. To turn a source off, delete it.
+
+The same with the CLI. Sign in as in section 3, but the flag for the daemon's address is `--pylon-url`, because `--url`
+is the catalog's. `update` changes only the given fields. `--json` prints the API's answer.
+
+```sh
+pylon catalog-sources list                                                                       # everyone signed in
+pylon catalog-sources get workfort-official
+pylon catalog-sources create --name "Our apps" --url https://apps.example.com/catalog.json
+pylon catalog-sources update cat_4c1d --name "Team apps"
+pylon catalog-sources delete cat_4c1d
+```
