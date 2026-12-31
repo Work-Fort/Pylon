@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	catalogsourcesCmd "github.com/Work-Fort/Pylon/cmd/catalogsources"
 	ceremonyoriginsCmd "github.com/Work-Fort/Pylon/cmd/ceremonyorigins"
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	endpointsCmd "github.com/Work-Fort/Pylon/cmd/endpoints"
@@ -101,7 +102,7 @@ var oneShotCommands = []string{
 	localinitCmd.Name, localsecretCmd.Name, skillsCmd.Name,
 	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
 	themeCmd.Name, telemetryCmd.Name, updatenoticesCmd.Name, ceremonyoriginsCmd.Name,
-	routesCmd.Name, networkpoliciesCmd.Name, endpointsCmd.Name,
+	routesCmd.Name, networkpoliciesCmd.Name, endpointsCmd.Name, catalogsourcesCmd.Name,
 }
 
 // isOneShot reports whether cmd is one of oneShotCommands or below one. The
@@ -148,6 +149,7 @@ func init() {
 	rootCmd.SilenceUsage = true
 	rootCmd.SilenceErrors = true
 
+	rootCmd.AddCommand(catalogsourcesCmd.NewCmd())
 	rootCmd.AddCommand(ceremonyoriginsCmd.NewCmd())
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(endpointsCmd.NewCmd())

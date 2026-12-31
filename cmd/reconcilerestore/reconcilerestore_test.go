@@ -172,17 +172,22 @@ func (f *fort) settings(change func(*domain.Settings)) domain.Settings {
 	return out
 }
 
-// legacy turns the schema into that of a Pylon without seed ownership.
+// legacy turns the schema into that of a Pylon without seed ownership
+// and catalog sources.
 func (f *fort) legacy() {
 	f.t.Helper()
 	for _, c := range []string{"services DROP COLUMN seed_key", "services DROP COLUMN seeded_url", "services DROP COLUMN seeded_probe_url", "settings DROP COLUMN seeded_public_url"} {
 		_, err := f.db.Exec("ALTER TABLE " + c)
 		f.must(err)
 	}
-	if !f.sqlite {
-		_, err := f.db.Exec("DELETE FROM schema_migrations WHERE version > 1")
-		f.must(err)
+	_, err := f.db.Exec("DROP TABLE catalog_sources")
+	f.must(err)
+	forget := "DELETE FROM schema_migrations WHERE version > 1"
+	if f.sqlite {
+		forget = "DELETE FROM meta WHERE key = 'catalog_sources_seeded_at'"
 	}
+	_, err = f.db.Exec(forget)
+	f.must(err)
 }
 
 // dump returns the columns and rows of every table.

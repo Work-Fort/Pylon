@@ -492,3 +492,29 @@ func TestUpgradeAddsDestinations(t *testing.T) {
 		t.Errorf("telemetry after reopening: %+v, %v", got, err)
 	}
 }
+
+// A database from before there were catalog sources gets the official one, once.
+func TestUpgradeAddsOfficialCatalogSource(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(v0540); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	if got, err := store.ListCatalogSources(ctx); err != nil || len(got) != 1 || got[0].ID != domain.OfficialCatalogSourceID {
+		t.Fatalf("after the upgrade: %+v, %v", got, err)
+	}
+	if err := store.DeleteCatalogSource(ctx, domain.OfficialCatalogSourceID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := open(t, path).ListCatalogSources(ctx); err != nil || len(got) != 0 {
+		t.Errorf("after deleting it and reopening: %+v, %v", got, err)
+	}
+}
