@@ -105,7 +105,14 @@ func newMux(cfg ServerConfig) *http.ServeMux {
 	mux.HandleFunc("GET /api/discovery", handleDiscovery(cfg.Discovery, fortName))
 
 	// Any authenticated principal
-	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects))
+	var previews *routes.Previews
+	if cfg.Routes != nil {
+		previews = cfg.Routes.Previews()
+	}
+	mux.HandleFunc("GET /api/services", handleServices(cfg.Registry, cfg.Admin, cfg.Projects, previews))
+	if previews != nil {
+		registerPreviews(mux, previews, cfg)
+	}
 	mux.HandleFunc("GET /api/shared-ui/manifest", handleSharedUIManifest(cfg.SharedUI))
 	mux.HandleFunc("GET /api/shared-ui/builds/{build_id}/{path...}", handleSharedUIFile(cfg.SharedUI))
 	if cfg.Routes != nil {

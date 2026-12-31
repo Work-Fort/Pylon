@@ -141,6 +141,16 @@ func (l *live) retire() {
 	}
 }
 
+// end refuses new requests and closes all open ones at once.
+func (l *live) end() {
+	l.retire()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for c := range l.open {
+		c.kill()
+	}
+}
+
 // drain waits for a retired route's requests to finish and closes what is
 // still open when ctx ends.
 func (l *live) drain(ctx context.Context) {

@@ -62,11 +62,11 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--hive-url` | | Hive `https://` URL. Pylon syncs its team directory every 30s to know who belongs to a project and which roles people hold. Without it only operators manage routes and nobody passes `authenticated` ones, except the `--local-auth` user. |
 | `--hive-cert`, `--hive-key` | | PEM client certificate and key presented to Hive; required with `--hive-url`. Grant the identity `team:read` in Hive, `usage:read` for usage telemetry, and global `directory:read` (`team: "*"`) for `class: agent` issuer policies (see Issuer policies). |
 | `--hive-ca-cert` | | CA bundle for Hive, added to the system roots. |
-| `--sharkfin-url`, `--flow-url` | | `https://` URLs of Sharkfin and Flow. Pylon asks them, and Hive, for usage ranges, only while an operator has usage telemetry on. Empty: reports leave those ranges out. |
+| `--sharkfin-url`, `--flow-url` | | `https://` URLs of Sharkfin and Flow. Pylon asks them, and Hive, for usage ranges, only while an operator has usage telemetry on. Empty: reports leave those ranges out. Pylon also asks Sharkfin who may see a Live Design preview; without `--sharkfin-url` nobody may, except the `--local-auth` user. |
 | `--sharkfin-cert`, `--sharkfin-key`, `--flow-cert`, `--flow-key` | | PEM client certificates and keys presented to them; required with the URL. Grant the identity `usage:read` for the whole fort in Sharkfin and Flow, and in Hive for `--hive-url`. |
 | `--sharkfin-ca-cert`, `--flow-ca-cert` | | CA bundles for them, added to the system roots. |
 | `--nexus-urls` | | Comma-separated Nexus `https://` URLs, one per node. Pylon lists their VMs at the start, every minute and after each event, and registers the VMs' endpoints (see Endpoints). |
-| `--nexus-cert`, `--nexus-key` | | PEM client certificate and key presented to Nexus (read for every new connection); required with `--nexus-urls`. Nexus must allow the identity `GET /v1/vms`. |
+| `--nexus-cert`, `--nexus-key` | | PEM client certificate and key presented to Nexus (read for every new connection); required with `--nexus-urls`. Nexus must allow the identity `GET /v1/vms`, and for Live Design previews `/v1/vms/{id}/endpoints/{name}/proxy/`. |
 | `--nexus-ca-cert` | | CA bundle for Nexus, added to the system roots. |
 | `--nexus-identities` | | Comma-separated names in Nexus's client certificates, read as for `--mtls-san-suffix`. They may write endpoints with source `nexus` and send events, only on the mTLS listener. A startup option on purpose: the API can't widen it. |
 | `--nexus-webhook-secret-file` | | File with the signing secret (`whsec_...`) of Nexus's webhook subscription, read for every event. Without it Pylon takes no events and relies on the listing. Needs `--nexus-identities`, or a name with the source `nexus` in `--endpoint-sources`. |
@@ -546,6 +546,22 @@ If Pylon can't write the record, `last_error` says so and the daemon's log has t
 | `GET /v1/browser-checks/{id}` | | The check, or 404 `not_found`, also from 10 minutes after its end and after a restart. |
 
 `state` is `BROWSER_CHECK_STATE_` and `PENDING`, `RUNNING` (the page loaded), `PASSED`, `FAILED` or `EXPIRED` (page not loaded within 15 seconds, or no result within 60, both from creation). `failures` has the reasons: `secure_context`, `cookie_dropped`, `storage_unavailable`, or `not_reached` if the page never loaded.
+
+`/v1/preview-targets` and `/v1/previews` implement `pylon.v1` preview.proto: Live Design previews show a running HTTP and WebSocket server, such as a development server, to one signed-in viewer.
+
+| Call | Who | Answer |
+|---|---|---|
+| `POST /v1/preview-targets` with `{"local":{"endpoint_id":...}}` or `{"nexus":{"vm_id":...,"endpoint_name":...}}` | Services of the fort and operators | 201 `preview_ref`. 400 `invalid_request` for an endpoint that isn't registered or isn't HTTP, or a name that isn't plain. |
+| `DELETE /v1/preview-targets/{preview_ref}` | The same | 204. Ends all previews of it at once. |
+| `POST /v1/previews` with `{"preview_ref":...}` and optionally `parent_origin` | People | 201 `preview_id`, `expires_at` (12 hours), and with `parent_origin` also `origin` and the secret `launch_url`. 403 without access, 404 for an unknown ref, 409 `preview_unavailable` for a `parent_origin` without `app_domain`. |
+| `DELETE /v1/previews/{id}` | Its viewer, and services of the fort | 204. Ends it at once. |
+| Any method, `/v1/previews/{id}/proxy/...` | Its viewer | The target's answer. |
+
+A service of the fort has a client certificate that an issuer policy of the class `service` accepts. Without issuer policies, it is a name in `--endpoint-sources` or `--nexus-identities`; any other needs the operator role.
+
+`parent_origin` must be the origin in `public_url`, or on a single computer that of the app shell. A preview's own origin is `https://<preview_id>.<app_domain>`, or `http://<preview_id>.localhost:<port>` with `--local-app-port`. The proxy that ends TLS for the app domain may send these hosts to Pylon's main listener or to that of an `http` ticket route, must keep the `Host` header, and must pass the `Origin` and `Sec-Fetch-*` headers on. An `https` listener of ticket routes serves them only if one of its certificates is a wildcard for the app domain.
+
+Pylon asks Sharkfin at `POST /api/v1/live-designs/access-check` when a preview is opened, at requests, and every 5 seconds while a request or WebSocket is open. It refuses, and closes what is open, when the answer is no or there is none. `Cookie` and `Authorization` headers never reach the target.
 
 Static bundles on `ticket` routes come from Combine, file by file, not from `--bundle-dir`; the route's digest is Combine's bundle digest. Pylon doesn't check that the build exists when the route is created. Combine checks the signed-in user's access before a ticket is issued and on every file request; without access, or for an unknown build or file, the answer is 404, and 502 when Combine can't be reached or refuses Pylon. Files are streamed with `Range` and `ETag` support, always `no-store`; a download ends only when either side stalls for 60 seconds.
 

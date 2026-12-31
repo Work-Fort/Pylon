@@ -74,6 +74,8 @@ type Config struct {
 	EndpointsChanged func(context.Context)
 	// Tickets serves ticket routes. Nil refuses them.
 	Tickets *Tickets
+	// Previews serves Live Design previews. Nil: there are none.
+	Previews *PreviewConfig
 	// IssuerURL is the sign-in provider, whose address is protected like that
 	// of a service. Empty when Pylon itself signs users in.
 	IssuerURL string
@@ -139,6 +141,9 @@ func New(cfg Config) *Registry {
 	}
 	p := newPlane(cfg.Validator, cfg.Projects, cfg.Roles, cfg.Bundles, cfg.Tickets)
 	p.internalUpstreamCAs = cfg.InternalUpstreamCAs
+	if cfg.Previews != nil {
+		p.previews = newPreviews(*cfg.Previews, cfg.Tickets, &p.appPort, cfg.PublicURL)
+	}
 	if cfg.Issued != nil {
 		p.challenge, p.challengeAddrs = cfg.Issued.Challenge, cfg.ChallengeAddrs
 	}
@@ -205,6 +210,9 @@ func (g *Registry) Reconfigure(ctx context.Context, c Change) error {
 	}
 	if c.PublicURL != nil {
 		g.publicURL = *c.PublicURL
+		if p := g.plane.previews; p != nil {
+			p.publicURL.Store(c.PublicURL)
+		}
 	}
 	if c.Binds != nil {
 		g.binds = *c.Binds

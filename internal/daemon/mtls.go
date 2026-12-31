@@ -143,18 +143,19 @@ func requireClientCert(suffix string) func(http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "client certificate has no usable identity")
 				return
 			}
-			next.ServeHTTP(w, withCertName(r, name))
+			next.ServeHTTP(w, withCertName(r, name, ""))
 		})
 	}
 }
 
 // withCertName returns r as a request of the caller with this name in their
-// client certificate.
-func withCertName(r *http.Request, name string) *http.Request {
+// client certificate, and with the class of its issuer policy, if any.
+func withCertName(r *http.Request, name, class string) *http.Request {
 	return r.WithContext(ContextWithClaims(r.Context(), domain.Claims{
 		AuthMethod: domain.AuthMTLS,
 		Subject:    domain.AuthMTLS + ":" + name,
 		Username:   name,
+		Class:      class,
 	}))
 }
 

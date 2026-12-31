@@ -197,3 +197,39 @@ func TestVerify(t *testing.T) {
 		}
 	}
 }
+
+func TestVMEndpointFollowsTheVM(t *testing.T) {
+	up := true
+	a := node(t, func() (int, string) { return http.StatusOK, oldNode })
+	b := node(t, func() (int, string) {
+		if !up {
+			return http.StatusInternalServerError, ""
+		}
+		return http.StatusOK, `[{"id":"vm_1","state":"running"}]`
+	})
+	f := follow(t, "", func(domain.EndpointReport) {}, a, b)
+	at := func(vm, want string) {
+		t.Helper()
+		u, tr, err := f.VMEndpoint(vm, "ui")
+		if err != nil || tr == nil || u.String() != want+"/v1/vms/"+vm+"/endpoints/ui/proxy" {
+			t.Errorf("%s is at %v, %v", vm, u, err)
+		}
+	}
+	if err := f.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	at("vm_1", b.URL) // it moved: the stopped copy doesn't count
+	at("vm_2", a.URL)
+	if _, _, err := f.VMEndpoint("vm_3", "ui"); err == nil {
+		t.Error("found an unknown VM")
+	}
+	up = false
+	if err := f.Sync(t.Context()); err == nil {
+		t.Fatal("the node answered")
+	}
+	at("vm_2", a.URL)
+
+	// With one node there is only one place to ask.
+	f = follow(t, "", func(domain.EndpointReport) {}, a)
+	at("vm_new", a.URL)
+}

@@ -97,6 +97,7 @@ type httpListener struct {
 	srv      *http.Server
 	ln       net.Listener
 	stopping atomic.Bool
+	previews *Previews      // nil: none
 	local    *LocalOrigins  // set on the listener of local origins
 	checks   *browserChecks // set with local
 	tls      bool           // https
@@ -145,9 +146,13 @@ type plane struct {
 	projects  domain.ProjectAccess // nil lets nobody through
 	roles     domain.RoleAccess    // nil: nobody holds any role
 	bundles   *Bundles
-	tickets   *Tickets // nil refuses ticket routes
-	grace     time.Duration
-	udpIdle   time.Duration
+	tickets   *Tickets  // nil refuses ticket routes
+	previews  *Previews // nil: there are none
+	// appPort is the port of the https listeners of ticket routes, or 0 without
+	// any and while something else may end TLS for the app domain.
+	appPort atomic.Uint32
+	grace   time.Duration
+	udpIdle time.Duration
 	// recheck is recheckInterval and now is time.Now, except in tests.
 	recheck time.Duration
 	now     func() time.Time
@@ -245,6 +250,15 @@ func (p *plane) apply(targets []target) map[string]string {
 		}
 	}
 
+	kept := map[string]bool{}
+	if l := p.tickets.local(); l != nil && p.previews != nil && !p.closing {
+		// Previews have no routes, so their listener is there without any.
+		for _, a := range l.Addresses {
+			key := "http/" + net.JoinHostPort(a, strconv.Itoa(int(l.Port)))
+			tables[key], kept[key] = tables[key], true
+		}
+	}
+
 	// Stop unused listeners first, so a listener of another kind can take
 	// the port.
 	for key, l := range p.listeners {
@@ -284,7 +298,7 @@ func (p *plane) apply(targets []target) map[string]string {
 			}
 		}
 		table = slices.DeleteFunc(table, func(r *running) bool { return failed[r.target.route.GetId()] != "" })
-		if len(table) == 0 && !strings.HasPrefix(key, challengeKind+"/") {
+		if len(table) == 0 && !strings.HasPrefix(key, challengeKind+"/") && !kept[key] {
 			l.stop()
 			p.drain(l.drain)
 			delete(p.listeners, key)
@@ -304,7 +318,27 @@ func (p *plane) apply(targets []target) map[string]string {
 		}
 	}
 	p.running = next
+	p.appPort.Store(appPort(targets))
 	return failed
+}
+
+// appPort is the port at which browsers reach the ticket routes among targets, if
+// all are https: an http one sits behind a proxy on the default port.
+func appPort(targets []target) uint32 {
+	port := uint32(0)
+	for _, t := range targets {
+		l := t.route.GetListener()
+		if !isTicket(t.route) {
+			continue
+		}
+		if l.GetProtocol() != pylonv1.RouteProtocol_ROUTE_PROTOCOL_HTTPS || l.GetPort() == 443 {
+			return 0
+		}
+		if port == 0 || l.GetPort() < port {
+			port = l.GetPort()
+		}
+	}
+	return port
 }
 
 func (p *plane) newRunning(t target) *running {
@@ -358,7 +392,7 @@ func (p *plane) listen(kind, addr string) (routeListener, error) {
 		ln.Close() //nolint:errcheck // nothing uses it yet
 		return nil, err
 	}
-	l := &httpListener{ln: ln, local: p.tickets.localAt(port)}
+	l := &httpListener{ln: ln, previews: p.previews, local: p.tickets.localAt(port)}
 	if l.local != nil {
 		l.checks = p.tickets.checks
 	}
@@ -404,6 +438,14 @@ func (p *plane) close() {
 func (l *httpListener) serve(w http.ResponseWriter, r *http.Request) {
 	if l.checks != nil && l.checks.open(strings.ToLower(r.Host)) {
 		l.checks.serve(w, r)
+		return
+	}
+	if _, host, ok := l.previews.previewAt(r.Host); ok {
+		if l.tls && (r.TLS == nil || strings.ToLower(r.TLS.ServerName) != host) {
+			http.Error(w, "this connection is for another host", http.StatusMisdirectedRequest)
+			return
+		}
+		l.previews.serveOrigin(w, r)
 		return
 	}
 	// The port counts too: it is part of the origin, and any other means that

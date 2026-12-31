@@ -176,7 +176,7 @@ func (v *certVerifier) require(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "this "+p.Class+" has no access")
 			return
 		}
-		next.ServeHTTP(w, withCertName(r, id))
+		next.ServeHTTP(w, withCertName(r, id, p.Class))
 	})
 }
 

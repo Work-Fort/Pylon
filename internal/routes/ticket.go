@@ -198,6 +198,9 @@ func (t *Tickets) checkRoute(r *pylonv1.Route) *Error {
 	if !ok || label == "" || strings.Contains(label, ".") {
 		return invalid("route.listener.match.host", "The host of a ticket route must be exactly one label under %s.", parent)
 	}
+	if previewHost(label) {
+		return invalid("route.listener.match.host", "This host is only for previews.")
+	}
 	return nil
 }
 
@@ -755,6 +758,7 @@ func withoutSessionCookie(req *http.Request) *http.Request {
 type originWriter struct {
 	http.ResponseWriter
 	policy string
+	cache  string // Cache-Control, no-store when empty
 	wrote  bool
 }
 
@@ -775,7 +779,7 @@ func (w *originWriter) WriteHeader(status int) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("Cache-Control", "no-store")
+		h.Set("Cache-Control", cmp.Or(w.cache, "no-store"))
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

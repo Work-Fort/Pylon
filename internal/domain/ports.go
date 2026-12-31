@@ -161,6 +161,7 @@ type Store interface {
 	LocalAuthStore
 	RouteStore
 	RouteTicketStore
+	PreviewStore
 	CertificateStore
 	// Seed writes the initial content once. It reports false, changing
 	// nothing, when the store was seeded before.

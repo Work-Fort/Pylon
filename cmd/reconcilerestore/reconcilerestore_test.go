@@ -180,13 +180,15 @@ func (f *fort) legacy() {
 		_, err := f.db.Exec("ALTER TABLE " + c)
 		f.must(err)
 	}
-	_, err := f.db.Exec("DROP TABLE catalog_sources")
-	f.must(err)
+	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions"} {
+		_, err := f.db.Exec("DROP TABLE " + table)
+		f.must(err)
+	}
 	forget := "DELETE FROM schema_migrations WHERE version > 1"
 	if f.sqlite {
 		forget = "DELETE FROM meta WHERE key = 'catalog_sources_seeded_at'"
 	}
-	_, err = f.db.Exec(forget)
+	_, err := f.db.Exec(forget)
 	f.must(err)
 }
 
