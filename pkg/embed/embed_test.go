@@ -30,9 +30,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Work-Fort/Pylon/internal/daemon"
@@ -68,11 +68,11 @@ func newFort(t *testing.T, name string) fort {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := jwk.FromRaw(raw)
+	key, err := jwk.Import(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for k, v := range map[string]any{jwk.KeyIDKey: "key-1", jwk.AlgorithmKey: jwa.ES256} {
+	for k, v := range map[string]any{jwk.KeyIDKey: "key-1", jwk.AlgorithmKey: jwa.ES256()} {
 		if err := key.Set(k, v); err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func (f fort) token(t *testing.T, user string, groups ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.ES256, f.key))
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.ES256(), f.key))
 	if err != nil {
 		t.Fatal(err)
 	}

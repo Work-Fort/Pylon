@@ -27,10 +27,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
@@ -316,8 +316,10 @@ func TestSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := msg.Signatures()[0].ProtectedHeaders(); h.Algorithm() != jwa.RS256 || h.KeyID() != "key-1" {
-		t.Errorf("header alg %s kid %s, want RS256 and key-1", h.Algorithm(), h.KeyID())
+	h := msg.Signatures()[0].ProtectedHeaders()
+	alg, _ := h.Algorithm()
+	if keyID, _ := h.KeyID(); alg != jwa.RS256() || keyID != "key-1" {
+		t.Errorf("header alg %s kid %s, want RS256 and key-1", alg, keyID)
 	}
 	tok, err := jwt.Parse([]byte(got.IDToken), jwt.WithKeySet(set), jwt.WithIssuer(testIssuer),
 		jwt.WithSubject("user-uuid"), jwt.WithAudience("workfort-local"), jwt.WithAudience("workfort-app"),
@@ -326,8 +328,10 @@ func TestSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ID token: %v", err)
 	}
-	if tok.IssuedAt().Unix() != f.time.Unix() || tok.Expiration().Sub(tok.IssuedAt()) != time.Hour {
-		t.Errorf("iat %v, exp %v", tok.IssuedAt(), tok.Expiration())
+	issuedAt, _ := tok.IssuedAt()
+	expiration, _ := tok.Expiration()
+	if issuedAt.Unix() != f.time.Unix() || expiration.Sub(issuedAt) != time.Hour {
+		t.Errorf("iat %v, exp %v", issuedAt, expiration)
 	}
 
 	for name, raw := range map[string]string{"ID": got.IDToken, "access": got.AccessToken} {
@@ -335,8 +339,8 @@ func TestSignIn(t *testing.T) {
 		if err != nil || claims.Subject != "user-uuid" || claims.Username != "john-doe" || claims.Issuer != testIssuer {
 			t.Errorf("Validate(%s token) = %+v, %v", name, claims, err)
 		}
-		if !claims.ExpiresAt.Equal(tok.Expiration()) {
-			t.Errorf("%s token: ExpiresAt = %v, want %v", name, claims.ExpiresAt, tok.Expiration())
+		if !claims.ExpiresAt.Equal(expiration) {
+			t.Errorf("%s token: ExpiresAt = %v, want %v", name, claims.ExpiresAt, expiration)
 		}
 		claims.AuthMethod = domain.AuthOIDC
 		if role := domain.ResolveRole(claims, []domain.PrincipalRef{f.p.Admin()}, nil, nil); role != domain.RoleSuperAdmin {
@@ -367,7 +371,7 @@ func TestValidateRejects(t *testing.T) {
 		}
 		return string(raw)
 	}
-	ours := jwt.WithKey(jwa.RS256, f.p.key)
+	ours := jwt.WithKey(jwa.RS256(), f.p.key)
 	if _, err := f.p.Validate(context.Background(), sign(build(same), ours)); err != nil {
 		t.Fatalf("baseline token: %v", err)
 	}
@@ -386,9 +390,9 @@ func TestValidateRejects(t *testing.T) {
 	for name, raw := range map[string]string{
 		"garbage":   "x.y.z",
 		"empty":     "",
-		"other key": sign(build(same), jwt.WithKey(jwa.RS256, otherRaw)),
+		"other key": sign(build(same), jwt.WithKey(jwa.RS256(), otherRaw)),
 		"unsigned":  sign(build(same), jwt.WithInsecureNoSignature()),
-		"HMAC":      sign(build(same), jwt.WithKey(jwa.HS256, pubPEM)),
+		"HMAC":      sign(build(same), jwt.WithKey(jwa.HS256(), pubPEM)),
 		"issuer":    sign(build(func(b *jwt.Builder) *jwt.Builder { return b.Issuer("http://127.0.0.1:1") }), ours),
 		"audience":  sign(build(func(b *jwt.Builder) *jwt.Builder { return b.Audience([]string{"workfort-app"}) }), ours),
 		"subject":   sign(build(func(b *jwt.Builder) *jwt.Builder { return b.Subject("other") }), ours),
@@ -686,8 +690,8 @@ func TestRefreshRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tok.Get("nonce"); ok || tok.Subject() != "user-uuid" {
-		t.Errorf("refreshed ID token: subject %q, nonce present %t", tok.Subject(), ok)
+	if subject, _ := tok.Subject(); tok.Has("nonce") || subject != "user-uuid" {
+		t.Errorf("refreshed ID token: subject %q, nonce present %t", subject, tok.Has("nonce"))
 	}
 
 	// Rotation survives a restart, and the database never holds a token.

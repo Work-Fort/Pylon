@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/oidc"
@@ -70,12 +70,12 @@ func (s *stubIdP) rotateKey(t *testing.T, kid string) {
 	if err != nil {
 		t.Fatalf("generate RSA key: %v", err)
 	}
-	priv, err := jwk.FromRaw(rawKey)
+	priv, err := jwk.Import(rawKey)
 	if err != nil {
 		t.Fatalf("create JWK: %v", err)
 	}
 	_ = priv.Set(jwk.KeyIDKey, kid)
-	_ = priv.Set(jwk.AlgorithmKey, jwa.RS256)
+	_ = priv.Set(jwk.AlgorithmKey, jwa.RS256())
 
 	set := jwk.NewSet()
 	_ = set.AddKey(priv)
@@ -118,7 +118,7 @@ func (s *stubIdP) sign(t *testing.T, sub, iss string, aud []string, exp time.Tim
 	key := s.privJWK
 	s.mu.RUnlock()
 
-	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, key))
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), key))
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)
 	}
@@ -339,8 +339,8 @@ func newPassport(t *testing.T) *passport {
 	}
 	p := &passport{keys: map[jwa.SignatureAlgorithm]jwk.Key{}}
 	set := jwk.NewSet()
-	for alg, raw := range map[jwa.SignatureAlgorithm]any{jwa.RS256: rsaKey, jwa.EdDSA: edKey} {
-		key, err := jwk.FromRaw(raw)
+	for alg, raw := range map[jwa.SignatureAlgorithm]any{jwa.RS256(): rsaKey, jwa.EdDSA(): edKey} {
+		key, err := jwk.Import(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,7 +399,7 @@ func TestValidator_DirectJWKSURLAudienceOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := time.Now().Add(time.Hour)
-	for _, alg := range []jwa.SignatureAlgorithm{jwa.RS256, jwa.EdDSA} {
+	for _, alg := range []jwa.SignatureAlgorithm{jwa.RS256(), jwa.EdDSA()} {
 		for name, tc := range map[string]struct {
 			token string
 			ok    bool
@@ -452,11 +452,11 @@ func TestValidator_DirectJWKSURLHasNoFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start from the cache: %v", err)
 	}
-	if _, err := v.Validate(t.Context(), p.sign(t, jwa.EdDSA, "u1", p.url, time.Now().Add(time.Hour), fortAudience)); err != nil {
+	if _, err := v.Validate(t.Context(), p.sign(t, jwa.EdDSA(), "u1", p.url, time.Now().Add(time.Hour), fortAudience)); err != nil {
 		t.Errorf("Validate with cached keys: %v", err)
 	}
 	// An unknown key forces a refresh, which fails.
-	if _, err := v.Validate(t.Context(), newPassport(t).sign(t, jwa.EdDSA, "u1", p.url, time.Now().Add(time.Hour), fortAudience)); !errors.Is(err, domain.ErrInvalidToken) {
+	if _, err := v.Validate(t.Context(), newPassport(t).sign(t, jwa.EdDSA(), "u1", p.url, time.Now().Add(time.Hour), fortAudience)); !errors.Is(err, domain.ErrInvalidToken) {
 		t.Errorf("unknown key: %v, want ErrInvalidToken", err)
 	}
 }

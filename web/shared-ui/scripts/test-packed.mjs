@@ -46,7 +46,7 @@ cpSync('vitest.packed.config.ts', join(host, 'vitest.config.ts'));
 
 // The declarations stand on their own, in both ways of finding modules.
 for (const [module, moduleResolution] of [['ESNext', 'bundler'], ['NodeNext', 'nodenext']]) {
-  run('pnpm', ['exec', 'tsc', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
+  run('pnpm', ['exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
     '--module', module, '--moduleResolution', moduleResolution, 'test/builds/host.ts']);
 }
 run('pnpm', ['exec', 'vitest', 'run']);

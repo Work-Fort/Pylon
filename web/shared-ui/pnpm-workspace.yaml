@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@workfort/proto@0.203.0'

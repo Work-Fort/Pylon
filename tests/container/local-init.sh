@@ -9,7 +9,7 @@
 set -euo pipefail
 
 image=${1:?usage: $0 <pylon-image>}
-helper=alpine:3.21
+helper=alpine:3.25
 curl=curlimages/curl:8.10.1
 prefix=pylon-local-init-test-$$
 db=/data/pylon.db

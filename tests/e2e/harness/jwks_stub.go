@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 )
 
 const defaultClientID = "test-scope-client"
@@ -33,12 +33,12 @@ func StartOIDCStub() *OIDCStub {
 		panic(fmt.Sprintf("oidc_stub: generate RSA key: %v", err))
 	}
 
-	privJWK, err := jwk.FromRaw(rawKey)
+	privJWK, err := jwk.Import(rawKey)
 	if err != nil {
 		panic(fmt.Sprintf("oidc_stub: create JWK from private key: %v", err))
 	}
 	_ = privJWK.Set(jwk.KeyIDKey, "test-key-1")
-	_ = privJWK.Set(jwk.AlgorithmKey, jwa.RS256)
+	_ = privJWK.Set(jwk.AlgorithmKey, jwa.RS256())
 
 	privSet := jwk.NewSet()
 	_ = privSet.AddKey(privJWK)
@@ -123,7 +123,7 @@ func (s *OIDCStub) signJWT(sub, iss string, aud []string, username, displayName 
 		panic(fmt.Sprintf("oidc_stub: build JWT: %v", err))
 	}
 
-	signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, s.privJWK))
+	signedBytes, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), s.privJWK))
 	if err != nil {
 		panic(fmt.Sprintf("oidc_stub: sign JWT: %v", err))
 	}

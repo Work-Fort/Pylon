@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # The shared UI bundle is the same for every platform.
-FROM --platform=$BUILDPLATFORM node:22-slim AS shared-ui
+FROM --platform=$BUILDPLATFORM node:24-slim AS shared-ui
 
 WORKDIR /src
-RUN npm install --global pnpm@10.34.10
-COPY web/shared-ui/package.json web/shared-ui/pnpm-lock.yaml ./
+RUN npm install --global pnpm@12.31.0
+COPY web/shared-ui/package.json web/shared-ui/pnpm-lock.yaml web/shared-ui/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/shared-ui ./
 RUN pnpm run build:remote
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags "-s -w -X github.com/Work-Fort/Pylon/cmd.Version=${VERSION}" \
     -o /out/pylon .
 
-FROM alpine:3.21
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 10001 -S pylon \

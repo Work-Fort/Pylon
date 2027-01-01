@@ -31,7 +31,7 @@ jobs:
       changelog: ${{ steps.tag_version.outputs.changelog }}
       should_release: ${{ steps.check_tag.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -75,15 +75,15 @@ jobs:
     needs: tag
     if: needs.tag.outputs.should_release == 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
 
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
 
       - name: Build release binary
         env:
@@ -99,7 +99,7 @@ jobs:
           sha256sum pylon-linux-amd64.xz > SHA256SUMS
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pylon-linux-amd64-${{ needs.tag.outputs.new_tag }}
           path: |
@@ -113,13 +113,13 @@ jobs:
     needs: tag
     if: needs.tag.outputs.should_release == 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
 
       - name: Verify arm64 cross-compiled binary architecture
         env:
@@ -132,7 +132,7 @@ jobs:
           file /tmp/pylon-arm64 | grep -q "ARM aarch64"
           rm -f /tmp/pylon-arm64
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4
 
@@ -167,11 +167,11 @@ jobs:
       # (Work-Fort / Pylon / release.yml), so keep the file name.
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
 
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
         with:
           # Tools of a job that publishes never come from a saved cache.
           cache: false
@@ -202,7 +202,7 @@ jobs:
     if: needs.tag.outputs.should_release == 'true'
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: pylon-linux-amd64-${{ needs.tag.outputs.new_tag }}
           path: release-artifacts
@@ -239,7 +239,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.tag.outputs.new_tag }}
           name: Release ${{ needs.tag.outputs.new_tag }}

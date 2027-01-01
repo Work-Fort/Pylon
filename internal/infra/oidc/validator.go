@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/log"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jws"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
@@ -169,13 +169,13 @@ func (v *Validator) Validate(ctx context.Context, rawToken string) (domain.Claim
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
 
-	if tok.Issuer() != v.issuerURL {
+	if issuer, _ := tok.Issuer(); issuer != v.issuerURL {
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
-	if tok.Subject() == "" {
+	if subject, _ := tok.Subject(); subject == "" {
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
-	if !v.hasAllowedAudience(tok.Audience()) {
+	if audience, _ := tok.Audience(); !v.hasAllowedAudience(audience) {
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
 
@@ -221,21 +221,24 @@ func (v *Validator) hasAllowedAudience(auds []string) bool {
 }
 
 func extractClaims(tok jwt.Token) domain.Claims {
+	subject, _ := tok.Subject()
+	issuer, _ := tok.Issuer()
+	expiresAt, _ := tok.Expiration()
 	username := stringClaim(tok, "preferred_username")
 	if username == "" {
 		username = stringClaim(tok, "username")
 	}
 	if username == "" {
-		username = tok.Subject()
+		username = subject
 	}
 
 	return domain.Claims{
-		Subject:   tok.Subject(),
-		Issuer:    tok.Issuer(),
+		Subject:   subject,
+		Issuer:    issuer,
 		Username:  username,
 		Groups:    stringSliceClaim(tok, "groups"),
 		Machine:   isMachine(tok),
-		ExpiresAt: tok.Expiration(),
+		ExpiresAt: expiresAt,
 	}
 }
 
@@ -243,9 +246,11 @@ func extractClaims(tok jwt.Token) domain.Claims {
 // credentials grant there is no user, so the subject names the client itself
 // (RFC 9068, section 2.2), with the prefix "client-" at some providers.
 func isMachine(tok jwt.Token) bool {
-	clients := append([]string{stringClaim(tok, "azp"), stringClaim(tok, "client_id")}, tok.Audience()...)
+	subject, _ := tok.Subject()
+	audience, _ := tok.Audience()
+	clients := append([]string{stringClaim(tok, "azp"), stringClaim(tok, "client_id")}, audience...)
 	for _, client := range clients {
-		if client != "" && (tok.Subject() == client || tok.Subject() == "client-"+client) {
+		if client != "" && (subject == client || subject == "client-"+client) {
 			return true
 		}
 	}
@@ -253,8 +258,8 @@ func isMachine(tok jwt.Token) bool {
 }
 
 func stringClaim(tok jwt.Token, name string) string {
-	val, ok := tok.Get(name)
-	if !ok {
+	var val any
+	if err := tok.Get(name, &val); err != nil {
 		return ""
 	}
 	s, _ := val.(string)
@@ -262,8 +267,8 @@ func stringClaim(tok jwt.Token, name string) string {
 }
 
 func stringSliceClaim(tok jwt.Token, name string) []string {
-	val, ok := tok.Get(name)
-	if !ok {
+	var val any
+	if err := tok.Get(name, &val); err != nil {
 		return nil
 	}
 	switch raw := val.(type) {
@@ -317,7 +322,7 @@ func (v *Validator) refresh(ctx context.Context) error {
 		return fmt.Errorf("fetch JWKS: %w", err)
 	}
 
-	set, err := jwk.Parse(jwksBytes)
+	set, err := parseJWKS(jwksBytes)
 	if err != nil {
 		return fmt.Errorf("parse JWKS: %w", err)
 	}
@@ -388,7 +393,7 @@ func (v *Validator) loadFromCache() error {
 	if err != nil {
 		return err
 	}
-	set, err := jwk.Parse(raw)
+	set, err := parseJWKS(raw)
 	if err != nil {
 		return fmt.Errorf("parse cached JWKS: %w", err)
 	}
@@ -396,6 +401,21 @@ func (v *Validator) loadFromCache() error {
 	v.keySet = set
 	v.mu.Unlock()
 	return nil
+}
+
+// parseJWKS skips keys of kinds unknown here, as RFC 7517, section 5 advises, so
+// that one of them doesn't make the issuer's other keys unusable. It fails if no
+// key is left.
+func parseJWKS(raw []byte) (jwk.Set, error) {
+	set, err := jwk.Parse(raw)
+	if err == nil {
+		return set, nil
+	}
+	known, ignoreErr := jwk.Parse(raw, jwk.WithIgnoreParseError(true))
+	if ignoreErr != nil || known.Len() == 0 {
+		return nil, err
+	}
+	return known, nil
 }
 
 func writeFileAtomic(path string, data []byte) error {
