@@ -12,8 +12,12 @@ It holds what `mise run lint`, `mise run test` and `mise run e2e` need:
 
 It has no source code, Go modules, npm packages or secrets. The job brings a checkout, Go downloads the modules from the
 Go module proxy, and `mise run e2e` first builds the shared UI with packages from the npm registry; nothing else needs a
-network. The checks don't need root. There are no browsers, so `mise run e2e` skips the
-[browser check](browser-check.md). `tests/container/local-init.sh` needs Docker and runs only in GitHub CI.
+network. To run the checks without one, first run `go mod download` (also in `tests/e2e`) and, in `web/shared-ui`,
+`pnpm install --frozen-lockfile`. That install also checks the lockfile against pnpm's supply-chain policies; the build
+skips it only while `node_modules` is up to date.
+
+The checks don't need root. There are no browsers, so `mise run e2e` skips the [browser check](browser-check.md).
+`tests/container/local-init.sh` needs Docker and runs only in GitHub CI.
 
 The store tests on PostgreSQL need a server, so `mise run test` skips them. To run them, set `PYLON_TEST_DATABASE_URL` to
 the URL of a server where the user may create databases, and use `mise run test-postgres`, as GitHub CI does. Each test

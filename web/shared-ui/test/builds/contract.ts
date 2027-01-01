@@ -75,7 +75,8 @@ export function accessContract(load: () => Promise<AccessModule>): void {
       await says('Set in Archive');
       expect(customElements.get('void-button')).toBeTruthy();
       expect(el.querySelector('void-button')).toBeInstanceOf(customElements.get('void-button')!);
-      expect(document.head.textContent).toContain('.access-editor');
+      const adopted = [...document.adoptedStyleSheets ?? []].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText));
+      expect([document.head.textContent, ...adopted].join('\n')).toContain('.access-editor');
       expect(busy).toEqual([]);
     });
     it('says when the service has nothing to show', async () => {

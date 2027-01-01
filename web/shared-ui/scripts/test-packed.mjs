@@ -35,6 +35,7 @@ writeFileSync(join(host, 'package.json'), JSON.stringify({
 }, null, 2));
 // Not a part of the workspace around it.
 writeFileSync(join(host, 'pnpm-workspace.yaml'), 'packages: ["."]\nstrictPeerDependencies: true\n');
+// Resolves the package as a host would, so it needs the registry, or pnpm's cache from an earlier run.
 run('pnpm', ['install', '--prefer-offline', '--no-frozen-lockfile']);
 
 mkdirSync(join(host, 'test/builds'), { recursive: true });
@@ -46,7 +47,7 @@ cpSync('vitest.packed.config.ts', join(host, 'vitest.config.ts'));
 
 // The declarations stand on their own, in both ways of finding modules.
 for (const [module, moduleResolution] of [['ESNext', 'bundler'], ['NodeNext', 'nodenext']]) {
-  run('pnpm', ['exec', 'tsc', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
+  run('pnpm', ['exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
     '--module', module, '--moduleResolution', moduleResolution, 'test/builds/host.ts']);
 }
 run('pnpm', ['exec', 'vitest', 'run']);

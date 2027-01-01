@@ -6,5 +6,9 @@
 #MISE outputs=["dist/remote/manifest.json", "dist/remote/build/remoteEntry.js"]
 set -euo pipefail
 
-pnpm install --frozen-lockfile --prefer-offline
+# An install checks the whole lockfile against the registry, so it needs a network
+# even if nothing is missing. Skip it if pnpm finds node_modules up to date.
+if ! pnpm --config.verify-deps-before-run=error exec true >/dev/null 2>&1; then
+  pnpm install --frozen-lockfile --prefer-offline
+fi
 pnpm run build:remote

@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	pylonDaemon "github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -43,11 +43,11 @@ func newOIDCKeys(t *testing.T) oidcKeys {
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := jwk.FromRaw(raw)
+	priv, err := jwk.Import(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, value := range map[string]any{jwk.KeyIDKey: "key-1", jwk.AlgorithmKey: jwa.RS256} {
+	for name, value := range map[string]any{jwk.KeyIDKey: "key-1", jwk.AlgorithmKey: jwa.RS256()} {
 		if err := priv.Set(name, value); err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func (k oidcKeys) token(t *testing.T, issuer, audience, subject string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, k.priv))
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), k.priv))
 	if err != nil {
 		t.Fatal(err)
 	}

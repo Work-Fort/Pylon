@@ -16,7 +16,7 @@ import (
 
 	"github.com/charmbracelet/log"
 	"github.com/google/uuid"
-	"github.com/lestrrat-go/jwx/v2/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwk"
 
 	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
@@ -129,7 +129,7 @@ func newSigningKey() (keyID, keyPEM string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	pub, err := jwk.FromRaw(&key.PublicKey)
+	pub, err := jwk.Import(&key.PublicKey)
 	if err != nil {
 		return "", "", err
 	}

@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v2/jwa"
-	"github.com/lestrrat-go/jwx/v2/jwk"
-	"github.com/lestrrat-go/jwx/v2/jwt"
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
@@ -136,11 +136,11 @@ func (p *Provider) loadKey() error {
 	if !ok || raw.N.BitLen() < 2048 {
 		return errors.New("not an RSA key of at least 2048 bits")
 	}
-	if p.key, err = jwk.FromRaw(raw); err != nil {
+	if p.key, err = jwk.Import(raw); err != nil {
 		return err
 	}
 	for name, value := range map[string]any{
-		jwk.KeyIDKey: p.auth.KeyID, jwk.AlgorithmKey: jwa.RS256, jwk.KeyUsageKey: jwk.ForSignature,
+		jwk.KeyIDKey: p.auth.KeyID, jwk.AlgorithmKey: jwa.RS256(), jwk.KeyUsageKey: jwk.ForSignature,
 	} {
 		if err := p.key.Set(name, value); err != nil {
 			return err
@@ -180,7 +180,7 @@ func (p *Provider) Admin() domain.PrincipalRef {
 // Validate checks a token this provider issued, without any request.
 func (p *Provider) Validate(_ context.Context, rawToken string) (domain.Claims, error) {
 	tok, err := jwt.Parse([]byte(rawToken),
-		jwt.WithKey(jwa.RS256, p.public),
+		jwt.WithKey(jwa.RS256(), p.public),
 		jwt.WithClock(jwt.ClockFunc(p.now)),
 		jwt.WithRequiredClaim(jwt.ExpirationKey),
 		jwt.WithIssuer(p.auth.Issuer),
@@ -190,7 +190,10 @@ func (p *Provider) Validate(_ context.Context, rawToken string) (domain.Claims, 
 	if err != nil {
 		return domain.Claims{}, domain.ErrInvalidToken
 	}
-	return domain.Claims{Subject: tok.Subject(), Issuer: tok.Issuer(), Username: p.auth.User.Username, ExpiresAt: tok.Expiration()}, nil
+	subject, _ := tok.Subject()
+	issuer, _ := tok.Issuer()
+	expiresAt, _ := tok.Expiration()
+	return domain.Claims{Subject: subject, Issuer: issuer, Username: p.auth.User.Username, ExpiresAt: expiresAt}, nil
 }
 
 // sign issues a token for the local user. The audience names the services,
@@ -213,6 +216,6 @@ func (p *Provider) sign(nonce string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256, p.key))
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), p.key))
 	return string(signed), err
 }
