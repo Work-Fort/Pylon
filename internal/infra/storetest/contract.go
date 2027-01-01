@@ -31,6 +31,7 @@ func Run(t *testing.T, newDB New) {
 		{"SuperAdminGuard", testSuperAdminGuard},
 		{"SuperAdminBoundary", testSuperAdminBoundary},
 		{"ThemeRoundTrip", testThemeRoundTrip},
+		{"CertificateRenewal", testCertificateRenewal},
 		{"ServiceCommandsPathRoundTrip", testServiceCommandsPathRoundTrip},
 		{"Ping", testPing},
 		{"SettingsBeforeSeed", testSettingsBeforeSeed},

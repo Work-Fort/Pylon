@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
+description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), how to renew the CA certificates (/api/admin/certificate-renewal), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
 ---
 
 # Pylon Management API
@@ -13,7 +13,7 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | Role | Can |
 |---|---|
 | none | Read `GET /api/services`, `GET /api/theme` and `GET /api/catalog-sources`. |
-| `operator` | Manage everything: services, all settings, the theme, ceremony origins, catalog sources, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
+| `operator` | Manage everything: services, all settings, the theme, ceremony origins, catalog sources, the certificate renewal descriptor, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
 | `super_admin` | The same, and grant and revoke `super_admin`, also by changing the members of a group that has it. Nothing else needs this role. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
@@ -471,4 +471,63 @@ pylon catalog-sources get workfort-official
 pylon catalog-sources create --name "Our apps" --url https://apps.example.com/catalog.json
 pylon catalog-sources update cat_4c1d --name "Team apps"
 pylon catalog-sources delete cat_4c1d
+```
+
+## 10. Certificate renewal descriptor (`operator`; read in `GET /api/services`: any authenticated caller)
+
+Tells clients such as Scope how to renew the fort's CA certificates with a hardware key: where, which keys may sign, and
+which certificates are installed now (`common.v1` certificate_renewal_descriptor.proto). Everyone signed in gets it as
+`certificate_renewal` in `GET /api/services`, so put only public data in it: no private key, PIN or token. Pylon only
+stores it. **Set it again after each renewal**, with the new `current_cert_der`.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `GET /api/admin/certificate-renewal` | | `200` descriptor, or `404` when unset |
+| `PUT /api/admin/certificate-renewal` | the whole descriptor | `200` descriptor as stored; `400` changes nothing |
+| `DELETE /api/admin/certificate-renewal` | | `204`, or `404` when unset |
+
+```json
+{
+  "fort": "example",
+  "api": "https://issuer.example.com",
+  "issuer": "fort-ca",
+  "identity_issuer": "https://id.example.com",
+  "client_id": "certificate-renewal",
+  "redirect_uri": "http://127.0.0.1:8765/callback",
+  "audience": "certificate-issuer",
+  "scopes": ["certificates.renew"],
+  "signing_keys": [
+    {"key_id": "primary", "label": "YubiKey 1", "serial": 12345678, "slot": "83", "issuer_cert_der": "<base64 of the DER>"}
+  ],
+  "profiles": [
+    {"name": "online", "current_cert_der": "<base64 of the DER>", "max_validity_secs": "7776000"}
+  ]
+}
+```
+
+All fields but `max_validity_secs` are required. Pylon trims text, and refuses with `400`:
+
+- `api` or `identity_issuer` that isn't an absolute `http` or `https` URL, or has credentials in it.
+- `redirect_uri` that isn't `http` on `127.0.0.1`, `[::1]` or `localhost`. Prefer `127.0.0.1` or `localhost`: the contract
+  lets clients refuse anything else.
+- `audience` equal to `client_id`, and the scopes `openid` and `offline_access`.
+- a `key_id` or profile `name` that is used twice, a `serial` of 0, or a `slot` other than `9a`, `9c`, `9d`, `9e` and `82` to `95`.
+- `issuer_cert_der` that isn't one X.509 certificate in DER (not PEM), and `current_cert_der` that isn't one of a CA.
+- `max_validity_secs` below 1.
+
+Pylon doesn't check the chains or expiry of the certificates. Clients do, against the root CA that they already trust.
+
+The same with the CLI. Sign in as in section 3. `get` and `set` print the descriptor, with `--json` as the API sent it.
+`get` and `delete` fail when none is set.
+
+```sh
+pylon certificate-renewal get
+pylon certificate-renewal set --file renewal.json      # or - for standard input
+pylon certificate-renewal delete
+
+# After a renewal of the profile "online":
+pylon certificate-renewal get --json |
+  jq --arg der "$(openssl x509 -in online.pem -outform DER | base64 -w0)" \
+    '(.profiles[] | select(.name == "online")).current_cert_der = $der' |
+  pylon certificate-renewal set --file -
 ```

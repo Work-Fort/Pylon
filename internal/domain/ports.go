@@ -47,6 +47,17 @@ type ThemeStore interface {
 	DeleteTheme(ctx context.Context) error
 }
 
+// CertificateRenewalStore persists how to renew the CA certificates of the fort:
+// a common.v1 CertificateRenewalDescriptor, as ProtoJSON.
+type CertificateRenewalStore interface {
+	// GetCertificateRenewal returns ErrNotFound when no descriptor is set.
+	GetCertificateRenewal(ctx context.Context) ([]byte, error)
+	// PutCertificateRenewal creates or replaces the descriptor.
+	PutCertificateRenewal(ctx context.Context, descriptor []byte) error
+	// DeleteCertificateRenewal returns ErrNotFound when no descriptor is set.
+	DeleteCertificateRenewal(ctx context.Context) error
+}
+
 // PolicyStore persists policy grants and group memberships.
 type PolicyStore interface {
 	ListGrants(ctx context.Context) ([]Grant, error)
@@ -156,6 +167,7 @@ type Store interface {
 	ServiceStore
 	SettingsStore
 	ThemeStore
+	CertificateRenewalStore
 	UpdateNoticeStore
 	TelemetryStore
 	PolicyStore

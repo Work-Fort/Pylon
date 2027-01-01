@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -158,6 +159,35 @@ func (c *Client) SetTheme(ctx context.Context, theme json.RawMessage) (json.RawM
 // DeleteTheme clears the fort-wide theme. Clearing an unset theme succeeds.
 func (c *Client) DeleteTheme(ctx context.Context) error {
 	return c.do(ctx, http.MethodDelete, "/api/admin/theme", nil, nil)
+}
+
+const certificateRenewalPath = "/api/admin/certificate-renewal"
+
+// GetCertificateRenewal returns how to renew the fort's CA certificates, or
+// ErrNotFound when it isn't configured.
+func (c *Client) GetCertificateRenewal(ctx context.Context) (*commonv1.CertificateRenewalDescriptor, error) {
+	return c.certificateRenewal(ctx, http.MethodGet, nil)
+}
+
+// PutCertificateRenewal creates or replaces the whole descriptor and returns what
+// is stored. Every caller signed in to the fort can read it. An invalid one is
+// ErrInvalid and changes nothing.
+func (c *Client) PutCertificateRenewal(ctx context.Context, descriptor *commonv1.CertificateRenewalDescriptor) (*commonv1.CertificateRenewalDescriptor, error) {
+	return c.certificateRenewal(ctx, http.MethodPut, descriptor)
+}
+
+func (c *Client) certificateRenewal(ctx context.Context, method string, in proto.Message) (*commonv1.CertificateRenewalDescriptor, error) {
+	out := new(commonv1.CertificateRenewalDescriptor)
+	if err := c.doProto(ctx, method, certificateRenewalPath, in, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteCertificateRenewal removes the descriptor. It returns ErrNotFound when
+// there is none.
+func (c *Client) DeleteCertificateRenewal(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, certificateRenewalPath, nil, nil)
 }
 
 // PolicyGrants lists role grants and the permanent super admins.

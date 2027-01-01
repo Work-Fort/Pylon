@@ -180,7 +180,7 @@ func (f *fort) legacy() {
 		_, err := f.db.Exec("ALTER TABLE " + c)
 		f.must(err)
 	}
-	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions"} {
+	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions", "certificate_renewal"} {
 		_, err := f.db.Exec("DROP TABLE " + table)
 		f.must(err)
 	}

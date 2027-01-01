@@ -41,6 +41,7 @@ func (a *Admin) register(mux *http.ServeMux) {
 
 	a.registerCeremonyOrigins(mux)
 	a.registerCatalogSources(mux)
+	a.registerCertificateRenewal(mux)
 
 	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))
 	mux.HandleFunc("GET /api/admin/theme", operator(a.getTheme))

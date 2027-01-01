@@ -116,6 +116,20 @@ func ReadFile(stdin io.Reader, name string) ([]byte, error) {
 	return raw, nil
 }
 
+// ReadJSON is ReadFile for JSON, which it returns without its insignificant space,
+// so that what PrintDocument printed is no larger than what the daemon sent.
+func ReadJSON(stdin io.Reader, name string) ([]byte, error) {
+	raw, err := ReadFile(stdin, name)
+	if err != nil {
+		return nil, err
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		return nil, fmt.Errorf("not valid JSON: %w", err)
+	}
+	return compact.Bytes(), nil
+}
+
 // Call sends one request to the management API, decodes the answer into out and
 // returns it as it was sent. in is nil for a request without a body, and out
 // for an answer without one. path is escaped, and may have a query.

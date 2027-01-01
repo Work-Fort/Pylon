@@ -107,6 +107,9 @@ var operatorRoutes = []struct{ method, path string }{
 	{"GET", "/api/admin/theme"},
 	{"PUT", "/api/admin/theme"},
 	{"DELETE", "/api/admin/theme"},
+	{"GET", "/api/admin/certificate-renewal"},
+	{"PUT", "/api/admin/certificate-renewal"},
+	{"DELETE", "/api/admin/certificate-renewal"},
 }
 
 var policyRoutes = []struct{ method, path string }{
