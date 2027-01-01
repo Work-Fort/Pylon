@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, and the oidc_audience and oidc_jwks_url for checking tokens).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, certificate_renewal for renewing the CA certificates, and the oidc_audience and oidc_jwks_url for checking tokens).
 ---
 
 # Pylon Service Discovery
@@ -57,7 +57,7 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "certificate_renewal": CertificateRenewalDescriptor, "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
 registration order, served from cache (no probe per request). `preview_origin_pattern` is the CSP `frame-src` source for the
 origins of Live Design previews, from Pylon's own settings; it is omitted when there are none, and `GET /api/discovery`
 doesn't have it.
@@ -155,6 +155,25 @@ are none. Pylon reads them from its database at every request, never from a serv
 
 Keep `id` and `revision` with whatever you bind to a ceremony origin. If the origin is gone or has another revision at the
 time of use, refuse.
+
+### CertificateRenewalDescriptor
+
+How to renew the fort's CA certificates with a hardware key, for every caller. `certificate_renewal` is omitted when no
+operator has set it. Pylon reads it from its database at every request, never from a service's health answer, and
+`GET /api/discovery` doesn't have it. Operators set it (`pylon skills show pylon-admin`, section 10).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `fort` | string | Name of the fort. |
+| `api` | string | Base URL of the issuer's API. Never follow a redirect with the token. |
+| `issuer` | string | Name of the certificate issuer. |
+| `identity_issuer`, `client_id`, `redirect_uri`, `audience`, `scopes` | string, `scopes` string[] | How to get the token for the renewal. `redirect_uri` is on loopback. |
+| `signing_keys` | object[] | Hardware keys that may sign: `key_id`, `label`, `serial` (a number), `slot` (PIV, in hex) and `issuer_cert_der`. |
+| `profiles` | object[] | CAs that can be renewed: `name`, `current_cert_der` and optionally `max_validity_secs` (an integer in a string). |
+
+The `_der` fields are base64 of an X.509 certificate in DER. The descriptor is no trust anchor: check `fort` and
+`identity_issuer` against the selected fort, and every certificate against the root CA you already trust, before you ask for
+a token or a PIN. The full rules are in `workfort/common/v1/certificate_renewal_descriptor.proto`.
 
 ## 3. Typical client flow
 

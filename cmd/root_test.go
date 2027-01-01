@@ -59,6 +59,7 @@ func TestCommandsAreRegistered(t *testing.T) {
 	for _, path := range []string{"daemon", "local-init", "local-secret", "local-secret reset", "reconcile-restore", "skills",
 		"services list", "policy grants list", "policy groups list", "settings get",
 		"theme get", "theme set", "theme delete",
+		"certificate-renewal get", "certificate-renewal set", "certificate-renewal delete",
 		"telemetry get", "telemetry enable", "telemetry disable",
 		"update-notices get", "update-notices enable", "update-notices disable",
 		"ceremony-origins list", "ceremony-origins get", "ceremony-origins create", "ceremony-origins update", "ceremony-origins delete",
@@ -130,6 +131,9 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 		"theme get":                   {"", ""},
 		"theme set":                   {"", "not set"},
 		"theme delete":                {"", ""},
+		"certificate-renewal get":     {"", ""},
+		"certificate-renewal set":     {"", "not set"},
+		"certificate-renewal delete":  {"", ""},
 		"telemetry get":               {"", ""},
 		"telemetry enable":            {"", ""},
 		"telemetry disable":           {"", ""},
@@ -181,7 +185,7 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 			t.Errorf("%s isn't tested here", name)
 		}
 	}
-	for _, name := range []string{"services", "policy", "settings", "theme", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "catalog-sources", "route-certs"} {
+	for _, name := range []string{"services", "policy", "settings", "theme", "certificate-renewal", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "catalog-sources", "route-certs"} {
 		cmd, _, err := rootCmd.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)

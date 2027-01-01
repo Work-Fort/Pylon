@@ -5,10 +5,7 @@
 package theme
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/spf13/cobra"
@@ -55,7 +52,7 @@ func (c *command) get() *cobra.Command {
 				return err
 			}
 			if len(raw) > 0 {
-				return c.print(cmd.OutOrStdout(), raw)
+				return apiclient.PrintDocument(cmd.OutOrStdout(), raw, c.json)
 			}
 			if c.json {
 				return nil
@@ -76,7 +73,7 @@ func (c *command) set() *cobra.Command {
   pylon theme get --json | jq '.accent = "teal"' | pylon theme set --file -`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			body, err := read(cmd.InOrStdin(), file)
+			body, err := apiclient.ReadJSON(cmd.InOrStdin(), file)
 			if err != nil {
 				return fmt.Errorf("--file: %w", err)
 			}
@@ -84,7 +81,7 @@ func (c *command) set() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.print(cmd.OutOrStdout(), raw)
+			return apiclient.PrintDocument(cmd.OutOrStdout(), raw, c.json)
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", "File with the JSON object; - is standard input")
@@ -92,20 +89,6 @@ func (c *command) set() *cobra.Command {
 		panic(err) // the flag doesn't exist
 	}
 	return cmd
-}
-
-// read returns the JSON in the named file without its insignificant space, so
-// that a theme that get printed fits again.
-func read(stdin io.Reader, name string) ([]byte, error) {
-	raw, err := apiclient.ReadFile(stdin, name)
-	if err != nil {
-		return nil, err
-	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, raw); err != nil {
-		return nil, fmt.Errorf("not valid JSON: %w", err)
-	}
-	return compact.Bytes(), nil
 }
 
 func (c *command) delete() *cobra.Command {
@@ -120,15 +103,4 @@ func (c *command) delete() *cobra.Command {
 			return apiclient.PrintFields(cmd.OutOrStdout(), "deleted", Name)
 		},
 	}
-}
-
-func (c *command) print(w io.Writer, raw []byte) error {
-	if c.json {
-		return apiclient.PrintJSON(w, raw)
-	}
-	var indented bytes.Buffer
-	if err := json.Indent(&indented, raw, "", "  "); err != nil {
-		return fmt.Errorf("decode response: %w", err)
-	}
-	return apiclient.PrintJSON(w, indented.Bytes())
 }

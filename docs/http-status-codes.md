@@ -171,6 +171,12 @@ of the endpoint itself is never listed. `name` is the ID of the route and
 service gives itself is in `label`. `route_id` is present only when the caller
 can launch the service now with `POST /api/apps/launch`.
 
+`certificate_renewal`, next to `services`, says how to renew the fort's CA
+certificates. Every authenticated caller gets it, on both listeners, while an
+operator has set it with `PUT /api/admin/certificate-renewal`. Pylon ignores what
+services say about it in their health answers, and `GET /api/discovery` doesn't
+have it.
+
 ## Shared UI: Pylon → Scope
 
 Pylon's binary contains one bundle of shared WorkFort UI, built from
@@ -1094,7 +1100,7 @@ HTTPS route `409` with the `RouteError` code `listener_conflict`.
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
 (`service_admin.proto`, `settings.proto`, `update_notices.proto`, `telemetry.proto`,
-`policy_admin.proto`, `endpoint_admin.proto`, `catalog_source.proto`), except the theme, which Pylon stores as it is. An answer
+`policy_admin.proto`, `endpoint_admin.proto`, `catalog_source.proto`) or, for the certificate renewal descriptor, a `workfort.common.v1` type (`certificate_renewal_descriptor.proto`), except the theme, which Pylon stores as it is. An answer
 leaves out empty fields: a missing string is `""`, a missing boolean `false`, a
 missing number `0` and a missing list `[]`. Only the probe result writes them. A
 request with a key that Pylon doesn't know is refused with `400`.
@@ -1123,6 +1129,9 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/catalog-sources/{id}` | 200 source |
 | `PATCH /api/admin/catalog-sources/{id}` | 200 source after the change; an absent field is unchanged; 400 and 409 change nothing |
 | `DELETE /api/admin/catalog-sources/{id}` | 204 |
+| `GET /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor`; 404 when none is set |
+| `PUT /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor` as stored (replaces all of it); 400 changes nothing |
+| `DELETE /api/admin/certificate-renewal` | 204; 404 when none is set |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
 | `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`); 403 for an operator if `role` is `super_admin` |
 | `DELETE /api/admin/policy/grants/{id}` | 204; 403 for an operator if its role is `super_admin` |

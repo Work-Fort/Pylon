@@ -2,6 +2,8 @@
 package apiclient
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -16,6 +18,19 @@ import (
 func PrintJSON(w io.Writer, raw []byte) error {
 	_, err := fmt.Fprintf(w, "%s\n", raw)
 	return err
+}
+
+// PrintDocument prints an answer that is a JSON document: as the daemon sent it if
+// asSent is set, else indented.
+func PrintDocument(w io.Writer, raw []byte, asSent bool) error {
+	if asSent {
+		return PrintJSON(w, raw)
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, raw, "", "  "); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return PrintJSON(w, indented.Bytes())
 }
 
 // PrintFields prints key=value lines. fields holds a key and a value in turn.

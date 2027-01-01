@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
+	"github.com/Work-Fort/Pylon/internal/renewaltest"
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
 
@@ -47,7 +48,7 @@ func TestDatabase_RestartKeepsState(t *testing.T) {
 			t.Setenv("PYLON_SERVICES", manifestService(t, "seeded"))
 			args = append(args, "--bootstrap-admin", "root", "--log-stderr", "--log-level", "debug")
 			hc := http.DefaultClient
-			paths := []string{"/api/admin/services", "/api/admin/settings", "/api/admin/policy/grants", "/v1/network-policies"}
+			paths := []string{"/api/admin/services", "/api/admin/settings", "/api/admin/policy/grants", "/v1/network-policies", "/api/admin/certificate-renewal"}
 			var before []string
 
 			for start := range 3 {
@@ -61,6 +62,7 @@ func TestDatabase_RestartKeepsState(t *testing.T) {
 					call(t, hc, token, "DELETE", base+"/api/admin/services/a%00b", "", http.StatusNotFound)
 					call(t, hc, token, "PATCH", base+"/api/admin/settings", `{"fort_name":"kept","public_url":"https://fort.example.com"}`, http.StatusOK)
 					call(t, hc, token, "POST", base+"/api/admin/policy/grants", `{"principal_type":"user","principal":"alice","role":"operator"}`, http.StatusCreated)
+					call(t, hc, token, "PUT", base+"/api/admin/certificate-renewal", renewaltest.JSON(t, renewaltest.Descriptor(t)), http.StatusOK)
 				}
 				if health := string(call(t, hc, "", "GET", base+"/v1/health", "", http.StatusOK)); !strings.Contains(health, `"name":"database","severity":"ok"`) {
 					t.Errorf("health = %s", health)

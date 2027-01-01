@@ -3,6 +3,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -39,7 +40,8 @@ func HandleServices(reg *Registry) http.HandlerFunc {
 // handleServices also lists the hosted services of the projects the caller can
 // access: those projects allows, and all of them for operators. Only people whom
 // projects allows get the route_id, because only they can launch the service.
-// The ceremony origins come from the store at every request, for every caller.
+// The ceremony origins and the certificate renewal descriptor come from the store
+// at every request, for every caller.
 // So does the pattern of the origins of previews, from Pylon's own settings.
 // The OIDC audience and JWKS URL come from Pylon's own configuration and token
 // validator. In cfg only Registry is required; previews is optional.
@@ -83,6 +85,13 @@ func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFun
 			}
 			if len(origins) > 0 {
 				body["ceremony_origins"] = origins
+			}
+			renewal, err := admin.store.GetCertificateRenewal(r.Context())
+			if err == nil {
+				body["certificate_renewal"] = json.RawMessage(renewal)
+			} else if !errors.Is(err, domain.ErrNotFound) {
+				writeStoreError(w, err)
+				return
 			}
 		}
 		if pattern := previews.OriginPattern(); pattern != "" {

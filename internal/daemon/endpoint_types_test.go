@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	combinev1 "github.com/Work-Fort/Proto/gen/go/workfort/combine/v1"
+	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
 	pylonv1 "github.com/Work-Fort/Proto/gen/go/workfort/pylon/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -58,6 +59,9 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/admin/ceremony-origins/{id}":    {nil, &pylonv1.GetCeremonyOriginResponse{}},
 	"PUT /api/admin/ceremony-origins/{id}":    {&pylonv1.UpdateCeremonyOriginRequest{}, &pylonv1.UpdateCeremonyOriginResponse{}},
 	"DELETE /api/admin/ceremony-origins/{id}": {&pylonv1.DeleteCeremonyOriginRequest{}, &pylonv1.DeleteCeremonyOriginResponse{}},
+
+	"GET /api/admin/certificate-renewal": {nil, &commonv1.CertificateRenewalDescriptor{}},
+	"PUT /api/admin/certificate-renewal": {&commonv1.CertificateRenewalDescriptor{}, &commonv1.CertificateRenewalDescriptor{}},
 
 	"GET /api/catalog-sources":              {nil, &pylonv1.ListCatalogSourcesResponse{}},
 	"GET /api/admin/catalog-sources":        {nil, &pylonv1.ListCatalogSourcesResponse{}},
@@ -145,6 +149,8 @@ var untypedEndpoints = map[string]string{
 	"DELETE /api/admin/endpoints/{id}": noContent,
 
 	"DELETE /api/admin/catalog-sources/{id}": noContent,
+
+	"DELETE /api/admin/certificate-renewal": noContent,
 
 	"DELETE /v1/preview-targets/{preview_ref}": noContent,
 	"DELETE /v1/previews/{id}":                 noContent,

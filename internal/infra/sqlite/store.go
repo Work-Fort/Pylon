@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS theme (
 	payload    TEXT NOT NULL, -- compact JSON object, never interpreted
 	updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS certificate_renewal (
+	id              INTEGER PRIMARY KEY CHECK (id = 1),
+	descriptor_json TEXT NOT NULL, -- common.v1 CertificateRenewalDescriptor as ProtoJSON
+	updated_at      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS update_notices (
 	id             INTEGER PRIMARY KEY CHECK (id = 1),
 	enabled        INTEGER NOT NULL DEFAULT 0,

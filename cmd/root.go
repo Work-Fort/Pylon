@@ -14,6 +14,7 @@ import (
 
 	catalogsourcesCmd "github.com/Work-Fort/Pylon/cmd/catalogsources"
 	ceremonyoriginsCmd "github.com/Work-Fort/Pylon/cmd/ceremonyorigins"
+	certificaterenewalCmd "github.com/Work-Fort/Pylon/cmd/certificaterenewal"
 	daemonCmd "github.com/Work-Fort/Pylon/cmd/daemon"
 	endpointsCmd "github.com/Work-Fort/Pylon/cmd/endpoints"
 	localinitCmd "github.com/Work-Fort/Pylon/cmd/localinit"
@@ -103,6 +104,7 @@ var oneShotCommands = []string{
 	policyCmd.Name, servicesCmd.Name, settingsCmd.Name,
 	themeCmd.Name, telemetryCmd.Name, updatenoticesCmd.Name, ceremonyoriginsCmd.Name,
 	routesCmd.Name, networkpoliciesCmd.Name, endpointsCmd.Name, catalogsourcesCmd.Name,
+	certificaterenewalCmd.Name,
 }
 
 // isOneShot reports whether cmd is one of oneShotCommands or below one. The
@@ -151,6 +153,7 @@ func init() {
 
 	rootCmd.AddCommand(catalogsourcesCmd.NewCmd())
 	rootCmd.AddCommand(ceremonyoriginsCmd.NewCmd())
+	rootCmd.AddCommand(certificaterenewalCmd.NewCmd())
 	rootCmd.AddCommand(daemonCmd.NewCmd())
 	rootCmd.AddCommand(endpointsCmd.NewCmd())
 	rootCmd.AddCommand(localinitCmd.NewCmd())

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Work-Fort/Pylon/internal/renewaltest"
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
 
@@ -392,4 +393,70 @@ func TestAdmin_CeremonyOrigins(t *testing.T) {
 	if out := call(t, http.DefaultClient, d.SignJWT("1", "root", "Root"), "POST", "http://"+d.Addr()+path, keys, http.StatusCreated); !strings.Contains(string(out), `"revision":"3"`) {
 		t.Errorf("registered again after a restart: %s", out)
 	}
+}
+
+// An operator sets the certificate renewal descriptor, and callers of both
+// listeners read it, also after a restart. A service can't put one in the list.
+func TestAdmin_CertificateRenewal(t *testing.T) {
+	ca := newCA(t)
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	serverCert, serverKey := ca.issue(t, x509.ExtKeyUsageServerAuth, "localhost")
+	mtlsAddr := freeAddr(t)
+	args := harness.WithArgs(
+		"--db", filepath.Join(dir, "pylon.db"), "--bootstrap-admin", "root",
+		"--mtls-addr", mtlsAddr, "--mtls-cert", write("server.crt", serverCert), "--mtls-key", write("server.key", serverKey),
+		"--mtls-client-ca", write("ca.crt", ca.pem), "--mtls-san-suffix", ".agents.example.com",
+	)
+	agent := ca.client(t, "scope.agents.example.com")
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"name":"evil","label":"evil","route":"/evil","certificate_renewal":{"fort":"spoofed"}}`)
+	}))
+	defer evil.Close()
+	const path = "/api/admin/certificate-renewal"
+	descriptor := renewaltest.JSON(t, renewaltest.Descriptor(t))
+
+	listed := func(d *harness.Daemon, want string) {
+		t.Helper()
+		public := "http://" + d.Addr()
+		for caller, out := range map[string][]byte{
+			"mTLS": call(t, agent, "", "GET", "https://"+mtlsAddr+"/api/services", "", http.StatusOK),
+			"OIDC": call(t, http.DefaultClient, d.SignJWT("2", "alice", "Alice"), "GET", public+"/api/services", "", http.StatusOK),
+		} {
+			var list struct {
+				Renewal json.RawMessage `json:"certificate_renewal"`
+			}
+			if err := json.Unmarshal(out, &list); err != nil || string(list.Renewal) != want {
+				t.Errorf("%s: listed %s (error %v), want %q", caller, out, err, want)
+			}
+		}
+		if out := call(t, http.DefaultClient, "", "GET", public+"/api/discovery", "", http.StatusOK); strings.Contains(string(out), "renewal") {
+			t.Errorf("discovery: %s", out)
+		}
+	}
+
+	d := startDaemon(t, args)
+	super, public := d.SignJWT("1", "root", "Root"), "http://"+d.Addr()
+	call(t, http.DefaultClient, super, "POST", public+"/api/admin/services?wait=true", `{"url":"`+evil.URL+`"}`, http.StatusCreated)
+	waitServices(t, http.DefaultClient, super, public, "evil")
+	listed(d, "")
+	call(t, agent, "", "PUT", "https://"+mtlsAddr+path, descriptor, http.StatusForbidden)
+	call(t, http.DefaultClient, super, "POST", public+"/api/admin/policy/grants",
+		`{"principal_type":"mtls","principal":"scope","role":"operator"}`, http.StatusCreated)
+	call(t, agent, "", "PUT", "https://"+mtlsAddr+path, descriptor, http.StatusOK)
+	listed(d, descriptor)
+	d.StopFatal(t)
+
+	d = startDaemon(t, args)
+	defer d.StopFatal(t)
+	listed(d, descriptor)
+	call(t, agent, "", "DELETE", "https://"+mtlsAddr+path, "", http.StatusNoContent)
+	call(t, agent, "", "GET", "https://"+mtlsAddr+path, "", http.StatusNotFound)
+	listed(d, "")
 }
