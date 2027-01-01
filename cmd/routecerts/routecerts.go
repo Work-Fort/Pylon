@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/Work-Fort/Pylon/cmd/database"
+	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
@@ -62,7 +63,7 @@ directly, so run them as the user of the daemon. A running daemon follows within
 			if url == "" {
 				url = viper.GetString("database-url")
 			}
-			db, err := database.Choose(path, url)
+			db, err := database.Choose(path, url, config.DatabasePath())
 			if err != nil {
 				return err
 			}

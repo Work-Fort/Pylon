@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package daemon
+package assembly
 
 import (
 	"crypto/rand"
@@ -214,7 +214,7 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 			t.Errorf("oidc_audience = %v, oidc_jwks_url = %v; want %v, %v", audience, url, wantAudience, wantURL)
 		}
 	}
-	external := func(t *testing.T, opts runOptions) signIn {
+	external := func(t *testing.T, opts Options) signIn {
 		t.Helper()
 		auth, err := externalSignIn(t.Context(), opts)
 		if err != nil {
@@ -225,7 +225,7 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 
 	t.Run("explicit http URL and audiences", func(t *testing.T) {
 		idp := newIdentityProvider(t, keys, plainKeysURL)
-		auth := external(t, runOptions{oidcIssuer: "https://id.example", oidcJWKSURL: idp.URL + "/keys", oidcClientID: "app", oidcAudiences: " , https://fort.example ,other"})
+		auth := external(t, Options{OIDCIssuer: "https://id.example", OIDCJWKSURL: idp.URL + "/keys", OIDCClientID: "app", OIDCAudiences: " , https://fort.example ,other"})
 		check(t, auth, keys.token(t, "https://id.example", "other", "ann"), "https://fort.example", idp.URL+"/keys")
 	})
 
@@ -238,19 +238,19 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}), 0600); err != nil {
 			t.Fatal(err)
 		}
-		auth := external(t, runOptions{oidcIssuer: "https://id.example", oidcJWKSURL: idp.URL + "/keys", oidcCACert: ca, oidcClientID: " app ", oidcAudiences: " , "})
+		auth := external(t, Options{OIDCIssuer: "https://id.example", OIDCJWKSURL: idp.URL + "/keys", OIDCCACert: ca, OIDCClientID: " app ", OIDCAudiences: " , "})
 		check(t, auth, keys.token(t, "https://id.example", "app", "ann"), "app", idp.URL+"/keys")
 	})
 
 	t.Run("explicit URL with credentials", func(t *testing.T) {
 		idp := newIdentityProvider(t, keys, plainKeysURL)
-		auth := external(t, runOptions{oidcIssuer: "https://id.example", oidcJWKSURL: keysURLWithPassword(idp.URL), oidcClientID: "app"})
+		auth := external(t, Options{OIDCIssuer: "https://id.example", OIDCJWKSURL: keysURLWithPassword(idp.URL), OIDCClientID: "app"})
 		check(t, auth, keys.token(t, "https://id.example", "app", "ann"), "app", nil)
 	})
 
 	t.Run("discovered URL, without requests to the issuer", func(t *testing.T) {
 		idp := newIdentityProvider(t, keys, plainKeysURL)
-		auth := external(t, runOptions{oidcIssuer: idp.URL, oidcClientID: "app"})
+		auth := external(t, Options{OIDCIssuer: idp.URL, OIDCClientID: "app"})
 		before := idp.requests.Load()
 		idp.down.Store(true)
 		check(t, auth, keys.token(t, idp.URL, "app", "ann"), "app", idp.URL+"/keys")
@@ -261,7 +261,7 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 
 	t.Run("discovered URL with credentials", func(t *testing.T) {
 		idp := newIdentityProvider(t, keys, keysURLWithPassword)
-		auth := external(t, runOptions{oidcIssuer: idp.URL, oidcClientID: "app"})
+		auth := external(t, Options{OIDCIssuer: idp.URL, OIDCClientID: "app"})
 		check(t, auth, keys.token(t, idp.URL, "app", "ann"), "app", nil)
 	})
 
@@ -272,7 +272,7 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 		if err := os.WriteFile(cache, keys.jwks, 0600); err != nil {
 			t.Fatal(err)
 		}
-		auth := external(t, runOptions{oidcIssuer: idp.URL, oidcClientID: "app", jwksCacheFile: cache})
+		auth := external(t, Options{OIDCIssuer: idp.URL, OIDCClientID: "app", JWKSCacheFile: cache})
 		before := idp.requests.Load()
 		token := keys.token(t, idp.URL, "app", "ann")
 		check(t, auth, token, "app", nil)

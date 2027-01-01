@@ -54,6 +54,12 @@ func NewWithCACert(timeout time.Duration, caCertPath string) (*Prober, error) {
 	return &Prober{client: client}, nil
 }
 
+// NewWithTransport creates a Prober that sends its requests through rt, which
+// decides about connections and trust.
+func NewWithTransport(timeout time.Duration, rt http.RoundTripper) *Prober {
+	return &Prober{client: &http.Client{Timeout: timeout, Transport: rt}}
+}
+
 // WithoutRedirects returns a Prober that takes a redirect as the answer. It is
 // for services that must not choose where else Pylon sends requests.
 func (p *Prober) WithoutRedirects() *Prober {

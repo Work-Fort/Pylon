@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/crl"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/startup"
 )
 
 const (
@@ -167,7 +167,7 @@ func newPolicyListener(t *testing.T) *policyListener {
 	l.active.set("agt_dev")
 
 	writeCA(t, l.caFile, pemOf(l.agents))
-	agentCAs, err := daemon.NewIssuerReloader("agents", l.caFile, config.ReadIssuerCAs)
+	agentCAs, err := daemon.NewIssuerReloader("agents", l.caFile, startup.ReadIssuerCAs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,11 +520,11 @@ func TestIssuerRotation(t *testing.T) {
 
 func TestIssuerReloader(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ca.crt")
-	if _, err := daemon.NewIssuerReloader("a", path, config.ReadIssuerCAs); err == nil {
+	if _, err := daemon.NewIssuerReloader("a", path, startup.ReadIssuerCAs); err == nil {
 		t.Error("started without the file")
 	}
 	writeCA(t, path, []byte("garbage"))
-	if _, err := daemon.NewIssuerReloader("a", path, config.ReadIssuerCAs); err == nil {
+	if _, err := daemon.NewIssuerReloader("a", path, startup.ReadIssuerCAs); err == nil {
 		t.Error("started with an invalid file")
 	}
 
@@ -533,7 +533,7 @@ func TestIssuerReloader(t *testing.T) {
 	reads := 0
 	r, err := daemon.NewIssuerReloader("a", path, func(p string) ([]*x509.Certificate, error) {
 		reads++ // under the lock of the reloader
-		return config.ReadIssuerCAs(p)
+		return startup.ReadIssuerCAs(p)
 	})
 	if err != nil {
 		t.Fatal(err)

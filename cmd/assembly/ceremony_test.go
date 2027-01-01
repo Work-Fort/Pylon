@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package daemon
+package assembly
 
 import (
 	"path/filepath"
@@ -38,7 +38,7 @@ func TestStartKeepsCeremonyHostsFree(t *testing.T) {
 		}
 	}
 
-	opts := runOptions{combineURL: "https://combine.fort.example"}
+	opts := Options{CombineURL: "https://combine.fort.example"}
 	s := startSettings{Settings: domain.Settings{AppDomain: "apps.keys.example"}, seeded: true,
 		imports: map[domain.SettingName]string{domain.SettingAppDomain: originFlag}}
 	if _, err := startAppDomain(t.Context(), store, nil, s, opts, "https://id.login.example"); err == nil || !strings.Contains(err.Error(), "ceremony origin") {

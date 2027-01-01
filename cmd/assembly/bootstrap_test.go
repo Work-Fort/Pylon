@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package daemon
+package assembly
 
 import (
 	"bytes"
@@ -29,14 +29,14 @@ func bootstrapStart(t *testing.T, path string, entries ...string) (supers []stri
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := seedStore(t.Context(), store, nil, runOptions{pollInterval: "10s", probeTimeout: "5s"}); err != nil {
+	if err := seedStore(t.Context(), store, nil, Options{PollInterval: "10s", ProbeTimeout: "5s"}); err != nil {
 		t.Fatal(err)
 	}
 	var admins []domain.PrincipalRef
 	for _, e := range entries {
 		admins = append(admins, domain.ParsePrincipalRef(e))
 	}
-	if err := importBootstrapAdmins(t.Context(), store, admins, false); err != nil {
+	if err := importBootstrapAdmins(t.Context(), store, admins, false, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	grants, err := store.ListGrants(t.Context())
@@ -62,7 +62,7 @@ func oldDatabase(t *testing.T, grants ...domain.Grant) string {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := seedStore(t.Context(), store, nil, runOptions{pollInterval: "10s", probeTimeout: "5s"}); err != nil {
+	if err := seedStore(t.Context(), store, nil, Options{PollInterval: "10s", ProbeTimeout: "5s"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, g := range grants {

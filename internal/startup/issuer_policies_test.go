@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package config_test
+package startup_test
 
 import (
 	"crypto/ecdsa"
@@ -9,13 +9,22 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Work-Fort/Pylon/internal/config"
+	"github.com/Work-Fort/Pylon/internal/startup"
 )
+
+func writeFile(t *testing.T, path, content string) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 func certPEM(t *testing.T, isCA bool) string {
 	t.Helper()
@@ -43,8 +52,8 @@ func TestLoadIssuerPolicies(t *testing.T) {
 	withKey := writeFile(t, filepath.Join(dir, "key.crt"), certPEM(t, true)+"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
 	withLeaf := writeFile(t, filepath.Join(dir, "with-leaf.crt"), certPEM(t, true)+certPEM(t, false))
 	leaf := writeFile(t, filepath.Join(dir, "leaf.crt"), certPEM(t, false))
-	load := func(content string) ([]config.IssuerPolicy, error) {
-		return config.LoadIssuerPolicies(writeFile(t, filepath.Join(dir, "policies"), content))
+	load := func(content string) ([]startup.IssuerPolicy, error) {
+		return startup.LoadIssuerPolicies(writeFile(t, filepath.Join(dir, "policies"), content))
 	}
 
 	got, err := load(`
@@ -71,7 +80,7 @@ issuers:
 	if _, err := load(`{"issuers":[{"ca_file":"` + ca + `","san_suffix":".s.example.com","class":"service","allowed_identities":["ci"]}]}`); err != nil {
 		t.Errorf("JSON: %v", err)
 	}
-	if certs, err := config.ReadIssuerCAs(overlap); err != nil || len(certs) != 4 {
+	if certs, err := startup.ReadIssuerCAs(overlap); err != nil || len(certs) != 4 {
 		t.Errorf("several certificates: %d, %v", len(certs), err)
 	}
 

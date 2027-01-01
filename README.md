@@ -60,6 +60,26 @@ After restoring a database at another host name, run `pylon reconcile-restore`
 once with the daemon's environment, before the daemon starts. It moves the
 seeded addresses and nothing else (`pylon skills show pylon-daemon`, section 3).
 
+## Embedding Pylon
+
+A Go program can run Pylon in its own process with `pkg/embed`. It configures
+Pylon with plain values and serves the handlers on listeners of its own:
+
+```go
+pylon, err := embed.Start(ctx, embed.Config{
+	DatabaseURL:   dsn, // a database role of Pylon's own
+	OIDCIssuer:    "https://id.example",
+	OIDCAudiences: []string{"https://fort.example"},
+})
+if err != nil {
+	return err
+}
+defer pylon.Close(context.Background())
+mux.Handle(pylon.Prefix()+"/", http.StripPrefix(pylon.Prefix(), pylon.Handler()))
+```
+
+`ctx` must last as long as Pylon runs. Stop the listeners before `Close`.
+
 ## TLS routes
 
 Pylon ends TLS for a route with a `tls` listener, so its service needs no

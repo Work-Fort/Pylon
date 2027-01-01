@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package daemon
+package assembly
 
 import (
 	"path/filepath"
@@ -19,7 +19,7 @@ func TestImportNetworkPoliciesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer store.Close()
-		if err := importNetworkPolicies(ctx, store, flag); err != nil {
+		if err := importNetworkPolicies(ctx, store, Options{RoutePolicies: flag}); err != nil {
 			t.Fatal(err)
 		}
 		list, err := store.ListNetworkPolicies(ctx)

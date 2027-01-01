@@ -7,9 +7,7 @@ package database
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
-	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
@@ -24,11 +22,11 @@ type Database struct {
 }
 
 // Choose returns the database for the values of --db-path and --database-url,
-// which exclude each other. Without either it is the default SQLite file.
-func Choose(path, databaseURL string) (Database, error) {
+// which exclude each other. Without either it is the SQLite file at defaultPath.
+func Choose(path, databaseURL, defaultPath string) (Database, error) {
 	if databaseURL == "" {
 		if path == "" {
-			path = filepath.Join(config.GlobalPaths.StateDir, "pylon.db")
+			path = defaultPath
 		}
 		return Database{path: path, location: path}, nil
 	}

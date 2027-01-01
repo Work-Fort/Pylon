@@ -105,7 +105,7 @@ func NewCmd() *cobra.Command {
 			if err := target.Check(); err != nil {
 				return err
 			}
-			db, err := database.Choose(dbPath, databaseURL)
+			db, err := database.Choose(dbPath, databaseURL, config.DatabasePath())
 			if err != nil {
 				return err
 			}
