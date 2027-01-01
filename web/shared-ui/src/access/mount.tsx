@@ -46,7 +46,7 @@ const Access: Component<{ mount: AccessProps }> = (props) => {
 const OneService: Component<{ hive: string; services: PolicyService[]; mount: ServiceAccessProps }> = (props) => (
   <Show
     when={props.services.find((s) => s.name === props.mount.service)}
-    fallback={<Banner color="error">This service doesn’t share its permissions with Scope.</Banner>}
+    fallback={<Banner color="error">This service doesn’t share its permissions with WorkFort.</Banner>}
   >
     {(s) => <PermissionEditor hive={props.hive} base={s().base} label={s().label} onOpenBundle={props.mount.onOpenBundle} />}
   </Show>

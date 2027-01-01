@@ -73,7 +73,7 @@ async function call<S extends DescMessage>(
     // An error in another format has no report, so it must not pass for an answer without problems.
     if (res.ok || answer?.report) return fromWireJson(schema, stripNulls(answer));
   } catch {
-    throw new AccessError(res.status, 'The fort sent an answer that Scope can’t read.');
+    throw new AccessError(res.status, 'The fort sent an answer that WorkFort can’t read.');
   }
   throw failed(res.status, answer);
 }

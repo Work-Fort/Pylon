@@ -93,7 +93,7 @@ export const Checker: Component<{ world: World; unsaved: boolean }> = (props) =>
       <Show when={unknown().length}>
         <Banner color="warning">
           Not counted: members of {unknown().slice(0, 3).map((t) => t.name).join(', ')}
-          {unknown().length > 3 ? ` and ${plural(unknown().length - 3, 'more team')}` : ''}. Hive doesn’t say who is in there.
+          {unknown().length > 3 ? ` and ${plural(unknown().length - 3, 'more team')}` : ''}. Teams doesn’t say who is in there.
         </Banner>
       </Show>
       <div class="people results">

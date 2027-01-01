@@ -54,7 +54,7 @@ async function writingOf(
       takesBundles: takesBundles ?? assumed,
     };
   } catch {
-    return { lock: `Scope couldn’t check whether ${label} can save changes, so nothing can be changed for now.`, sourceOnly: false, takesBundles: assumed };
+    return { lock: `WorkFort couldn’t check whether ${label} can save changes, so nothing can be changed for now.`, sourceOnly: false, takesBundles: assumed };
   }
 }
 
@@ -82,8 +82,8 @@ async function load(hiveBase: string, base: string, label: string, signal: Abort
     sourceOnly,
     takesBundles,
     gaps: [
-      ...(hive ? [] : ['Bundles from Hive couldn’t be loaded, so access they give is missing here.']),
-      ...(directory ? [] : ['Teams couldn’t be loaded from Hive, so access through a team is missing here.']),
+      ...(hive ? [] : ['Bundles from Teams couldn’t be loaded, so access they give is missing here.']),
+      ...(directory ? [] : ['Teams couldn’t be loaded, so access through a team is missing here.']),
     ],
   };
 }

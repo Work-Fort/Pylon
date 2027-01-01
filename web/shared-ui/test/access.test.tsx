@@ -95,10 +95,10 @@ describe('Hive’s bundles', () => {
     show('planner');
     await until('Can use');
     expect(drafts()).toEqual([[]]);
-    expect(el.textContent).not.toContain('from Hive');
+    expect(el.textContent).not.toContain('from Teams');
     press('Add access');
-    expect(document.body.textContent).toContain('Planner can’t use bundles from Hive yet');
-    expect(document.body.textContent).not.toContain('Bundle from Hive');
+    expect(document.body.textContent).toContain('Planner can’t use bundles from Teams yet');
+    expect(document.body.textContent).not.toContain('Bundle from Teams');
   });
   it('are offered where the service says it takes them, without trying any', async () => {
     saying(true, refusing(() => true));
@@ -106,14 +106,14 @@ describe('Hive’s bundles', () => {
     await until('Can use');
     expect(drafts().map((d) => d.length)).toEqual([own]);
     press('Add access');
-    expect(document.body.textContent).toContain('Bundle from Hive');
+    expect(document.body.textContent).toContain('Bundle from Teams');
   });
   it.each([true, false])('follow what the service says (%s) also for someone who may only read', async (supported) => {
     saying(supported, { status: 500 }, false);
     show();
     await until('but not change it');
     expect(drafts()).toEqual([]);
-    expect(el.textContent!.includes('from Hive')).toBe(supported);
+    expect(el.textContent!.includes('from Teams')).toBe(supported);
   });
   it('aren’t offered or counted where an older service refuses them all', async () => {
     others = [plannerEntry];
@@ -127,17 +127,17 @@ describe('Hive’s bundles', () => {
     show('planner');
     await until('Can use');
     expect(asked.draft.policy.bundle_assignments.map((a: { bundle: string }) => a.bundle)).toEqual(bundlesBody.bundles.map((b) => b.name));
-    expect(el.textContent).not.toContain('from Hive');
+    expect(el.textContent).not.toContain('from Teams');
     press('Add access');
-    expect(document.body.textContent).toContain('Planner can’t use bundles from Hive yet');
-    expect(document.body.textContent).not.toContain('Bundle from Hive');
+    expect(document.body.textContent).toContain('Planner can’t use bundles from Teams yet');
+    expect(document.body.textContent).not.toContain('Bundle from Teams');
   });
   it('are offered when an older service only doesn’t know a new one yet', async () => {
     fort((method, path) => (method === 'POST' && path === `${BASE}/validate` ? refusing((i) => i === 0) : undefined));
     show();
     await until('Can use');
     press('Add access');
-    expect(document.body.textContent).toContain('Bundle from Hive');
+    expect(document.body.textContent).toContain('Bundle from Teams');
   });
 });
 
@@ -189,13 +189,13 @@ describe('when something is missing', () => {
     fort((_, path) => (path.includes('/directory/') ? { status: 502 } : undefined));
     show();
     await until('Can use');
-    expect(el.textContent).toContain('Bundles from Hive couldn’t be loaded');
-    expect(el.textContent).toContain('Teams couldn’t be loaded from Hive');
+    expect(el.textContent).toContain('Bundles from Teams couldn’t be loaded');
+    expect(el.textContent).toContain('Teams couldn’t be loaded, so access through a team is missing here.');
   });
   it('refuses a service that doesn’t serve the contract', async () => {
     fort();
     show('planner');
-    await until('doesn’t share its permissions with Scope');
+    await until('doesn’t share its permissions with WorkFort');
   });
   it('never guesses or leaves the service’s own prefix', () => {
     const at = (path?: string) => policyService(FORT, fromWireJson(ServiceEntrySchema, { ...serviceEntry, capability_base_paths: path ? { 'workfort.policy.v1': path } : {} }))?.base;
