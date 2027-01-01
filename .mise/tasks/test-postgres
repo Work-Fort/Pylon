@@ -7,7 +7,7 @@ set -euo pipefail
 # Without it the tests on PostgreSQL would be skipped.
 : "${PYLON_TEST_DATABASE_URL:?set it to the URL of a PostgreSQL server where the user may create databases}"
 
-go test -v -race ./internal/infra/postgres/... ./internal/infra/sqlite/... ./cmd/...
+go test -v -race ./internal/infra/postgres/... ./internal/infra/sqlite/... ./cmd/... ./pkg/...
 
 export PYLON_BINARY="${MISE_PROJECT_ROOT}/build/pylon"
 cd tests/e2e

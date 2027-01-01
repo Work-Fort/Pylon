@@ -601,3 +601,29 @@ func TestWithoutRedirects(t *testing.T) {
 		t.Errorf("reached the other host: %v; result %+v", reached, res)
 	}
 }
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Both probers of a transport use it, and only one follows redirects.
+func TestNewWithTransport(t *testing.T) {
+	var asked []string
+	p := httpprober.NewWithTransport(time.Second, transportFunc(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.Host)
+		rec := httptest.NewRecorder()
+		if r.URL.Host == "first" {
+			http.Redirect(rec, r, "http://second/ui/health", http.StatusFound)
+		} else {
+			rec.WriteString(`{"name":"a"}`)
+		}
+		return rec.Result(), nil
+	}))
+	if res := p.Probe(t.Context(), "http://first"); !res.HasManifest || len(asked) != 2 {
+		t.Errorf("probe = %+v, asked %v", res, asked)
+	}
+	asked = nil
+	if res := p.WithoutRedirects().Probe(t.Context(), "http://first"); res.HasManifest || len(asked) != 1 {
+		t.Errorf("probe without redirects = %+v, asked %v", res, asked)
+	}
+}

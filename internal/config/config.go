@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
+
+	"github.com/Work-Fort/Pylon/internal/startup"
 )
 
 const (
@@ -21,36 +23,12 @@ const (
 	DefaultBind    = "127.0.0.1"
 	DefaultPort    = 18000
 
-	DefaultPollInterval = "10s"
-	DefaultProbeTimeout = "5s"
+	DefaultPollInterval = startup.DefaultPollInterval
+	DefaultProbeTimeout = startup.DefaultProbeTimeout
 )
 
 // ServiceConfig is a single service entry from config or PYLON_SERVICES.
-type ServiceConfig struct {
-	URL        string `mapstructure:"url"`
-	ProbeURL   string `mapstructure:"probe_url"`
-	HealthPath string `mapstructure:"health_path"`
-	Name       string `mapstructure:"name"`
-	Label      string `mapstructure:"label"`
-	Route      string `mapstructure:"route"`
-	Display    string `mapstructure:"display"`
-	// CommandsPath is an optional fallback commands_path advertised when the
-	// service's health response does not carry one.
-	CommandsPath string `mapstructure:"commands_path"`
-	// SeedKey tells the service apart from the others in every startup
-	// configuration of the same fort, so that pylon reconcile-restore finds it
-	// again after its addresses changed. Without it, Name is the key.
-	SeedKey string `mapstructure:"seed_key"`
-}
-
-// Key returns what identifies the service across startup configurations, or ""
-// if nothing does.
-func (s ServiceConfig) Key() string {
-	if key := strings.TrimSpace(s.SeedKey); key != "" {
-		return key
-	}
-	return strings.TrimSpace(s.Name)
-}
+type ServiceConfig = startup.ServiceConfig
 
 // Paths holds XDG-compliant directory paths.
 type Paths struct {
@@ -259,6 +237,9 @@ func checkType(value, def any) error {
 	return nil
 }
 
+// DatabasePath is the SQLite file to use when no database is chosen.
+func DatabasePath() string { return filepath.Join(GlobalPaths.StateDir, "pylon.db") }
+
 // BindFlags binds cobra flags to viper.
 func BindFlags(flags *pflag.FlagSet) error {
 	flagsToBind := []string{"log-level", "log-stderr", "config"}
@@ -271,19 +252,7 @@ func BindFlags(flags *pflag.FlagSet) error {
 }
 
 // ParseCSV splits a comma-separated string into trimmed, non-empty items.
-func ParseCSV(s string) []string {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
+func ParseCSV(s string) []string { return startup.ParseCSV(s) }
 
 // Services returns the configured services from YAML or PYLON_SERVICES env.
 // Each PYLON_SERVICES item is pipe-delimited:

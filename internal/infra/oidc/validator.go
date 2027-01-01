@@ -61,6 +61,7 @@ type Validator struct {
 	lastForcedRef time.Time
 
 	refreshMu sync.Mutex
+	refreshes sync.WaitGroup // the background loop
 }
 
 // New creates an OIDC token validator, fetches (or loads cached) JWKS, and
@@ -117,10 +118,14 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 		log.Warn("initial JWKS fetch failed; using cached JWKS", "err", err, "cache_file", cfg.JWKSCacheFile)
 	}
 
-	go v.refreshLoop(ctx, refreshInterval)
+	v.refreshes.Go(func() { v.refreshLoop(ctx, refreshInterval) })
 
 	return v, nil
 }
+
+// Wait returns once the background refresh loop has ended, after the context
+// given to New.
+func (v *Validator) Wait() { v.refreshes.Wait() }
 
 // JWKSURL returns the configured JWKS URL, else the one from which the issuer's
 // keys were last fetched. It is empty while Pylon only has keys from the cache

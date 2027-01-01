@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-package daemon
+package assembly
 
 import (
 	"bytes"
@@ -10,14 +10,17 @@ import (
 
 	"github.com/charmbracelet/log"
 
-	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/startup"
 )
+
+// The flags of the app domain, as the daemon names them.
+const originFlag, deprecatedOriginFlag = "app-origin-domain", "games-domain"
 
 // settingsStart reads, seeds and imports as a daemon start does. It returns the
 // stored settings and the log.
-func settingsStart(t *testing.T, path string, services []config.ServiceConfig, opts runOptions) (domain.Settings, string) {
+func settingsStart(t *testing.T, path string, services []startup.ServiceConfig, opts Options) (domain.Settings, string) {
 	t.Helper()
 	var buf bytes.Buffer
 	old := log.Default()
@@ -29,7 +32,7 @@ func settingsStart(t *testing.T, path string, services []config.ServiceConfig, o
 		t.Fatal(err)
 	}
 	defer store.Close()
-	opts.pollInterval, opts.probeTimeout = "10s", "5s"
+	opts.PollInterval, opts.ProbeTimeout = "10s", "5s"
 	s, err := readSettings(t.Context(), store, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +40,7 @@ func settingsStart(t *testing.T, path string, services []config.ServiceConfig, o
 	if err := seedStore(t.Context(), store, services, opts); err != nil {
 		t.Fatal(err)
 	}
-	if err := importSettings(t.Context(), store, s); err != nil {
+	if err := importSettings(t.Context(), store, s, opts); err != nil {
 		t.Fatal(err)
 	}
 	warnNoPublicURL(s.Settings, opts)
@@ -71,9 +74,9 @@ func TestSettingFlagsAreImportedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	settingsStart(t, path, nil, runOptions{})
+	settingsStart(t, path, nil, Options{})
 	put(settings("", ""))
-	check := func(step string, opts runOptions, want domain.Settings, warnings ...string) {
+	check := func(step string, opts Options, want domain.Settings, warnings ...string) {
 		t.Helper()
 		got, logged := settingsStart(t, path, nil, opts)
 		if !reflect.DeepEqual(got, want) {
@@ -92,11 +95,11 @@ func TestSettingFlagsAreImportedOnce(t *testing.T) {
 		}
 	}
 
-	check("no flags", runOptions{}, settings("", ""))
+	check("no flags", Options{}, settings("", ""))
 	// The database is seeded, but these were never set.
-	check("first flags", runOptions{fortName: "one", routeAddrs: "10.0.0.1, 10.0.0.2"}, settings("one", "", "10.0.0.1", "10.0.0.2"),
+	check("first flags", Options{FortName: "one", RouteAddrs: "10.0.0.1, 10.0.0.2"}, settings("one", "", "10.0.0.1", "10.0.0.2"),
 		"fort-name : imported", "route-private-addrs : imported")
-	all := runOptions{fortName: "two", routeAddrs: "10.0.0.9", appOriginDomain: "apps.example", appOriginFlag: deprecatedOriginFlag}
+	all := Options{FortName: "two", RouteAddrs: "10.0.0.9", AppOriginDomain: "apps.example", AppOriginFlag: deprecatedOriginFlag}
 	check("one new flag", all, settings("one", "apps.example", "10.0.0.1", "10.0.0.2"),
 		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain : imported")
 
@@ -104,14 +107,14 @@ func TestSettingFlagsAreImportedOnce(t *testing.T) {
 	put(settings("", ""), domain.SettingFortName, domain.SettingRoutePrivateAddresses, domain.SettingAppDomain)
 	check("cleared", all, settings("", ""),
 		"fort-name  and ignored", "route-private-addrs  and ignored", "games-domain  and ignored")
-	check("flags gone", runOptions{}, settings("", ""))
+	check("flags gone", Options{}, settings("", ""))
 }
 
 // Without public_url, the app domain of a flag waits, and each start warns.
 func TestAppDomainFlagNeedsPublicURL(t *testing.T) {
 	const unknown, held = "can't protect its own address", "--app-origin-domain is deprecated and not imported"
 	path := filepath.Join(t.TempDir(), "pylon.db")
-	flag := runOptions{appOriginDomain: "apps.example", appOriginFlag: originFlag}
+	flag := Options{AppOriginDomain: "apps.example", AppOriginFlag: originFlag}
 	for range 2 {
 		if got, logged := settingsStart(t, path, nil, flag); got.AppDomain != "" || !strings.Contains(logged, held) || !strings.Contains(logged, unknown) {
 			t.Fatalf("without public_url: %+v, log %s", got, logged)
@@ -130,7 +133,7 @@ func TestAppDomainFlagNeedsPublicURL(t *testing.T) {
 	}
 
 	// The user of a local install is the only one there is.
-	flag.localAuth = true
+	flag.LocalAuth = true
 	if got, logged := settingsStart(t, filepath.Join(t.TempDir(), "pylon.db"), nil, flag); got.AppDomain != "apps.example" || strings.Contains(logged, held) || strings.Contains(logged, unknown) {
 		t.Errorf("local install: %+v, log %s", got, logged)
 	}
@@ -143,28 +146,28 @@ func TestPublicURLIsSeededOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readSettings(t.Context(), store, runOptions{publicURL: "http://fort.example"}); err == nil || !strings.Contains(err.Error(), "--public-url: public_url must be") {
+	if _, err := readSettings(t.Context(), store, Options{PublicURL: "http://fort.example"}); err == nil || !strings.Contains(err.Error(), "--public-url: public_url must be") {
 		t.Errorf("not an https origin: %v", err)
 	}
 	store.Close()
-	flags := runOptions{publicURL: " https://fort.example ", appOriginDomain: "apps.example", appOriginFlag: originFlag}
+	flags := Options{PublicURL: " https://fort.example ", AppOriginDomain: "apps.example", AppOriginFlag: originFlag}
 	for range 2 {
 		if got, logged := settingsStart(t, path, nil, flags); got.PublicURL != "https://fort.example" || got.AppDomain != "apps.example" || strings.Contains(logged, "public_url is empty") {
 			t.Errorf("settings = %+v, log %s", got, logged)
 		}
-		flags.publicURL = "http://ignored.example"
+		flags.PublicURL = "http://ignored.example"
 	}
 }
 
 func TestStartupServicesIgnoredWithWarning(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pylon.db")
-	services := []config.ServiceConfig{{URL: "https://wiki.fort.example"}}
+	services := []startup.ServiceConfig{{URL: "https://wiki.fort.example"}}
 	for step, want := range []int{0, 1} {
-		if _, logged := settingsStart(t, path, services, runOptions{}); strings.Count(logged, "PYLON_SERVICES") != want {
+		if _, logged := settingsStart(t, path, services, Options{}); strings.Count(logged, "PYLON_SERVICES") != want {
 			t.Errorf("start %d: want %d warnings about services: %s", step, want, logged)
 		}
 	}
-	if _, logged := settingsStart(t, path, nil, runOptions{}); strings.Contains(logged, "PYLON_SERVICES") {
+	if _, logged := settingsStart(t, path, nil, Options{}); strings.Contains(logged, "PYLON_SERVICES") {
 		t.Errorf("warned without startup services: %s", logged)
 	}
 }
@@ -175,15 +178,15 @@ func TestStartAppDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	services := []config.ServiceConfig{{URL: "https://wiki.fort.example"}}
-	combine := runOptions{combineURL: "https://combine.fort.example"}
+	services := []startup.ServiceConfig{{URL: "https://wiki.fort.example"}}
+	combine := Options{CombineURL: "https://combine.fort.example"}
 	flag := map[domain.SettingName]string{domain.SettingAppDomain: originFlag}
 	for name, tc := range map[string]struct {
 		domain  string
 		public  string
 		seeded  bool
 		imports map[domain.SettingName]string
-		opts    runOptions
+		opts    Options
 		want    string
 		err     string
 	}{
@@ -196,7 +199,7 @@ func TestStartAppDomain(t *testing.T) {
 		"stored, near the issuer":        {domain: "apps.login.example", seeded: true, opts: combine},
 		"flag near Pylon":                {domain: "apps.pylon.example", public: "https://fort.pylon.example", imports: flag, opts: combine, err: "same site"},
 		"stored, without Combine":        {domain: "apps.example", seeded: true},
-		"stored, with apps on localhost": {domain: "apps.example", seeded: true, opts: runOptions{localAppPort: 17000}},
+		"stored, with apps on localhost": {domain: "apps.example", seeded: true, opts: Options{LocalAppPort: 17000}},
 	} {
 		s := startSettings{Settings: domain.Settings{AppDomain: tc.domain, PublicURL: tc.public}, seeded: tc.seeded, imports: tc.imports}
 		got, err := startAppDomain(t.Context(), store, services, s, tc.opts, "https://id.login.example")
