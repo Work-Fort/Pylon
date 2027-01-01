@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The shared UI bundle is the same for every platform.
-FROM --platform=$BUILDPLATFORM node:24-slim AS shared-ui
+FROM --platform=$BUILDPLATFORM node:26-slim AS shared-ui
 
 WORKDIR /src
 RUN npm install --global pnpm@12.31.0
