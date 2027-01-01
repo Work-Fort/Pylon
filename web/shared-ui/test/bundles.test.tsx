@@ -70,7 +70,7 @@ describe('a bundle the caller may not change', () => {
 
   it('is read-only, and says why, when Hive can’t answer', async () => {
     show('reader', () => new Response(null, { status: 503 }));
-    await until(() => expect(text()).toContain('Hive couldn’t say whether you can change this bundle'));
+    await until(() => expect(text()).toContain('Teams couldn’t say whether you can change this bundle'));
     offersNothing();
   });
 

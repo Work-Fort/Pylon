@@ -401,7 +401,7 @@ func writeCheckGone(w http.ResponseWriter) {
 }
 
 func writeCookieDropped(w http.ResponseWriter) {
-	writeAppError(w, http.StatusConflict, "cookie_dropped", "The browser didn't send Pylon's secure cookie back.")
+	writeAppError(w, http.StatusConflict, "cookie_dropped", "The browser didn't send Gateway's secure cookie back.")
 }
 
 func setHostCookie(w http.ResponseWriter, name, value string, maxAge int) {
@@ -452,7 +452,7 @@ func (t *Tickets) beginCheck(w http.ResponseWriter, ticketHash, host string, exp
 	setHostCookie(w, pendingCookie, pending, int(checkTTL/time.Second))
 	w.Header().Set("Location", target)
 	writeAppError(w, http.StatusPreconditionRequired, "browser_check_required",
-		"Pylon must check this browser before it opens the app.")
+		"Gateway must check this browser before it opens the app.")
 }
 
 // ChecksBrowsers reports whether this Pylon checks browsers before they open an

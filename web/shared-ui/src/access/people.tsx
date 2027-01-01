@@ -86,7 +86,7 @@ const EntryRow: Component<PeopleProps & { entry: Entry }> = (props) => {
       if (cap()) return cap()!.description;
       return isWildcard(props.entry.permission) ? props.entry.permission : `${service().label} doesn’t have this capability, so it gives nothing.`;
     }
-    if (!bundle()) return 'Hive doesn’t list this bundle, so what it gives isn’t known.';
+    if (!bundle()) return 'Teams doesn’t list this bundle, so what it gives isn’t known.';
     const [all, given] = [bundleCapabilities(service(), bundle()!), bundleCapabilities(service(), bundle()!, props.entry.scope)];
     return given.length === all.length
       ? `Gives ${plural(given.length, 'capability', 'capabilities')}.`
@@ -158,7 +158,7 @@ export const PeopleEditor: Component<PeopleProps> = (props) => {
       if (!via) {
         const name = bundle!.name;
         return {
-          key: group, title: `${bundleLabel(props.world.bundles, name)} bundle, from Hive`, rows: items,
+          key: group, title: `${bundleLabel(props.world.bundles, name)} bundle, from Teams`, rows: items,
           open: props.onOpenBundle && { label: 'Open bundle', go: () => props.onOpenBundle!(name) },
         };
       }

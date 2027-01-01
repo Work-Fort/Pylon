@@ -66,16 +66,16 @@ export const AddDialog: Component<EditProps & { who: string; takesBundles: boole
         off={lock() ? `${lock()} is privileged. It always applies everywhere in ${service().label}.` : undefined}
       />
       <p class="source">Will apply to: <ScopeChips service={service()} scope={scope()} /></p>
-      <Show when={props.takesBundles} fallback={<p class="quiet">{service().label} can’t use bundles from Hive yet, so give capabilities.</p>}>
+      <Show when={props.takesBundles} fallback={<p class="quiet">{service().label} can’t use bundles from Teams yet, so give capabilities.</p>}>
         <Segments
           label="What to give" size="md" value={what()} onChange={setWhat}
-          options={[{ value: 'capabilities', label: 'Capabilities' }, { value: 'bundle', label: 'Bundle from Hive' }]}
+          options={[{ value: 'capabilities', label: 'Capabilities' }, { value: 'bundle', label: 'Bundle from Teams' }]}
         />
       </Show>
       <Show
         when={what() === 'capabilities'}
         fallback={
-          <Show when={offered().length} fallback={<p class="quiet">Hive has no bundle that gives anything in {service().label}.</p>}>
+          <Show when={offered().length} fallback={<p class="quiet">Teams has no bundle that gives anything in {service().label}.</p>}>
             <div class="picker-list">
               <void-radio-group
                 aria-label="Bundle" prop:value={bundleName()}

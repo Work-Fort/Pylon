@@ -3,7 +3,7 @@
 
 // What can fail, by its code in pylon.v1 BrowserCheck, in the words shown to people.
 const reasons = {
-  not_reached: "It can't reach Pylon at an address that ends in .localhost.",
+  not_reached: "It can't reach Gateway at an address that ends in .localhost.",
   secure_context: "It doesn't treat .localhost addresses as secure.",
   cookie_dropped: 'It drops the secure cookie that keeps you signed in to an app. Safari does this at .localhost addresses.',
   storage_unavailable: "It doesn't keep an app's saved data (IndexedDB) when the page reloads.",
@@ -36,7 +36,7 @@ function reportError(error) {
   // Other errors have no message meant for people.
   report('error', "The browser couldn't be checked", error.constructor === Error && error.message
     ? error.message
-    : "Pylon can't be reached. Open the app again from WorkFort.");
+    : "Gateway can't be reached. Open the app again from WorkFort.");
 }
 
 // request returns the answer of Pylon, or throws an Error with its message. A

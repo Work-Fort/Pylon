@@ -337,7 +337,7 @@ export function buildWorld(source: Source): World {
 }
 
 export const KIND_LABEL: Record<HolderKind, string> = {
-  everyone: 'Everyone', group: 'Group', team: 'Team', person: 'Person', agent: 'Agent', other: 'Not in a Hive team',
+  everyone: 'Everyone', group: 'Group', team: 'Team', person: 'Person', agent: 'Agent', other: 'Not in a team',
 };
 export function holderParts(world: World, h: Holder): string[] {
   if (h.kind === 'everyone') return ['Every person and agent'];
@@ -350,7 +350,7 @@ export function holderParts(world: World, h: Holder): string[] {
 export const aboutHolder = (world: World, h: Holder): string => holderParts(world, h).join(', ');
 /** Where access comes from, in the same words on every screen. */
 export const sourceName = (service: Service, r: Reason) => (r.bundle
-  ? `${r.bundle.label || r.bundle.name} bundle, ${r.local ? `set in ${service.label}` : 'from Hive'}`
+  ? `${r.bundle.label || r.bundle.name} bundle, ${r.local ? `set in ${service.label}` : 'from Teams'}`
   : `Set in ${service.label}`);
 
 export const throughText = (via: Holder) => (via.kind === 'everyone' ? 'Given to everyone' : `Through ${via.name}`);

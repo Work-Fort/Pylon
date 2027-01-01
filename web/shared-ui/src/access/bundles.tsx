@@ -80,7 +80,7 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
       const say = (lock: string) => { if (!abort.signal.aborted) setAnswer({ name, lock }); };
       getBundle(untrack(() => props.hive), name, abort.signal).then(
         (b) => say(b.canReplace ? '' : `You can see who has the ${b.label || name} bundle and what it allows, but not change it.`),
-        () => say('Hive couldn’t say whether you can change this bundle, so nothing in it can be changed for now.'),
+        () => say('Teams couldn’t say whether you can change this bundle, so nothing in it can be changed for now.'),
       );
       return () => abort.abort();
     },
@@ -200,11 +200,11 @@ export const Bundles: Component<{ hive: string; services: PolicyService[]; initi
       <Show when={!error() && !world()}>
         <void-skeleton shape="rectangular" style="width: 100%; height: 20rem;" aria-label="Loading" />
       </Show>
-      <Show when={world() && !bundle()}><p class="quiet">Hive has no bundles yet.</p></Show>
+      <Show when={world() && !bundle()}><p class="quiet">No bundles yet.</p></Show>
       <Show when={world() && bundle()}>
         <div class="stack bundles">
           <Show when={lock()}>{(text) => <Banner>{text()}</Banner>}</Show>
-          <Show when={!loaded()!.directory}><Banner color="warning">Teams couldn’t be loaded from Hive, so only those who have a bundle are listed.</Banner></Show>
+          <Show when={!loaded()!.directory}><Banner color="warning">Teams couldn’t be loaded, so only those who have a bundle are listed.</Banner></Show>
           <Show when={loaded()!.missing.length}>
             <Banner color="warning">What bundles allow in {loaded()!.missing.join(', ')} couldn’t be loaded.</Banner>
           </Show>
