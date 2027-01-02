@@ -38,6 +38,11 @@
 :is(.access, .access-dialog) void-card-title > :is(h2, h3) { margin: 0; font: inherit; }
 :is(.access, .access-dialog) void-card-body.stack { display: flex; }
 :is(.access, .access-dialog) void-card-body.flush { padding: 0; }
+/* A list that ends a flush card fits its last row to the card's round corners, inside its border. */
+:is(.access, .access-dialog) void-card-body.flush:last-child > void-list:last-child > void-list-item:last-child {
+  border-end-start-radius: max(0px, var(--void-card-radius, var(--void-container-radius)) - var(--void-card-border-width, var(--void-container-border-width, 1px)));
+  border-end-end-radius: max(0px, var(--void-card-radius, var(--void-container-radius)) - var(--void-card-border-width, var(--void-container-border-width, 1px)));
+}
 :is(.access, .access-dialog) .flush > * { margin-block-start: 0; }
 :is(.access, .access-dialog) .flush void-row { padding: var(--void-space-3) var(--void-space-4); }
 :is(.access, .access-dialog) .flush void-rows { border-block-start: 0; }
