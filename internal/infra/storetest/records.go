@@ -419,6 +419,7 @@ func testUnknownKeys(t *testing.T, newDB New) {
 			"DeleteService":        func() error { return s.DeleteService(ctx, key) },
 			"DeleteGrant":          func() error { return s.DeleteGrant(ctx, key, domain.RoleSuperAdmin, true) },
 			"RemoveGroupMember":    func() error { return s.RemoveGroupMember(ctx, key, "", key, domain.RoleSuperAdmin, true) },
+			"GetJWKS":              func() error { _, err := s.GetJWKS(ctx, key); return err },
 			"GetRoute":             func() error { _, err := s.GetRoute(ctx, key); return err },
 			"DeleteRoute":          func() error { return s.DeleteRoute(ctx, key) },
 			"GetEndpoint":          func() error { _, err := s.GetEndpoint(ctx, key); return err },

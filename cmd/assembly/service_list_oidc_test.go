@@ -216,7 +216,7 @@ func TestServiceListOIDCNoCredentialOrHealthLeak(t *testing.T) {
 	}
 	external := func(t *testing.T, opts Options) signIn {
 		t.Helper()
-		auth, err := externalSignIn(t.Context(), opts)
+		auth, err := externalSignIn(t.Context(), opts, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

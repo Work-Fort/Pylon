@@ -111,6 +111,10 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 		return err
 	}
 
+	if opts.JWKSCacheFile != "" && opts.DB.Postgres() {
+		return errors.New("--jwks-cache-file cannot be combined with --database-url: the PostgreSQL database keeps the issuer's keys")
+	}
+
 	services := opts.Services
 	var bootstrap []domain.PrincipalRef
 	for _, id := range startup.ParseCSV(opts.BootstrapAdmin) {
@@ -154,21 +158,21 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	// Set up sign-in before seeding: a failed start must leave the database as
-	// it is, so that local-init can still initialize it.
-	var auth signIn
-	if !opts.LocalAuth {
-		if auth, err = externalSignIn(ctx, opts); err != nil {
-			return err
-		}
-		p.background.Go(auth.wait)
-	}
 	store, err := opts.DB.Open(ctx)
 	if err != nil {
 		return err
 	}
 	p.onClose(store.Close)
-	if opts.LocalAuth {
+	// Set up sign-in before seeding: a failed start must leave the database
+	// without content, so that local-init can still initialize it.
+	var auth signIn
+	if !opts.LocalAuth {
+		// The store has the issuer's keys for a start without it.
+		if auth, err = externalSignIn(ctx, opts, store); err != nil {
+			return err
+		}
+		p.background.Go(auth.wait)
+	} else {
 		if auth, err = localSignIn(ctx, store); err != nil {
 			return err
 		}

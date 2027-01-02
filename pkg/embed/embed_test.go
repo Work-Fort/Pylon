@@ -61,6 +61,7 @@ var _ module = (*embed.Module)(nil)
 type fort struct {
 	name, issuer, db string
 	key              jwk.Key
+	idp              *httptest.Server // closing it is an outage
 }
 
 func newFort(t *testing.T, name string) fort {
@@ -95,7 +96,7 @@ func newFort(t *testing.T, name string) fort {
 		json.NewEncoder(w).Encode(map[string]string{"jwks_uri": idp.URL + "/keys"}) //nolint:errcheck // test
 	}))
 	t.Cleanup(idp.Close)
-	return fort{name: name, issuer: idp.URL, db: filepath.Join(t.TempDir(), "pylon.db"), key: key}
+	return fort{name: name, issuer: idp.URL, db: filepath.Join(t.TempDir(), "pylon.db"), key: key, idp: idp}
 }
 
 // config has the user root as a super admin; the group agent-operations of a new
@@ -271,6 +272,25 @@ func TestEmbedCancelAndRestart(t *testing.T) {
 	wantIn(t, call(t, m.Handler(), "", "GET", "/v1/health", "", 200), "database")
 	wantIn(t, call(t, m.Handler(), "", "GET", "/api/discovery", "", 200), "Renamed")
 	wantIn(t, call(t, m.Handler(), root, "GET", "/api/admin/services", "", 200), "https://wiki.example")
+}
+
+// The database keeps the keys of the issuer, and only those of that issuer.
+func TestEmbedStartsWithoutItsIssuer(t *testing.T) {
+	f, other := newFort(t, "alpha"), newFort(t, "beta")
+	closeModule(t, start(t, f.config()))
+	f.idp.Close()
+	other.idp.Close()
+
+	m := start(t, f.config())
+	call(t, m.Handler(), f.token(t, "root"), "GET", "/api/admin/services", "", 200)
+	call(t, m.Handler(), other.token(t, "root"), "GET", "/api/admin/services", "", 401)
+	closeModule(t, m)
+
+	cfg := f.config()
+	cfg.OIDCIssuer = other.issuer
+	if _, err := embed.Start(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "initial JWKS fetch failed") {
+		t.Errorf("Start with another issuer, which is down: %v", err)
+	}
 }
 
 func TestEmbedOnPostgres(t *testing.T) {

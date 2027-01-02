@@ -205,7 +205,7 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.OIDCScopes, "oidc-scopes", "openid,profile,email,groups", "Comma-separated OIDC scopes advertised in discovery")
 	cmd.Flags().StringVar(&opts.OIDCCACert, "oidc-ca-cert", "", "Optional PEM CA certificate bundle for OIDC discovery/JWKS requests")
 	cmd.Flags().StringVar(&opts.ProbeCACert, "probe-ca-cert", "", "Optional PEM CA certificate bundle for HTTPS service probes (defaults to --oidc-ca-cert)")
-	cmd.Flags().StringVar(&opts.JWKSCacheFile, "jwks-cache-file", "", "Optional file path for persisting fetched JWKS across issuer outages")
+	cmd.Flags().StringVar(&opts.JWKSCacheFile, "jwks-cache-file", "", "Optional second place, besides the SQLite database, for the JWKS to start with during an issuer outage; not with --database-url")
 	cmd.Flags().StringVar(&opts.PollInterval, "poll-interval", config.DefaultPollInterval, "Service polling interval")
 	cmd.Flags().StringVar(&opts.ProbeTimeout, "probe-timeout", config.DefaultProbeTimeout, "Per-service health probe timeout")
 	cmd.Flags().StringVar(&opts.MetricsAddr, "metrics-addr", "", "Plain-HTTP listen address for Prometheus GET /metrics, unauthenticated, e.g. 127.0.0.1:9464 (empty disables)")

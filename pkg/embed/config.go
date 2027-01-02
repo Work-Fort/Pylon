@@ -46,7 +46,9 @@ type Config struct {
 	OIDCScopes []string
 	// OIDCCACert is a PEM file to trust besides the system's roots. Optional.
 	OIDCCACert string
-	// JWKSCacheFile keeps the issuer's keys for a start without it. Optional.
+	// JWKSCacheFile is a second place for the issuer's keys, which the database
+	// always keeps for a start without the issuer. Optional, and only with DBPath:
+	// with DatabaseURL, Pylon writes no files.
 	JWKSCacheFile string
 	// LocalAuth signs in the one user that pylon local-init created in the
 	// SQLite database. The OIDC fields don't go with it.
@@ -161,6 +163,8 @@ func (c Config) options() (assembly.Options, error) {
 		return fail("DatabaseURL cannot be combined with DBPath: choose one database")
 	case c.LocalAuth && c.DatabaseURL != "":
 		return fail("LocalAuth cannot be combined with DatabaseURL: single-host installs use SQLite")
+	case c.JWKSCacheFile != "" && c.DatabaseURL != "":
+		return fail("JWKSCacheFile cannot be combined with DatabaseURL: the PostgreSQL database keeps the issuer's keys")
 	case c.LocalAuth && issuer+jwksURL+clientID != "":
 		return fail("LocalAuth cannot be combined with OIDCIssuer, OIDCJWKSURL or OIDCClientID")
 	case !c.LocalAuth && issuer == "":

@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS certificate_renewal (
 	descriptor_json TEXT NOT NULL, -- common.v1 CertificateRenewalDescriptor as ProtoJSON
 	updated_at      TEXT NOT NULL
 );
+-- The last JWKS fetched from each OIDC issuer, for a start while it can't be reached.
+CREATE TABLE IF NOT EXISTS oidc_jwks_cache (
+	cache_key  TEXT PRIMARY KEY, -- digest of the issuer URL and the configured JWKS URL
+	jwks       BLOB NOT NULL,    -- as received
+	updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS update_notices (
 	id             INTEGER PRIMARY KEY CHECK (id = 1),
 	enabled        INTEGER NOT NULL DEFAULT 0,
