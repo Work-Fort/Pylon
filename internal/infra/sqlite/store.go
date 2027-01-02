@@ -20,12 +20,12 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
-// policyGrants is the body of the policy_grants table. See allowFortIconGrants.
+// policyGrants is the body of the policy_grants table. See allowNarrowGrants.
 const policyGrants = `(
 	id             TEXT PRIMARY KEY,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
 	principal      TEXT NOT NULL,
-	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator', 'fort_icon')),
+	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator', 'fort_icon', 'certificate_renewal')),
 	created_at     TEXT NOT NULL,
 	UNIQUE (principal_type, principal, role)
 )`
@@ -441,7 +441,7 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 			WHERE source_ref <> '';`); err != nil {
 		return fmt.Errorf("upgrade route_endpoints: %w", err)
 	}
-	if err := allowFortIconGrants(ctx, tx); err != nil {
+	if err := allowNarrowGrants(ctx, tx); err != nil {
 		return fmt.Errorf("upgrade policy_grants: %w", err)
 	}
 	if err := trackSettings(ctx, tx); err != nil {
@@ -453,13 +453,14 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// allowFortIconGrants makes the policy_grants table of an older version again,
-// whose CHECK refuses the role fort_icon: SQLite can't change a constraint. It
-// keeps the rowids, which are the order of creation.
-func allowFortIconGrants(ctx context.Context, tx *sql.Tx) error {
+// allowNarrowGrants makes the policy_grants table of an older version again,
+// whose CHECK refuses the role certificate_renewal, and before that fort_icon:
+// SQLite can't change a constraint. It keeps the rowids, which are the order of
+// creation.
+func allowNarrowGrants(ctx context.Context, tx *sql.Tx) error {
 	var old bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master
-		WHERE type = 'table' AND name = 'policy_grants' AND sql NOT LIKE '%''fort_icon''%')`).Scan(&old); err != nil || !old {
+		WHERE type = 'table' AND name = 'policy_grants' AND sql NOT LIKE '%''certificate_renewal''%')`).Scan(&old); err != nil || !old {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `

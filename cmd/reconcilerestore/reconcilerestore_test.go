@@ -105,6 +105,8 @@ func newFort(t *testing.T, isSQLite bool, env, location, driver, dsn string, ope
 		f.must(err)
 		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "designer", Role: "fort_icon"})
 		f.must(err)
+		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "renewer", Role: "certificate_renewal"})
+		f.must(err)
 		_, err = s.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"})
 		f.must(err)
 		f.must(s.CreateNetworkPolicy(ctx, domain.NetworkPolicy{Name: "office"}))
@@ -192,11 +194,14 @@ func (f *fort) legacy() {
 		_, err := f.db.Exec("DROP TABLE " + table)
 		f.must(err)
 	}
+	// It had no narrow roles, so no grants of them either.
+	_, err := f.db.Exec("DELETE FROM policy_grants WHERE role IN ('fort_icon', 'certificate_renewal')")
+	f.must(err)
 	forget := "DELETE FROM schema_migrations WHERE version > 1"
 	if f.sqlite {
 		forget = "DELETE FROM meta WHERE key = 'catalog_sources_seeded_at'"
 	}
-	_, err := f.db.Exec(forget)
+	_, err = f.db.Exec(forget)
 	f.must(err)
 }
 
@@ -374,8 +379,12 @@ func TestKeepsTheFortIcon(t *testing.T) {
 			}
 			grants, err := s.ListGrants(t.Context())
 			f.must(err)
-			if !slices.ContainsFunc(grants, func(g domain.Grant) bool { return g.Principal == "designer" && g.Role == "fort_icon" }) {
-				t.Errorf("grants = %+v", grants)
+			for principal, role := range map[string]string{"designer": "fort_icon", "renewer": "certificate_renewal"} {
+				if !slices.ContainsFunc(grants, func(g domain.Grant) bool {
+					return g.PrincipalType == "mtls" && g.Principal == principal && g.Role == role
+				}) {
+					t.Errorf("no grant of %s in %+v", role, grants)
+				}
 			}
 		})
 	})

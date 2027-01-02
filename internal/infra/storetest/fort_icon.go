@@ -71,21 +71,36 @@ func testFortIcon(t *testing.T, newDB New) {
 	unset("after delete")
 }
 
-// Operators give and take the role fort_icon, and it protects no super admin.
-func testFortIconGrants(t *testing.T, newDB New) {
+// Operators give and take the narrow roles, and they protect no super admin.
+func testNarrowGrants(t *testing.T, newDB New) {
 	ctx := t.Context()
 	s := newDB(t)(t)
-	for _, principalType := range []string{"user", "mtls", "group"} {
-		g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: principalType, Principal: "designer", Role: "fort_icon"})
-		must(t, err)
-		if _, err := s.CreateGrant(ctx, g); !errors.Is(err, domain.ErrConflict) {
-			t.Errorf("%s twice: %v, want ErrConflict", principalType, err)
+	for _, role := range []string{"fort_icon", "certificate_renewal"} {
+		for _, principalType := range []string{"user", "mtls", "group"} {
+			g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: principalType, Principal: "designer", Role: role})
+			must(t, err)
+			if grants, err := s.ListGrants(ctx); err != nil || len(grants) != 1 || grants[0] != g || g.Role != role {
+				t.Errorf("%s for %s: stored %+v, %v; want %+v", role, principalType, grants, err, g)
+			}
+			if _, err := s.CreateGrant(ctx, g); !errors.Is(err, domain.ErrConflict) {
+				t.Errorf("%s for %s twice: %v, want ErrConflict", role, principalType, err)
+			}
+			m := domain.GroupMember{Group: "designer", PrincipalType: "user", Principal: "ann"}
+			_, err = s.AddGroupMember(ctx, m, domain.RoleOperator)
+			must(t, err)
+			must(t, s.RemoveGroupMember(ctx, m.Group, m.PrincipalType, m.Principal, domain.RoleOperator, true))
+			must(t, s.DeleteGrant(ctx, g.ID, domain.RoleOperator, true))
 		}
-		m := domain.GroupMember{Group: "designer", PrincipalType: "user", Principal: "ann"}
-		_, err = s.AddGroupMember(ctx, m, domain.RoleOperator)
+	}
+	// A super admin with a narrow role is still the last one.
+	root, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: "super_admin"})
+	must(t, err)
+	for _, principal := range []string{"root", "ann"} {
+		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: principal, Role: "certificate_renewal"})
 		must(t, err)
-		must(t, s.RemoveGroupMember(ctx, m.Group, m.PrincipalType, m.Principal, domain.RoleOperator, true))
-		must(t, s.DeleteGrant(ctx, g.ID, domain.RoleOperator, true))
+	}
+	if err := s.DeleteGrant(ctx, root.ID, domain.RoleSuperAdmin, true); !errors.Is(err, domain.ErrLastSuperAdmin) {
+		t.Errorf("delete the last super admin: %v, want ErrLastSuperAdmin", err)
 	}
 	if _, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "a", Role: "nobody"}); err == nil {
 		t.Error("stored an unknown role")

@@ -172,8 +172,9 @@ service gives itself is in `label`. `route_id` is present only when the caller
 can launch the service now with `POST /api/apps/launch`.
 
 `certificate_renewal`, next to `services`, says how to renew the fort's CA
-certificates. Every authenticated caller gets it, on both listeners, while an
-operator has set it with `PUT /api/admin/certificate-renewal`. Pylon ignores what
+certificates. Every authenticated caller gets it, on both listeners, while it is
+set. An operator, or a caller with the role `certificate_renewal`, sets it with
+`PUT /api/admin/certificate-renewal`. Pylon ignores what
 services say about it in their health answers, and `GET /api/discovery` doesn't
 have it.
 
@@ -1073,7 +1074,8 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 |------|--------|---------|
 | any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/fort-icon`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
 | `fort_icon` | plus `PUT` and `DELETE /api/fort-icon`, and nothing else: all of `/api/admin/*` answers `403`, also the older `/api/admin/endpoints`, where other project members reach the endpoints of their projects. `/v1/endpoints` isn't affected | `fort_icon` grants |
-| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator` and `fort_icon` grants and for groups without `super_admin` | `operator` grants |
+| `certificate_renewal` | plus `GET` and `PUT /api/admin/certificate-renewal`, and nothing else: its `DELETE`, the rest of `/api/admin/*` (also `/api/admin/endpoints`, as for `fort_icon`) and changing the fort icon answer `403`. `/v1/endpoints` isn't affected | `certificate_renewal` grants |
+| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator`, `fort_icon` and `certificate_renewal` grants and for groups without `super_admin` | `operator` grants |
 | `super_admin` | plus granting and revoking `super_admin`, also through the members of a group that has it. Nothing else needs this role | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -1170,11 +1172,11 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/catalog-sources/{id}` | 200 source |
 | `PATCH /api/admin/catalog-sources/{id}` | 200 source after the change; an absent field is unchanged; 400 and 409 change nothing |
 | `DELETE /api/admin/catalog-sources/{id}` | 204 |
-| `GET /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor`; 404 when none is set |
-| `PUT /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor` as stored (replaces all of it); 400 changes nothing |
-| `DELETE /api/admin/certificate-renewal` | 204; 404 when none is set |
+| `GET /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor`; 404 when none is set. The role `certificate_renewal` is enough |
+| `PUT /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor` as stored (replaces all of it); 400 changes nothing. The role `certificate_renewal` is enough |
+| `DELETE /api/admin/certificate-renewal` | 204; 404 when none is set. Needs `operator` |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
-| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`: `operator`, `super_admin` or `fort_icon`); 403 for an operator if `role` is `super_admin` |
+| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`: `operator`, `super_admin`, `fort_icon` or `certificate_renewal`); 403 for an operator if `role` is `super_admin` |
 | `DELETE /api/admin/policy/grants/{id}` | 204; 403 for an operator if its role is `super_admin` |
 | `GET /api/admin/policy/groups` | 200 `{"members": [...]}` |
 | `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`); 403 for an operator if the group has `super_admin` |

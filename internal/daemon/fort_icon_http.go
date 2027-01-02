@@ -57,7 +57,7 @@ func (a *Admin) fortIconInfo(role domain.Role) *pylonv1.FortIconInfo {
 	a.mu.RLock()
 	icon := a.fortIcon
 	a.mu.RUnlock()
-	info := &pylonv1.FortIconInfo{CanEdit: role >= domain.RoleFortIcon}
+	info := &pylonv1.FortIconInfo{CanEdit: role.Allows(domain.RoleFortIcon)}
 	if icon != nil {
 		info.Sha256 = &icon.SHA256
 		info.UpdatedAt = timestamppb.New(icon.UpdatedAt)

@@ -519,9 +519,20 @@ func TestUpgradeAddsOfficialCatalogSource(t *testing.T) {
 	}
 }
 
-// The roles that older versions could store are kept, in order, and fort_icon is
-// added to them.
-func TestUpgradeAllowsFortIconGrants(t *testing.T) {
+// The roles that older versions could store are kept, in order, and the narrow
+// roles are added to them.
+func TestUpgradeAllowsNarrowGrants(t *testing.T) {
+	t.Run("before fort_icon", func(t *testing.T) {
+		testUpgradeGrants(t, "'super_admin', 'operator'", "operator")
+	})
+	t.Run("with fort_icon", func(t *testing.T) {
+		testUpgradeGrants(t, "'super_admin', 'operator', 'fort_icon'", "fort_icon")
+	})
+}
+
+// testUpgradeGrants upgrades a table that takes only roles, with a grant of
+// second in it.
+func testUpgradeGrants(t *testing.T, roles, second string) {
 	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -533,13 +544,13 @@ func TestUpgradeAllowsFortIconGrants(t *testing.T) {
 			id             TEXT PRIMARY KEY,
 			principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
 			principal      TEXT NOT NULL,
-			role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator')),
+			role           TEXT NOT NULL CHECK (role IN (` + roles + `)),
 			created_at     TEXT NOT NULL,
 			UNIQUE (principal_type, principal, role)
 		);
 		INSERT INTO policy_grants (rowid, id, principal_type, principal, role, created_at) VALUES
 			(7, 'grt_b', 'user', 'root', 'super_admin', '2026-12-14T00:00:00Z'),
-			(9, 'grt_a', 'group', 'ops', 'operator', '2026-12-15T00:00:00Z');`); err != nil {
+			(9, 'grt_a', 'group', 'ops', '` + second + `', '2026-12-15T00:00:00Z');`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -547,7 +558,7 @@ func TestUpgradeAllowsFortIconGrants(t *testing.T) {
 	at := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	want := []domain.Grant{
 		{ID: "grt_b", PrincipalType: "user", Principal: "root", Role: "super_admin", CreatedAt: at},
-		{ID: "grt_a", PrincipalType: "group", Principal: "ops", Role: "operator", CreatedAt: at.AddDate(0, 0, 1)},
+		{ID: "grt_a", PrincipalType: "group", Principal: "ops", Role: second, CreatedAt: at.AddDate(0, 0, 1)},
 	}
 	if got, err := store.ListGrants(ctx); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the upgrade: %+v, %v; want %+v", got, err, want)
@@ -555,14 +566,16 @@ func TestUpgradeAllowsFortIconGrants(t *testing.T) {
 	if _, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: "super_admin"}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("the same grant again: %v, want ErrConflict", err)
 	}
-	g, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "designer", Role: "fort_icon"})
-	if err != nil {
-		t.Fatal(err)
+	for _, role := range []string{"fort_icon", "certificate_renewal"} {
+		g, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "ci", Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, g)
 	}
 	// Reopening runs the upgrade again, which must be a no-op.
-	got, err := open(t, path).ListGrants(ctx)
-	if err != nil || len(got) != 3 || got[2].ID != g.ID || got[2].Role != "fort_icon" {
-		t.Errorf("after reopening: %+v, %v", got, err)
+	if got, err := open(t, path).ListGrants(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("after reopening: %+v, %v; want %+v", got, err, want)
 	}
 	var tables int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'policy_grants%'`).Scan(&tables); err != nil || tables != 1 {

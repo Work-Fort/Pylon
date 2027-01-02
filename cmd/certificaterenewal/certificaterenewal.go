@@ -37,8 +37,9 @@ to renew the fort's CA certificates, which hardware keys may sign, and which
 certificates are installed now. Everyone signed in to the fort can read it, so it
 must hold public data only. Set it again after each renewal.
 
-Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
-with a client certificate at the mTLS listener.`,
+get and set need the role certificate_renewal, operator or super_admin; delete
+needs operator or super_admin. Sign in with a bearer token in PYLON_TOKEN or
+--token-file, or with a client certificate at the mTLS listener.`,
 	}
 	c.conn.AddFlags(cmd, "url")
 	cmd.PersistentFlags().BoolVar(&c.json, "json", false, "Print the JSON of the API; delete prints nothing")
@@ -97,7 +98,7 @@ print what is stored. The daemon refuses an invalid one and keeps the old one.`,
 func (c *command) delete() *cobra.Command {
 	return &cobra.Command{
 		Use:   "delete",
-		Short: "Remove the descriptor; fails if none is set",
+		Short: "Remove the descriptor (operators only); fails if none is set",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if _, err := c.conn.CallJSON(cmd.Context(), http.MethodDelete, path, nil); err != nil || c.json {

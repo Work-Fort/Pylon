@@ -63,7 +63,7 @@ func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFun
 		}
 		list := reg.Services()
 		if slices.ContainsFunc(list, func(e domain.ServiceEntry) bool { return e.ProjectID != "" }) {
-			operator := role >= domain.RoleOperator
+			operator := role.Allows(domain.RoleOperator)
 			person := known && isPerson(claims)
 			hosted := list
 			list = make([]domain.ServiceEntry, 0, len(hosted))

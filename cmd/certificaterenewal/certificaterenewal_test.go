@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Pylon/cmd/apiclient/apitest"
+	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/renewaltest"
 )
 
@@ -79,6 +80,18 @@ func TestCertificateRenewalCLI(t *testing.T) {
 		refused("pylon answered 403: forbidden", apitest.User, args...)
 	}
 	run(renamed+"\n", "get", "--json")
+
+	// The role certificate_renewal reads and replaces it, but doesn't remove it.
+	if _, err := api.Store.CreateGrant(t.Context(), domain.Grant{PrincipalType: "user", Principal: "alice", Role: "certificate_renewal"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"set", "--file", file(sent), "--json"}, {"get", "--json"}} {
+		if out, err := apitest.Run(t, NewCmd(), apitest.User, args...); err != nil || out != sent+"\n" {
+			t.Errorf("certificate-renewal %q with the role printed %q (error %v)", args, out, err)
+		}
+	}
+	refused("pylon answered 403: forbidden", apitest.User, "delete")
+	run(sent+"\n", "get", "--json")
 
 	run("deleted=certificate-renewal\n", "delete")
 	run(sent+"\n", "set", "--file", file(sent), "--json")

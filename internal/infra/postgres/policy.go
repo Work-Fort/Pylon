@@ -111,7 +111,7 @@ func (s *Store) DeleteGrant(ctx context.Context, id string, by domain.Role, keep
 		if role != domain.RoleNameSuperAdmin {
 			return nil
 		}
-		if by < domain.RoleSuperAdmin {
+		if !by.Allows(domain.RoleSuperAdmin) {
 			return domain.ErrSuperAdminRequired // rolls the delete back
 		}
 		if !keepSuperAdmin {
@@ -180,7 +180,7 @@ func (s *Store) AddGroupMember(ctx context.Context, m domain.GroupMember, by dom
 		if err != nil {
 			return err
 		}
-		if super && by < domain.RoleSuperAdmin {
+		if super && !by.Allows(domain.RoleSuperAdmin) {
 			return domain.ErrSuperAdminRequired
 		}
 		return conflictIfUnchanged(tx.ExecContext(ctx,
@@ -204,7 +204,7 @@ func (s *Store) RemoveGroupMember(ctx context.Context, group, principalType, pri
 		if err != nil {
 			return err
 		}
-		if super && by < domain.RoleSuperAdmin {
+		if super && !by.Allows(domain.RoleSuperAdmin) {
 			return domain.ErrSuperAdminRequired
 		}
 		if err := affected(tx.ExecContext(ctx,

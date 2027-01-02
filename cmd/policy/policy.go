@@ -41,7 +41,9 @@ func NewCmd() *cobra.Command {
 Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
 with a client certificate at the mTLS listener. Only a super admin can create or
 delete super_admin grants, and change the members of groups that have one. The
-role fort_icon allows only changing the fort icon (pylon fort-icon).
+role fort_icon allows only changing the fort icon (pylon fort-icon), and the role
+certificate_renewal only reading and replacing the certificate renewal descriptor
+(pylon certificate-renewal get and set).
 
 A principal is a user name or sub:<subject> (user), the name in a client
 certificate (mtls), or a group (group).`,
@@ -108,7 +110,8 @@ func (c *command) createGrant() *cobra.Command {
 		Use:   "create",
 		Short: "Give a principal a role",
 		Example: `  pylon policy grants create --type user --principal alice --role operator
-  pylon policy grants create --type mtls --principal designer --role fort_icon`,
+  pylon policy grants create --type mtls --principal designer --role fort_icon
+  pylon policy grants create --type mtls --principal renewer --role certificate_renewal`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var out pylonv1.PolicyGrant
@@ -130,7 +133,7 @@ func (c *command) createGrant() *cobra.Command {
 	}
 	required(cmd, &in.PrincipalType, "type", "Type of the principal: user, mtls or group")
 	required(cmd, &in.Principal, "principal", "Principal that gets the role")
-	required(cmd, &in.Role, "role", "Role: operator, super_admin or fort_icon (only change the fort icon)")
+	required(cmd, &in.Role, "role", "Role: operator, super_admin, fort_icon (only change the fort icon) or certificate_renewal (only read and replace the certificate renewal descriptor)")
 	return cmd
 }
 

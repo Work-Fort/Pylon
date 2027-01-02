@@ -20,28 +20,36 @@ const (
 	PrincipalMTLS  = "mtls"
 )
 
-// Role is an authorization tier. Higher values include all lower ones.
-type Role int
+// Role is a set of capabilities, one per bit. Roles don't form a ladder: compare
+// them only with Allows.
+type Role uint8
 
-// Authorization tiers.
+// Roles. Each includes the capabilities of the roles that it is made of.
 const (
 	// RoleNone may only read the service catalog.
-	RoleNone Role = iota
+	RoleNone Role = 0
 	// RoleFortIcon may additionally set and remove the fort icon, and nothing
 	// under /api/admin/.
-	RoleFortIcon
+	RoleFortIcon Role = 1 << 0
+	// RoleCertificateRenewal may additionally read and replace the certificate
+	// renewal descriptor, but not remove it, and nothing else.
+	RoleCertificateRenewal Role = 1 << 1
 	// RoleOperator may manage everything except who is a super admin.
-	RoleOperator
+	RoleOperator = RoleFortIcon | RoleCertificateRenewal | 1<<2
 	// RoleSuperAdmin may additionally grant and revoke super_admin, and change
 	// the members of groups that have it. Nothing else may need this role.
-	RoleSuperAdmin
+	RoleSuperAdmin = RoleOperator | 1<<3
 )
+
+// Allows reports whether r has every capability of req.
+func (r Role) Allows(req Role) bool { return r&req == req }
 
 // Role names as stored in grants.
 const (
-	RoleNameFortIcon   = "fort_icon"
-	RoleNameOperator   = "operator"
-	RoleNameSuperAdmin = "super_admin"
+	RoleNameFortIcon           = "fort_icon"
+	RoleNameCertificateRenewal = "certificate_renewal"
+	RoleNameOperator           = "operator"
+	RoleNameSuperAdmin         = "super_admin"
 )
 
 // Grant binds a principal to a role.
@@ -103,7 +111,7 @@ func (p PrincipalRef) matchesIdentity(c Claims) bool {
 	}
 }
 
-// ResolveRole returns the highest role the caller holds. permanent principals
+// ResolveRole returns the capabilities of all roles the caller holds. permanent principals
 // are super admins without a grant. Groups come from the OIDC token and from
 // locally managed memberships.
 func ResolveRole(c Claims, permanent []PrincipalRef, grants []Grant, members []GroupMember) Role {
@@ -135,9 +143,11 @@ func ResolveRole(c Claims, permanent []PrincipalRef, grants []Grant, members []G
 		case RoleNameSuperAdmin:
 			return RoleSuperAdmin
 		case RoleNameOperator:
-			role = max(role, RoleOperator)
+			role |= RoleOperator
 		case RoleNameFortIcon:
-			role = max(role, RoleFortIcon)
+			role |= RoleFortIcon
+		case RoleNameCertificateRenewal:
+			role |= RoleCertificateRenewal
 		}
 	}
 	return role
