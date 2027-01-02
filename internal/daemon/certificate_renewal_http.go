@@ -17,13 +17,12 @@ import (
 )
 
 // registerCertificateRenewal adds the API for the certificate renewal
-// descriptor. Everyone signed in reads it in GET /api/services.
+// descriptor. Everyone signed in reads it in GET /api/services. The role
+// certificate_renewal can keep it current, but only operators remove it.
 func (a *Admin) registerCertificateRenewal(mux *http.ServeMux) {
-	operator := func(h http.HandlerFunc) http.HandlerFunc { return a.require(domain.RoleOperator, h) }
-
-	mux.HandleFunc("GET /api/admin/certificate-renewal", operator(a.getCertificateRenewal))
-	mux.HandleFunc("PUT /api/admin/certificate-renewal", operator(a.putCertificateRenewal))
-	mux.HandleFunc("DELETE /api/admin/certificate-renewal", operator(a.deleteCertificateRenewal))
+	mux.HandleFunc("GET /api/admin/certificate-renewal", a.require(domain.RoleCertificateRenewal, a.getCertificateRenewal))
+	mux.HandleFunc("PUT /api/admin/certificate-renewal", a.require(domain.RoleCertificateRenewal, a.putCertificateRenewal))
+	mux.HandleFunc("DELETE /api/admin/certificate-renewal", a.require(domain.RoleOperator, a.deleteCertificateRenewal))
 }
 
 func (a *Admin) getCertificateRenewal(w http.ResponseWriter, r *http.Request) {

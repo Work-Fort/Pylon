@@ -32,7 +32,7 @@ func Run(t *testing.T, newDB New) {
 		{"SuperAdminBoundary", testSuperAdminBoundary},
 		{"ThemeRoundTrip", testThemeRoundTrip},
 		{"FortIcon", testFortIcon},
-		{"FortIconGrants", testFortIconGrants},
+		{"NarrowGrants", testNarrowGrants},
 		{"CertificateRenewal", testCertificateRenewal},
 		{"JWKS", testJWKS},
 		{"ServiceCommandsPathRoundTrip", testServiceCommandsPathRoundTrip},

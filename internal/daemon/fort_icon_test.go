@@ -221,13 +221,35 @@ func checkInfo(t *testing.T, what string, info *pylonv1.FortIconInfo, sha256 str
 
 func (p iconPylon) grant(t *testing.T, as, principalType, principal string) string {
 	t.Helper()
+	return p.grantRole(t, as, principalType, principal, "fort_icon")
+}
+
+func (p iconPylon) grantRole(t *testing.T, as, principalType, principal, role string) string {
+	t.Helper()
 	var out struct{ ID, Role string }
-	body := `{"principal_type":"` + principalType + `","principal":"` + principal + `","role":"fort_icon"}`
+	body := `{"principal_type":"` + principalType + `","principal":"` + principal + `","role":"` + role + `"}`
 	raw := p.expect(t, as, "POST", "/api/admin/policy/grants", []byte(body), http.StatusCreated)
-	if err := json.Unmarshal(raw, &out); err != nil || out.ID == "" || out.Role != "fort_icon" {
+	if err := json.Unmarshal(raw, &out); err != nil || out.ID == "" || out.Role != role {
 		t.Fatalf("grant = %s (error %v)", raw, err)
 	}
 	return out.ID
+}
+
+// routesUnder returns the method and path of every route of Pylon with this
+// prefix, also one that is added later.
+func routesUnder(t *testing.T, prefix string) [][2]string {
+	t.Helper()
+	var found [][2]string
+	for pattern := range scanSource(t, "../../internal").endpoints {
+		method, path, ok := strings.Cut(pattern, " ")
+		if !ok {
+			method, path = "GET", pattern+"nothing" // a whole subtree
+		}
+		if strings.HasPrefix(path, prefix) {
+			found = append(found, [2]string{method, regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(path, "x")})
+		}
+	}
+	return found
 }
 
 func TestFortIconAccess(t *testing.T) {
@@ -268,17 +290,7 @@ func TestFortIconAccess(t *testing.T) {
 	}
 	check("op", "super")
 
-	// Every route under /api/admin/, also one that is added later.
-	var adminRoutes [][2]string
-	for pattern := range scanSource(t, "../../internal").endpoints {
-		method, path, ok := strings.Cut(pattern, " ")
-		if !ok {
-			method, path = "GET", pattern+"nothing" // a whole subtree
-		}
-		if strings.HasPrefix(path, "/api/admin/") {
-			adminRoutes = append(adminRoutes, [2]string{method, regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(path, "x")})
-		}
-	}
+	adminRoutes := routesUnder(t, "/api/admin/")
 	for _, name := range []string{"settings", "services", "policy/grants", "theme", "telemetry", "update-notices", "certificate-renewal", "catalog-sources", "ceremony-origins", "endpoints"} {
 		if !slices.ContainsFunc(adminRoutes, func(r [2]string) bool { return r[1] == "/api/admin/"+name }) {
 			t.Errorf("found no route /api/admin/%s in %v", name, adminRoutes)

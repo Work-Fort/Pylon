@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -118,6 +119,38 @@ func TestMigrationAllowsFortIconGrants(t *testing.T) {
 	}
 	if _, err := s.GetFortIcon(ctx); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("GetFortIcon: %v, want ErrNotFound", err)
+	}
+}
+
+// The migration keeps the grants of a version that had only the role fort_icon.
+func TestMigrationAllowsCertificateRenewalGrants(t *testing.T) {
+	ctx, databaseURL := t.Context(), postgrestest.URL(t)
+	s, db := open(t, databaseURL), connect(t, databaseURL)
+	var want []domain.Grant
+	for _, role := range []string{"super_admin", "operator", "fort_icon"} {
+		g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, g)
+	}
+	if _, err := db.Exec(`ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
+			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator', 'fort_icon'));
+		DELETE FROM schema_migrations WHERE version >= 8`); err != nil {
+		t.Fatal(err)
+	}
+	renewal := domain.Grant{PrincipalType: "mtls", Principal: "renewer", Role: "certificate_renewal"}
+	if _, err := s.CreateGrant(ctx, renewal); err == nil {
+		t.Fatal("the old schema takes certificate_renewal")
+	}
+	s = open(t, databaseURL)
+	g, err := s.CreateGrant(ctx, renewal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, g)
+	if grants, err := s.ListGrants(ctx); err != nil || !slices.Equal(grants, want) {
+		t.Errorf("grants = %+v, %v; want %+v", grants, err, want)
 	}
 }
 

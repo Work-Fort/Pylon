@@ -53,7 +53,7 @@ func (h *previewAPI) registrar(w http.ResponseWriter, r *http.Request) bool {
 			writeStoreError(w, err)
 			return false
 		}
-		if role >= domain.RoleOperator {
+		if role.Allows(domain.RoleOperator) {
 			return true
 		}
 	}

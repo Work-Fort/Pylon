@@ -89,7 +89,7 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 		}
 		next(w, r, routes.Caller{
 			Source:   sourceOf(claims, h.sources),
-			Operator: role >= domain.RoleOperator,
+			Operator: role.Allows(domain.RoleOperator),
 			Project: func(id string) bool {
 				return h.projects != nil && h.projects.AllowsProject(claims, id)
 			},
@@ -97,8 +97,8 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 	})
 }
 
-// asAdmin is as for /api/admin/, which is closed to those who may only change
-// the Fort's icon. Project members among them have /v1/endpoints.
+// asAdmin is as for /api/admin/, which is closed to those with only narrow
+// roles, such as fort_icon. Project members among them have /v1/endpoints.
 func (h *routeAPI) asAdmin(next func(http.ResponseWriter, *http.Request, routes.Caller)) http.HandlerFunc {
 	allowed := h.as(next)
 	return requireClaims(func(w http.ResponseWriter, r *http.Request) {
@@ -108,8 +108,8 @@ func (h *routeAPI) asAdmin(next func(http.ResponseWriter, *http.Request, routes.
 			writeStoreError(w, err)
 			return
 		}
-		if role == domain.RoleFortIcon {
-			writeError(w, http.StatusForbidden, "the fort_icon role only allows changing the Fort's icon")
+		if role != domain.RoleNone && !role.Allows(domain.RoleOperator) {
+			writeError(w, http.StatusForbidden, "your role does not allow managing endpoints here")
 			return
 		}
 		allowed(w, r)

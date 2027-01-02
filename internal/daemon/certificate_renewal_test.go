@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/daemon"
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
+	"github.com/Work-Fort/Pylon/internal/picturetest"
 	"github.com/Work-Fort/Pylon/internal/renewaltest"
 )
 
@@ -244,5 +246,114 @@ func TestCertificateRenewalIsNeverFromAService(t *testing.T) {
 	}
 	if got := list().CertificateRenewal; !proto.Equal(got, own) {
 		t.Errorf("listed %v, want Pylon's own %v", got, own)
+	}
+}
+
+// The role certificate_renewal allows GET and PUT of the descriptor, and nothing
+// else. Neither narrow role gives what the other one does.
+func TestCertificateRenewalRole(t *testing.T) {
+	p := startIconPylon(t, filepath.Join(t.TempDir(), "pylon.db"))
+	body := []byte(renewaltest.JSON(t, renewaltest.Descriptor(t)))
+	picture := picturetest.PNG(t, 40, 40)
+	adminRoutes, v1Routes := routesUnder(t, "/api/admin/"), routesUnder(t, "/v1/")
+	operatorRoutes := [][2]string{
+		{"GET", "/v1/network-policies"}, {"GET", "/v1/internal-suffixes"},
+		{"GET", "/v1/host-suffix-grants"}, {"GET", "/v1/certificate-settings"}, {"PATCH", "/v1/certificate-settings"},
+	}
+	for _, r := range operatorRoutes {
+		if !slices.Contains(v1Routes, r) {
+			t.Errorf("found no route %v in %v", r, v1Routes)
+		}
+	}
+
+	// check uses everything as the caller, who may do only what is true.
+	check := func(what, caller string, icon, renewal bool) {
+		t.Helper()
+		status := func(allowed bool, code int) int {
+			if allowed {
+				return code
+			}
+			return http.StatusForbidden
+		}
+		p.expect(t, "op", "PUT", adminRenewal, body, http.StatusOK)
+		p.expect(t, caller, "GET", adminRenewal, nil, status(renewal, http.StatusOK))
+		p.expect(t, caller, "PUT", adminRenewal, body, status(renewal, http.StatusOK))
+		p.expect(t, caller, "DELETE", adminRenewal, nil, http.StatusForbidden)
+		p.expect(t, "op", "GET", adminRenewal, nil, http.StatusOK) // still there
+
+		if got := p.listed(t, caller).GetCanEdit(); got != icon {
+			t.Errorf("%s: can_edit = %v, want %v", what, got, icon)
+		}
+		p.expect(t, caller, "PUT", fortIcon, picture, status(icon, http.StatusOK))
+		p.expect(t, caller, "DELETE", fortIcon, nil, status(icon, http.StatusNoContent))
+
+		for _, r := range adminRoutes {
+			if r[1] == adminRenewal {
+				continue
+			}
+			want := http.StatusForbidden
+			if !icon && !renewal && strings.HasPrefix(r[1], "/api/admin/endpoints") {
+				continue // open to project members without a role
+			}
+			if rr := p.send(t, caller, r[0], r[1], []byte("{}")); rr.Code != want {
+				t.Errorf("%s: %s %s = %d, want %d", what, r[0], r[1], rr.Code, want)
+			}
+		}
+		for _, r := range operatorRoutes {
+			if rr := p.send(t, caller, r[0], r[1], []byte("{}")); rr.Code != http.StatusForbidden {
+				t.Errorf("%s: %s %s = %d, want 403", what, r[0], r[1], rr.Code)
+			}
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		caller, principalType, principal string
+	}{
+		"user":        {"user", "user", "alice"},
+		"group":       {"user", "group", "renewers"},
+		"certificate": {worker, "mtls", "agt_worker"},
+	} {
+		if tc.principalType == "group" {
+			p.expect(t, "op", "POST", "/api/admin/policy/groups/renewers/members", []byte(`{"principal_type":"user","principal":"alice"}`), http.StatusCreated)
+		}
+		for _, granter := range []string{"op", "super"} {
+			revoke := func(id string) {
+				t.Helper()
+				p.expect(t, granter, "DELETE", "/api/admin/policy/grants/"+id, nil, http.StatusNoContent)
+			}
+			check(name+" without a role", tc.caller, false, false)
+			// A role changes nothing under /v1/.
+			before := map[[2]string]int{}
+			for _, r := range v1Routes {
+				before[r] = p.send(t, tc.caller, r[0], r[1], []byte("{}")).Code
+			}
+			renewal := p.grantRole(t, granter, tc.principalType, tc.principal, "certificate_renewal")
+			check(name+" with certificate_renewal", tc.caller, false, true)
+			for _, r := range v1Routes {
+				if rr := p.send(t, tc.caller, r[0], r[1], []byte("{}")); rr.Code != before[r] {
+					t.Errorf("%s with certificate_renewal: %s %s = %d, without %d", name, r[0], r[1], rr.Code, before[r])
+				}
+			}
+			icon := p.grantRole(t, granter, tc.principalType, tc.principal, "fort_icon")
+			check(name+" with both", tc.caller, true, true)
+			revoke(renewal)
+			check(name+" with fort_icon", tc.caller, true, false)
+			revoke(icon)
+		}
+	}
+
+	// The role takes nothing from who has a higher one.
+	p.grantRole(t, "op", "user", "root", "certificate_renewal")
+	p.grantRole(t, "op", "group", "agent-operations", "certificate_renewal")
+	for _, caller := range []string{"op", "super"} {
+		p.expect(t, caller, "PUT", adminRenewal, body, http.StatusOK)
+		p.expect(t, caller, "GET", adminRenewal, nil, http.StatusOK)
+		p.expect(t, caller, "DELETE", adminRenewal, nil, http.StatusNoContent)
+		p.expect(t, caller, "GET", "/api/admin/endpoints", nil, http.StatusOK)
+		p.expect(t, caller, "PUT", fortIcon, picture, http.StatusOK)
+	}
+	out := p.expect(t, "op", "POST", "/api/admin/policy/grants", []byte(`{"principal_type":"user","principal":"eve","role":"renewer"}`), http.StatusBadRequest)
+	if !strings.Contains(string(out), "role must be operator, super_admin, fort_icon or certificate_renewal") {
+		t.Errorf("an unknown role answered %s", out)
 	}
 }

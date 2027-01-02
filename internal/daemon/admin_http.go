@@ -60,14 +60,14 @@ func (a *Admin) register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/admin/policy/groups/{group}/members/{principal}", operator(a.removeGroupMember))
 }
 
-func (a *Admin) require(min domain.Role, next http.HandlerFunc) http.HandlerFunc {
-	return a.requireOr(min, func(w http.ResponseWriter, _ *http.Request) {
+func (a *Admin) require(req domain.Role, next http.HandlerFunc) http.HandlerFunc {
+	return a.requireOr(req, func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden")
 	}, next)
 }
 
-// requireOr passes callers with a lower role than min to denied.
-func (a *Admin) requireOr(min domain.Role, denied, next http.HandlerFunc) http.HandlerFunc {
+// requireOr passes callers whose role does not allow req to denied.
+func (a *Admin) requireOr(req domain.Role, denied, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := ClaimsFromContext(r.Context())
 		if !ok {
@@ -79,7 +79,7 @@ func (a *Admin) requireOr(min domain.Role, denied, next http.HandlerFunc) http.H
 			writeStoreError(w, err)
 			return
 		}
-		if role < min {
+		if !role.Allows(req) {
 			denied(w, r)
 			return
 		}
@@ -351,7 +351,7 @@ func (a *Admin) policyRole(w http.ResponseWriter, r *http.Request) (domain.Role,
 // checks the grants.
 func (a *Admin) groupRole(w http.ResponseWriter, r *http.Request, group string) (domain.Role, bool) {
 	role, ok := a.policyRole(w, r)
-	if ok && role < domain.RoleSuperAdmin && slices.Contains(a.permanent, domain.PrincipalRef{Type: domain.PrincipalGroup, Principal: group}) {
+	if ok && !role.Allows(domain.RoleSuperAdmin) && slices.Contains(a.permanent, domain.PrincipalRef{Type: domain.PrincipalGroup, Principal: group}) {
 		writeStoreError(w, domain.ErrSuperAdminRequired)
 		return role, false
 	}
@@ -376,8 +376,8 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, err := checkPrincipal(in.GetPrincipalType(), in.GetPrincipal(), true)
-	if err == nil && !slices.Contains([]string{domain.RoleNameOperator, domain.RoleNameSuperAdmin, domain.RoleNameFortIcon}, in.GetRole()) {
-		err = errors.New("role must be operator, super_admin or fort_icon")
+	if err == nil && !slices.Contains([]string{domain.RoleNameOperator, domain.RoleNameSuperAdmin, domain.RoleNameFortIcon, domain.RoleNameCertificateRenewal}, in.GetRole()) {
+		err = errors.New("role must be operator, super_admin, fort_icon or certificate_renewal")
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -387,7 +387,7 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if in.GetRole() == domain.RoleNameSuperAdmin && role < domain.RoleSuperAdmin {
+	if in.GetRole() == domain.RoleNameSuperAdmin && !role.Allows(domain.RoleSuperAdmin) {
 		writeStoreError(w, domain.ErrSuperAdminRequired)
 		return
 	}
