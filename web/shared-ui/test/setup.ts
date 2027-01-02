@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Node 22+ ships an experimental global `localStorage` that is undefined without
-// `--localstorage-file` and shadows jsdom's. Install an in-memory Storage.
-const store = new Map<string, string>();
-const memoryStorage: Storage = {
-  get length() {
-    return store.size;
-  },
-  clear: () => store.clear(),
-  getItem: (k) => store.get(k) ?? null,
-  key: (i) => [...store.keys()][i] ?? null,
-  removeItem: (k) => void store.delete(k),
-  setItem: (k, v) => void store.set(k, String(v)),
-};
-Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage, configurable: true });
+// WorkFort keeps state in a service's database, never in the browser, so any use
+// of browser storage fails the test. Vitest's global is not jsdom's own window.
+function banStorage(target: object, name: string) {
+  const fail = () => {
+    throw new Error(`${name}: browser storage is banned, keep state in the database`);
+  };
+  // Not enumerable: Lit's build for Node copies all enumerable globals when it loads.
+  Object.defineProperty(target, name, { get: fail, set: fail, configurable: true, enumerable: false });
+}
+for (const scope of new Set([globalThis, document.defaultView!])) {
+  for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) banStorage(scope, name);
+}
+banStorage(document, 'cookie');
 
 // jsdom does not implement scrolling; the router calls it after navigation.
 window.scrollTo = () => {};
