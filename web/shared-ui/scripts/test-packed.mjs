@@ -21,7 +21,12 @@ else {
   run('pnpm', ['pack', '--out', join(host, 'shared-ui.tgz')], process.cwd());
 }
 const files = execFileSync('tar', ['-tzf', join(host, 'shared-ui.tgz')], { encoding: 'utf8' }).trim().split('\n').sort();
-const want = ['LICENSE.md', 'README.md', 'dist/lib/access.js', 'dist/lib/access/mount.d.ts', 'dist/lib/boundary.d.ts', 'dist/lib/library/access.d.ts', 'package.json'];
+const want = [
+  'LICENSE.md', 'README.md', 'package.json',
+  ...['access.js', 'profile.js', 'styles.js', 'time.js',
+    'boundary.d.ts', 'access/mount.d.ts', 'library/access.d.ts', 'library/profile.d.ts',
+    'profile/card.d.ts', 'profile/mention.d.ts', 'profile/presence.d.ts', 'time/index.d.ts'].map((f) => `dist/lib/${f}`),
+];
 if (files.join() !== want.map((f) => `package/${f}`).sort().join()) throw new Error(`the tarball has ${files.join(', ')}`);
 
 // The host has the versions that this workspace has, so its lockfile decides here too.
@@ -38,16 +43,19 @@ writeFileSync(join(host, 'pnpm-workspace.yaml'), 'packages: ["."]\nstrictPeerDep
 // Resolves the package as a host would, so it needs the registry, or pnpm's cache from an earlier run.
 run('pnpm', ['install', '--prefer-offline', '--no-frozen-lockfile']);
 
+const hosts = ['host.ts', 'host-profile.ts', 'host-time.ts']; // Code of a host, one for each export.
 mkdirSync(join(host, 'test/builds'), { recursive: true });
 mkdirSync(join(host, 'src'));
 for (const f of readdirSync('test').filter((f) => ['fixture.ts', 'data.ts', 'setup.ts'].includes(f))) cpSync(join('test', f), join(host, 'test', f));
-for (const f of ['contract.ts', 'packed.test.ts', 'host.ts']) cpSync(join('test/builds', f), join(host, 'test/builds', f));
+for (const f of ['contract.ts', 'packed.test.ts', ...hosts]) cpSync(join('test/builds', f), join(host, 'test/builds', f));
 cpSync('src/boundary.ts', join(host, 'src/boundary.ts')); // Only types, for the tests.
 cpSync('vitest.packed.config.ts', join(host, 'vitest.config.ts'));
 
-// The declarations stand on their own, in both ways of finding modules.
+// The declarations of each export stand on their own, in both ways of finding modules.
 for (const [module, moduleResolution] of [['ESNext', 'bundler'], ['NodeNext', 'nodenext']]) {
-  run('pnpm', ['exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
-    '--module', module, '--moduleResolution', moduleResolution, 'test/builds/host.ts']);
+  for (const f of hosts) {
+    run('pnpm', ['exec', 'tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'ES2022', '--lib', 'ES2022,DOM', '--types', 'node',
+      '--module', module, '--moduleResolution', moduleResolution, `test/builds/${f}`]);
+  }
 }
 run('pnpm', ['exec', 'vitest', 'run']);

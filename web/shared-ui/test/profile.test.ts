@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+import '@voidable/ui';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  formatPresence, holdStateLabel, mountMention, mountProfileCard, unmountMention, unmountProfileCard,
+  type IdentityCard, type PresenceInput, type ProfileCardProps,
+} from '../src/library/profile';
+import { formatFullTimestamp, formatLocalizedTimestamp } from '../src/time';
+
+let el: HTMLElement;
+beforeEach(() => { el = document.body.appendChild(document.createElement('div')); });
+afterEach(() => {
+  unmountProfileCard(el);
+  unmountMention(el);
+  document.body.replaceChildren();
+  window.dispatchEvent(new CustomEvent('workfort:time-zone', { detail: null }));
+  window.dispatchEvent(new CustomEvent('workfort:hour-cycle', { detail: null }));
+});
+
+const GREEN = { tone: 'online', dotColor: 'green' };
+const YELLOW = { tone: 'away', dotColor: 'yellow' };
+const GRAY = { tone: 'offline', dotColor: 'gray' };
+const HOLDS = [
+  ['accepted', 'Hold requested'], ['holding', 'Holding'], ['quiesced', 'Stopped'], ['partial', 'Partly stopped'],
+  ['paused_unconfirmed', 'Paused, not confirmed'], ['released', 'Released'],
+] as const;
+
+describe('presence', () => {
+  it.each<[PresenceInput['type'], boolean, string | undefined, string, object]>([
+    ['agent', true, 'working', 'Working', GREEN],
+    ['agent', true, 'active', 'Working', GREEN],
+    ['agent', true, 'idle', 'Idle', YELLOW],
+    ['agent', true, '', 'Idle', YELLOW],
+    ['agent', true, undefined, 'Idle', YELLOW],
+    ['agent', true, 'waking', 'Idle', YELLOW],
+    ['agent', true, 'something-new', 'Idle', YELLOW],
+    ['agent', false, 'waking', 'Waking', GRAY],
+    ['agent', false, 'working', 'Offline', GRAY],
+    ['agent', false, '', 'Offline', GRAY],
+    ['service', true, '', 'Online', GREEN],
+    ['service', true, 'idle', 'Online', GREEN],
+    ['service', false, 'idle', 'Offline', GRAY],
+    ['user', true, 'idle', 'Away', YELLOW],
+    ['user', true, 'active', 'Online', GREEN],
+    ['user', true, '', 'Online', GREEN],
+    ['user', false, 'idle', 'Offline', GRAY],
+    ['user', false, 'waking', 'Offline', GRAY],
+  ])('of a(n) %s with online %s and state %j is %s', (type, online, state, label, look) => {
+    expect(formatPresence({ type, online, state })).toEqual({ label, ...look });
+  });
+
+  it.each(HOLDS)('of an agent on hold (%s) is %s, whatever else it says', (holdState, label) => {
+    expect(holdStateLabel(holdState)).toBe(label);
+    for (const online of [true, false]) expect(formatPresence({ type: 'agent', online, state: 'working', holdState })).toEqual({ label, ...YELLOW });
+  });
+
+  it('shows an unknown hold as it is, and no hold for an empty one', () => {
+    expect(holdStateLabel('constructor')).toBe('constructor');
+    expect(formatPresence({ type: 'agent', online: true, state: 'working', holdState: ' ' })?.label).toBe('Working');
+  });
+
+  it('is nothing when nothing is known', () => {
+    expect(formatPresence(null)).toBeNull();
+    expect(formatPresence(undefined)).toBeNull();
+  });
+});
+
+const agent: IdentityCard = { type: 'agent', username: 'archive-dev', presence: { online: true, state: 'working' } };
+const show = (props: ProfileCardProps) => { mountProfileCard(el, props); return el.querySelector('.wf-profile')!; };
+/** The text of each line of the card, without the avatar, which draws its initials later. */
+const lines = () => {
+  const card = el.querySelector('.wf-profile')!.cloneNode(true) as HTMLElement;
+  card.querySelector('void-avatar')?.remove();
+  return [...card.children].map((line) => line.textContent);
+};
+const rows = () => [...el.querySelectorAll('dl > div')].map((row) => [...row.children].map((cell) => cell.textContent));
+const dot = () => el.querySelector('void-status-dot')?.getAttribute('status');
+
+describe('the card', () => {
+  it('shows an agent from top to bottom', () => {
+    const lastSeen = '2025-12-14T15:30:00Z';
+    show({
+      ...agent, heldHandle: 'archive', workItem: 'wi_12', lastSeen,
+      recorded: {
+        model: 'm', resolvedModel: 'm-1', requestedModel: 'm-large', provider: 'acme', account: 'team-a',
+        harness: 'acp', harnessVersion: '1.2', runtime: 'vm', adjutantVersion: '0.9',
+      },
+      live: { model: 'm-2', account: 'team-b' },
+    });
+    expect(lines()).toEqual([
+      '@archive-devAgent', 'Holds @archive', 'Workingwi_12', `Last seen ${formatLocalizedTimestamp(lastSeen)}`,
+      expect.stringMatching(/^When this message was sent.*Currently: m-2$/),
+    ]);
+    expect(dot()).toBe('online');
+    expect(el.querySelector('.wf-profile-status code')!.textContent).toBe('wi_12');
+    expect(el.querySelector('time')!.getAttribute('datetime')).toBe(lastSeen);
+    expect(el.querySelector('time')!.title).toBe(formatFullTimestamp(lastSeen));
+    expect(rows()).toEqual([
+      ['Model', 'm-1'], ['Requested', 'm-large'], ['Provider', 'acme'], ['Account', 'team-a'], ['Harness', 'acp 1.2'], ['Runtime', 'vm (Adjutant 0.9)'],
+    ]);
+    expect(el.textContent).not.toMatch(/team-b|—/);
+  });
+
+  it('shows what runs now when the message recorded nothing, without the account', () => {
+    show({ ...agent, live: { model: 'm-2', requestedModel: 'm-2', account: 'team-b' } });
+    expect(el.querySelector('.wf-profile-runtime')!.textContent).toBe('CurrentModelm-2');
+    show({ ...agent, live: { account: 'team-b' } });
+    expect(el.querySelector('.wf-profile-runtime')).toBeNull();
+    show({ ...agent, recorded: { model: 'm-2' }, live: { resolvedModel: 'm-2' } });
+    expect(el.textContent).not.toContain('Currently');
+  });
+
+  it('has no state line when presence isn’t known, and no "Last seen" without a time', () => {
+    show({ type: 'agent', username: 'archive-dev', presence: null, workItem: 'wi_12', lastSeen: 'soon' });
+    expect(lines()).toEqual(['@archive-devAgent']);
+    expect(dot()).toBeUndefined();
+  });
+
+  it.each(HOLDS)('shows a hold (%s) with a yellow dot', (holdState, label) => {
+    show({ ...agent, presence: { online: true, state: 'working', holdState } });
+    expect(el.querySelector('.wf-profile-status')!.textContent).toBe(label);
+    expect(dot()).toBe('away');
+  });
+
+  it('shows a person with their picture, or initials on their colour when there is none or it doesn’t load', async () => {
+    const person: IdentityCard = { type: 'user', username: 'mara', displayName: 'Mara Lind', presence: { online: true, state: 'idle' }, live: { model: 'm' } };
+    show({ ...person, avatarUrl: '/mara.png' });
+    expect(lines()).toEqual(['Mara Lind', 'Away']);
+    const avatar = () => el.querySelector<HTMLElement>('void-avatar')!;
+    await vi.waitFor(() => expect(avatar().querySelector('img')!.getAttribute('src')).toBe('/mara.png'));
+    avatar().querySelector('img')!.dispatchEvent(new Event('error'));
+    await vi.waitFor(() => expect(avatar().textContent).toBe('ML'));
+    const colour = avatar().getAttribute('data-void-color');
+    expect(colour).toMatch(/^[1-8]$/);
+    show({ type: 'user', username: '@mara' });
+    await vi.waitFor(() => expect(avatar().textContent).toBe('MA'));
+    expect(avatar().getAttribute('data-void-color')).toBe(colour);
+    expect(el.querySelector('.wf-profile-name')!.textContent).toBe('@mara');
+  });
+
+  it('marks a service', () => {
+    show({ type: 'service', username: 'tide-bot', presence: { online: true, state: 'idle' } });
+    expect(el.querySelector('void-badge')!.textContent).toBe('Service');
+    expect(el.querySelector('.wf-profile-status')!.textContent).toBe('Online');
+  });
+
+  it.each<[ProfileCardProps, string[]]>([
+    [{ kind: 'unheld', handle: 'archive' }, ['@archive', 'Nobody holds this role right now']],
+    [{ kind: 'group', handle: 'night-crew', memberCount: 6 }, ['@night-crew', '6 members']],
+    [{ kind: 'group', handle: 'night-crew', label: 'Night crew', memberCount: 1 }, ['Night crew', '1 member']],
+    [{ kind: 'group', handle: 'night-crew', memberCount: 0 }, ['@night-crew', '0 members']],
+    [{ kind: 'unknown', name: '@nobody' }, ['@nobody', 'No details available']],
+  ])('has two lines and no state for %j', (props, want) => {
+    show(props);
+    expect(lines()).toEqual(want);
+    expect(dot()).toBeUndefined();
+  });
+
+  it('puts names in as text', () => {
+    show({ ...agent, displayName: '<img src=x>', workItem: '<b>1</b>' });
+    expect(el.querySelector('.wf-profile-name')!.textContent).toBe('<img src=x>');
+    expect(el.querySelector('b, .wf-profile-name img')).toBeNull();
+  });
+
+  it('follows the host’s time zone and hour format until it is unmounted', () => {
+    const lastSeen = '2026-12-14T21:30:00Z';
+    show({ ...agent, lastSeen });
+    const time = el.querySelector('time')!;
+    window.dispatchEvent(new CustomEvent('workfort:time-zone', { detail: { offsets: [{ fromUtcMs: 0, offsetMinutes: -360 }] } }));
+    window.dispatchEvent(new CustomEvent('workfort:hour-cycle', { detail: { hourCycle: 'h23' } }));
+    expect(time.textContent).toContain('15:30');
+    expect(time.title).toContain('15:30:00');
+    window.dispatchEvent(new CustomEvent('workfort:hour-cycle', { detail: { hourCycle: 'h12' } }));
+    expect(time.textContent).toMatch(/3:30\sPM/);
+    unmountProfileCard(el);
+    expect(el.childNodes).toHaveLength(0);
+    window.dispatchEvent(new CustomEvent('workfort:time-zone', { detail: { offsets: [{ fromUtcMs: 0, offsetMinutes: 0 }] } }));
+    expect(time.textContent).toMatch(/3:30\sPM/);
+  });
+});
+
+describe('the mention', () => {
+  const button = () => el.querySelector('button')!;
+  const hover = () => el.querySelector('void-hover-card')!;
+  const opened = () => vi.waitFor(() => { expect(hover().open).toBe(true); expect(button().getAttribute('aria-describedby')).toBe(el.querySelector('void-hover-card-content')!.id); });
+  const closed = () => vi.waitFor(() => { expect(hover().open).toBe(false); expect(el.querySelector('.wf-profile')).toBeNull(); });
+  const mention = (isSelf = false) => mountMention(el, { name: 'archive', isSelf, profile: { ...agent, heldHandle: 'archive' } });
+
+  it('is a button with the name, never underlined, and marked when it is the reader', () => {
+    mention();
+    expect(button().textContent).toBe('@archive');
+    expect(button().type).toBe('button');
+    for (const type of ['pointerenter', 'mouseover']) button().dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    expect(getComputedStyle(button()).textDecoration).toMatch(/^none/);
+    const pill = el.querySelector('.wf-mention')!;
+    expect(pill.hasAttribute('data-self')).toBe(false);
+    mention(true);
+    expect(el.querySelector('.wf-mention')).toBe(pill);
+    expect(pill.hasAttribute('data-self')).toBe(true);
+  });
+
+  it('opens its card with a click, and closes it with Escape or a press outside', async () => {
+    mention();
+    expect(el.querySelector('.wf-profile')).toBeNull();
+    for (const close of [
+      () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+      () => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true })),
+    ]) {
+      button().click();
+      await opened();
+      expect(lines()).toEqual(['@archive-devAgent', 'Holds @archive', 'Working']);
+      el.querySelector('.wf-profile')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+      expect(hover().open).toBe(true);
+      close();
+      await closed();
+      expect(button().hasAttribute('aria-describedby')).toBe(false);
+    }
+  });
+
+  it('opens its card on focus and on hover', async () => {
+    mention();
+    button().focus();
+    await opened();
+    button().blur();
+    await closed();
+    button().dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await opened();
+  });
+
+  it('keeps an open card open when it is mounted again, with the new details', async () => {
+    mention();
+    button().click();
+    await opened();
+    mountMention(el, { name: 'archive', profile: { ...agent, presence: { online: false } } });
+    expect(hover().open).toBe(true);
+    expect(lines()).toEqual(['@archive-devAgent', 'Offline']);
+  });
+
+  it('leaves nothing behind', async () => {
+    mention();
+    button().click();
+    await opened();
+    unmountMention(el);
+    expect(el.childNodes).toHaveLength(0);
+    unmountMention(el);
+  });
+
+  it('keeps a click on the card from what it is in', async () => {
+    const row = vi.fn();
+    el.addEventListener('click', row);
+    mention();
+    button().click();
+    await opened();
+    row.mockClear();
+    el.querySelector<HTMLElement>('.wf-profile')!.click();
+    expect(row).not.toHaveBeenCalled();
+  });
+});

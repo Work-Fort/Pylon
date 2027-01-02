@@ -4,6 +4,7 @@ import { createEffect, createSignal, onCleanup, Show, type Component } from 'sol
 import { render } from '@solidjs/web';
 import type { AccessProps, BundlesProps, ServiceAccessProps } from '../boundary';
 import { fetchPolicyServices, serviceRoot, type PolicyService } from '../lib/services';
+import { addStyles } from '../lib/styles';
 import css from './access.css?inline';
 import { Bundles } from './bundles';
 import { BusyContext, createBusy } from './busy';
@@ -52,25 +53,11 @@ const OneService: Component<{ hive: string; services: PolicyService[]; mount: Se
   </Show>
 );
 
-let styled = false;
-/** The styles come with the code, so that both builds are one file. Adopted sheets also work under a strict `style-src`. */
-function addStyles(): void {
-  if (styled) return;
-  styled = true;
-  if ('adoptedStyleSheets' in document && 'replaceSync' in CSSStyleSheet.prototype) {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(css);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  } else {
-    document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
-  }
-}
-
 const mounted = new WeakMap<HTMLElement, () => void>();
 
 export function mount(el: HTMLElement, props: AccessProps): void {
   unmount(el);
-  addStyles();
+  addStyles(css);
   // A copy: later changes to the host's object mean nothing.
   const given = { ...props };
   mounted.set(el, render(() => <Access mount={given} />, el));

@@ -1,7 +1,12 @@
 # @workfort/ui
 
-The WorkFort UI that several hosts show: at first the access editor, which says who can do what in each service of a
-fort and lets people change it. It has one source and two builds.
+The WorkFort UI that several hosts show:
+
+- **`./access`**: the access editor, which says who can do what in each service of a fort and lets people change it.
+- **`./profile`**: mentions, profile cards and the words for presence.
+- **`./time`**: times in the host's time zone and hour format.
+
+The access editor has one source and two builds. The other two are only in the npm package.
 
 | Build | For | Solid | Voidable, its theme and Lit |
 |---|---|---|---|
@@ -27,6 +32,39 @@ save is running, `onBusyChange` has said `true` and the element contains `data-w
 The entry in Pylon is a Module Federation container with the module `./access`, which has the same two functions. It
 takes `@voidable/ui` from the share scope. It is a single file, so an open page never misses a chunk when Pylon is
 upgraded or rolled back.
+
+### Mentions and profile cards
+
+```ts
+import { formatPresence, mountMention, mountProfileCard, unmountMention, unmountProfileCard } from '@workfort/ui/profile';
+
+const profile = {
+  type: 'agent', username: 'archive-dev', heldHandle: 'archive',
+  presence: { online: true, state: 'working' }, workItem: 'wi_12', lastSeen: '2026-12-14T15:30:00Z',
+};
+mountMention(span, { name: 'archive', isSelf: false, profile }); // Opens the card.
+mountProfileCard(div, { kind: 'group', handle: 'night-crew', memberCount: 6 });
+formatPresence({ type: 'agent', online: true, state: 'idle' }); // { label: 'Idle', tone: 'away', dotColor: 'yellow' }
+```
+
+It is plain DOM and needs no Solid. Pass on Chat's own `online` and `state`: only `formatPresence` turns them into words.
+When presence isn't known, such as when Chat can't be reached, pass `null`, and there is no state line. Mount again to
+change what is shown; an open card stays open. `kind` is `unheld` for a role nobody holds, and `unknown` when there is
+nothing to say about a name. `src/profile/card.ts` has every field.
+
+### Times
+
+```ts
+import { formatFullTimestamp, formatLocalizedTimestamp, subscribeTimeSettings } from '@workfort/ui/time';
+
+const show = () => { time.textContent = formatLocalizedTimestamp(at); time.title = formatFullTimestamp(at); };
+show();
+const stop = subscribeTimeSettings(show);
+```
+
+The time zone rules of a web view can be older than the system's. Scope then publishes the right ones on `window`, and
+these functions use them. Don't format with `Intl` or `toLocaleString` directly. Text without a time zone gives an empty
+string. `getEffectiveTimeZone()` is only right for now; for another moment use `resolveOffsetMinutes()`.
 
 ## Work on it
 

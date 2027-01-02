@@ -1,7 +1,7 @@
 {
   "name": "@workfort/ui",
   "version": "0.0.0",
-  "description": "Shared WorkFort UI: the access editor, mounted into a DOM element",
+  "description": "Shared WorkFort UI: the access editor, mentions and profile cards, and times in the host's time zone",
   "license": "Apache-2.0",
   "homepage": "https://github.com/Work-Fort/Pylon/tree/master/web/shared-ui#readme",
   "bugs": {
@@ -17,6 +17,14 @@
     "./access": {
       "types": "./dist/lib/library/access.d.ts",
       "default": "./dist/lib/access.js"
+    },
+    "./profile": {
+      "types": "./dist/lib/library/profile.d.ts",
+      "default": "./dist/lib/profile.js"
+    },
+    "./time": {
+      "types": "./dist/lib/time/index.d.ts",
+      "default": "./dist/lib/time.js"
     }
   },
   "files": [

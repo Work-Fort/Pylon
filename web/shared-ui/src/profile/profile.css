@@ -1,0 +1,179 @@
+/* The look of Voidable's void-mention and void-profile-card, until they are released: then these rules go. */
+
+/* ── The mention ── */
+
+/* As a box of its own it would wrap differently from the text around it. */
+.wf-mention-card {
+  display: inline;
+}
+
+/* It never makes a line higher, and a name longer than the line wraps inside the box. */
+.wf-mention {
+  --_lit: 0;
+  --_tone: var(--void-color-highlight);
+
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  padding-inline: var(--void-space-1);
+  border: 1px solid color-mix(in srgb, var(--_tone) calc(50% + 35% * var(--_lit)), transparent);
+  border-radius: min(var(--void-radius-sm), 0.5em);
+  background: color-mix(in srgb, var(--_tone) calc(var(--void-tone-tint) * (1 + 0.5 * var(--_lit))), var(--void-color-control-fill));
+  /* More tint takes contrast from the name, so it moves toward the text colour. */
+  color: color-mix(in srgb, var(--void-color-text) calc(15% * var(--_lit)), var(--_tone));
+  font-weight: var(--void-weight-semibold);
+  line-height: calc(min(1lh, 1.5em) - 2px);
+  overflow-wrap: anywhere;
+}
+
+.wf-mention[data-self] {
+  --_fill: color-mix(in srgb, var(--void-color-text) calc(20% * var(--_lit)), var(--void-color-warning));
+
+  border-color: color-mix(in srgb, var(--void-color-text) calc(50% * var(--_lit)), var(--_fill));
+  background: var(--_fill);
+  color: var(--void-color-text-on-accent);
+}
+
+/* Nothing of the browser's button is left: it is the text. */
+.wf-mention > button {
+  appearance: none;
+  display: inline;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-decoration: none;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  cursor: pointer;
+}
+
+/* The whole box takes the click. */
+.wf-mention > button::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+}
+
+@media (hover: hover) {
+  .wf-mention:has(> button:hover) { --_lit: 1; }
+}
+
+.wf-mention:has(> button:active) { --_lit: 1; }
+
+.wf-mention > button:focus-visible { outline: none; }
+
+.wf-mention:has(> button:focus-visible) {
+  outline: var(--void-focus-ring-width) solid var(--void-focus-ring-color);
+  outline-offset: var(--void-focus-ring-offset);
+}
+
+@media (forced-colors: active) {
+  .wf-mention { border-color: CanvasText; }
+
+  .wf-mention[data-self] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .wf-mention:has(> button:focus-visible) { outline-color: Highlight; }
+}
+
+/* ── The card ── */
+
+/* Its width doesn't follow the text. It can open from inside any text, so it takes none of that text's style. */
+.wf-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--void-space-2);
+  box-sizing: border-box;
+  inline-size: 17rem;
+  max-inline-size: 100%;
+  font-family: var(--void-font-sans);
+  font-size: var(--void-type-caption-size);
+  font-style: normal;
+  font-weight: var(--void-weight-normal);
+  line-height: var(--void-type-caption-leading);
+  letter-spacing: normal;
+  text-align: start;
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--void-color-text);
+}
+
+.wf-profile-head {
+  display: flex;
+  align-items: center;
+  gap: var(--void-space-2);
+}
+
+.wf-profile-head > * { flex: none; }
+
+.wf-profile-head > .wf-profile-name {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  font-family: var(--void-type-heading-family);
+  font-size: var(--void-type-body-size);
+  font-weight: var(--void-weight-semibold);
+  letter-spacing: var(--void-type-heading-tracking);
+  color: var(--void-type-heading-color);
+}
+
+.wf-profile-text { color: var(--void-color-text-secondary); }
+
+.wf-profile-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--void-space-2);
+}
+
+/* In the middle of the first line. */
+.wf-profile-status > void-status-dot {
+  align-self: flex-start;
+  margin-block-start: calc((1lh - 0.5rem) / 2);
+}
+
+.wf-profile-status > span { flex: none; }
+
+.wf-profile-status > code {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--void-font-mono);
+  font-size: var(--void-type-caption-size);
+  color: var(--void-color-text-secondary);
+}
+
+.wf-profile-runtime {
+  display: grid;
+  gap: var(--void-space-2);
+  margin-block-start: var(--void-space-1);
+  padding-block-start: var(--void-space-3);
+  border-block-start: 1px solid var(--void-color-border);
+}
+
+.wf-profile-runtime > dl {
+  display: grid;
+  gap: var(--void-space-1);
+  margin: 0;
+}
+
+.wf-profile-runtime > dl > div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: var(--void-space-2);
+}
+
+.wf-profile-runtime dt { color: var(--void-color-text-secondary); }
+
+.wf-profile-runtime dd { margin: 0; }

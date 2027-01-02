@@ -3,11 +3,35 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { accessContract } from './contract';
 
 describe('the npm package', () => {
   accessContract(() => import('@workfort/ui/access'));
+});
+
+describe('its mentions, cards and times', () => {
+  afterEach(() => { document.body.replaceChildren(); });
+
+  it('shows a card and a mention, and updates their times with the host', async () => {
+    const { mountProfileCard, unmountProfileCard, mountMention, unmountMention } = await import('@workfort/ui/profile');
+    const { formatLocalizedTimestamp } = await import('@workfort/ui/time');
+    const el = document.body.appendChild(document.createElement('div'));
+    const lastSeen = '2026-12-14T15:30:00Z';
+    mountProfileCard(el, { type: 'agent', username: 'archive-dev', presence: { online: true, state: 'working' }, lastSeen });
+    expect(el.textContent).toContain('Working');
+    const zone = (offsetMinutes: number) => window.dispatchEvent(new CustomEvent('workfort:time-zone', { detail: { offsets: [{ fromUtcMs: 0, offsetMinutes }] } }));
+    for (const offset of [-360, 120]) {
+      zone(offset);
+      expect(el.querySelector('time')!.textContent).toBe(formatLocalizedTimestamp(lastSeen));
+      expect(el.querySelector('time')!.textContent).toContain(offset < 0 ? '9:30' : '5:30');
+    }
+    unmountProfileCard(el);
+    mountMention(el, { name: 'archive', profile: { kind: 'unheld', handle: 'archive' } });
+    expect(el.querySelector('button')!.textContent).toBe('@archive');
+    unmountMention(el);
+    expect(el.childNodes).toHaveLength(0);
+  });
 });
 
 describe('its dependencies', () => {
@@ -32,15 +56,22 @@ describe('its dependencies', () => {
     expect(imports).toContain('@solidjs/web');
     expect(imports).toContain('@voidable/ui');
     const declared = [...Object.keys(pkg.peerDependencies), ...Object.keys(pkg.dependencies)];
-    for (const name of imports) expect(declared.some((d) => name === d || name.startsWith(`${d}/`)), name).toBe(true);
+    const packages = [...imports].filter((name) => name !== './styles.js'); // In the package itself.
+    for (const name of packages) expect(declared.some((d) => name === d || name.startsWith(`${d}/`)), name).toBe(true);
     expect(Object.keys(pkg.peerDependencies).sort()).toEqual(['@solidjs/web', '@voidable/theme', '@voidable/ui', 'lit', 'solid-js']);
     expect(code).not.toMatch(/customElements\s*\.\s*define/);
+  });
+  it('needs neither Solid nor Lit for mentions, cards and times', () => {
+    const importsOf = (file: string) => [...readFileSync(join(dir, 'dist/lib', file), 'utf8').matchAll(/^import\s(?:[^'"]*from\s*)?["']([^"']+)["']/gm)].map((m) => m[1]!);
+    expect(importsOf('profile.js').sort()).toEqual(['./styles.js', './time.js', '@voidable/ui']);
+    expect(importsOf('time.js')).toEqual([]);
+    expect(importsOf('styles.js')).toEqual([]);
   });
   it('accepts every 0.x of Voidable from 0.79.0', () => {
     // A caret would stop at the next 0.x minor version.
     expect(pkg.peerDependencies).toMatchObject({ '@voidable/theme': '>=0.79.0 <1.0.0', '@voidable/ui': '>=0.79.0 <1.0.0' });
   });
   it('is only found by its public name', () => {
-    expect(Object.keys(pkg.exports)).toEqual(['./access']);
+    expect(Object.keys(pkg.exports)).toEqual(['./access', './profile', './time']);
   });
 });
