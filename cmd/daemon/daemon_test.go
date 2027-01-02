@@ -2,6 +2,8 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/base64"
 	"io"
 	"os"
 	"path/filepath"
@@ -61,6 +63,10 @@ func TestFlagValidation(t *testing.T) {
 	const issuer, client = "--oidc-issuer=https://id.example.com", "--oidc-client-id=pylon"
 	const jwks, audiences = "--oidc-jwks-url=https://id.example.com/v1/jwks", "--oidc-audiences=https://fort.example"
 	const noAudience = "at least one OIDC audience (--oidc-client-id or --oidc-audiences) is required"
+	notices := func(args ...string) []string {
+		key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+		return append([]string{issuer, client, "--maintenance-notice-fort-id=f", "--maintenance-notice-keys=k1|ops|" + key}, args...)
+	}
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -119,6 +125,22 @@ func TestFlagValidation(t *testing.T) {
 			map[string]string{"PYLON_ENDPOINT_SOURCES": "ci=operator"}, []string{issuer, client}, "belongs to the holders of the operator role"},
 		{"--endpoint-sources beats the environment",
 			map[string]string{"PYLON_ENDPOINT_SOURCES": "ci=operator"}, []string{issuer, client, "--endpoint-sources=ci=builds"}, accepted},
+
+		{"valid --maintenance-notice-senders", nil, notices("--maintenance-notice-senders=mtls:connector, mtls:Second"), accepted},
+		{"senders and other super admins", nil, notices("--maintenance-notice-senders=mtls:connector", "--bootstrap-admin=connector,mtls:admin"), accepted},
+		{"senders from the environment",
+			map[string]string{"PYLON_MAINTENANCE_NOTICE_SENDERS": "connector"}, notices(), `--maintenance-notice-senders: "connector" is not mtls:<name>`},
+		{"--maintenance-notice-senders beats the environment",
+			map[string]string{"PYLON_MAINTENANCE_NOTICE_SENDERS": "connector"}, notices("--maintenance-notice-senders=mtls:connector"), accepted},
+		{"blank sender", nil, notices("--maintenance-notice-senders= "), "an entry is empty"},
+		{"wildcard sender", nil, notices("--maintenance-notice-senders=*"), "is not mtls:<name>"},
+		{"user as a sender", nil, notices("--maintenance-notice-senders=user:alice"), "is not mtls:<name>"},
+		{"group as a sender", nil, notices("--maintenance-notice-senders=group:ops"), "is not mtls:<name>"},
+		{"sender listed twice", nil, notices("--maintenance-notice-senders=mtls:a,mtls:a"), "is listed twice"},
+		{"sender as a super admin", nil, notices("--maintenance-notice-senders=mtls:a", "--bootstrap-admin=root, mtls:a"), "is also a super admin"},
+		{"sender without keys", nil, []string{issuer, client, "--maintenance-notice-senders=mtls:a", "--maintenance-notice-fort-id=f"}, "needs --maintenance-notice-fort-id and"},
+		{"sender without a fort ID", nil, notices("--maintenance-notice-senders=mtls:a", "--maintenance-notice-fort-id="), "needs --maintenance-notice-fort-id and"},
+		{"sender that no SAN can name", nil, notices("--maintenance-notice-senders=mtls:Connector", "--mtls-san-suffix=.s"), "must be lowercase and without dots"},
 
 		{"--mtls-issuer-policy-file with a CA bundle", nil, []string{issuer, client, "--mtls-issuer-policy-file=p", "--mtls-ca-cert=c"}, "cannot be combined with --mtls-ca-cert"},
 		{"--mtls-issuer-policy-file with a SAN suffix", nil, []string{issuer, client, "--mtls-issuer-policy-file=p", "--mtls-san-suffix=s"}, "cannot be combined with --mtls-ca-cert"},

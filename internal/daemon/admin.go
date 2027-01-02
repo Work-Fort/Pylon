@@ -54,6 +54,10 @@ type Admin struct {
 	// MaintenanceNotices verifies signed maintenance notices. Without it none can
 	// be published or revoked. Set it before serving. Optional.
 	MaintenanceNotices *maintenance.Verifier
+	// NoticeSenders have exactly the role maintenance_notice, whatever the stored
+	// policy says: it can neither widen nor remove it. Set it before serving.
+	// Optional.
+	NoticeSenders []domain.PrincipalRef
 
 	// Telemetry enables the API of the opt-in usage telemetry. Set it before
 	// serving. Optional.
@@ -167,8 +171,12 @@ func (a *Admin) EndpointsChanged(ctx context.Context) {
 	a.registry.Trigger()
 }
 
-// role resolves the caller's authorization tier from the current policy.
+// role resolves the caller's authorization tier from NoticeSenders, or else from
+// the current policy.
 func (a *Admin) role(ctx context.Context, claims domain.Claims) (domain.Role, error) {
+	if claims.NamedIn(a.NoticeSenders) {
+		return domain.RoleMaintenanceNotice, nil
+	}
 	grants, err := a.store.ListGrants(ctx)
 	if err != nil {
 		return domain.RoleNone, err

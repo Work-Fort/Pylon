@@ -33,6 +33,12 @@ type noticePylon struct{ iconPylon }
 // startNoticePylon starts a Pylon with the ID noticetest.FortID that trusts keys.
 func startNoticePylon(t *testing.T, path, fortID string, signers ...noticetest.Signer) noticePylon {
 	t.Helper()
+	return startPinnedPylon(t, path, fortID, nil, signers...)
+}
+
+// startPinnedPylon is startNoticePylon with senders from the startup configuration.
+func startPinnedPylon(t *testing.T, path, fortID string, senders []domain.PrincipalRef, signers ...noticetest.Signer) noticePylon {
+	t.Helper()
 	var keys []domain.MaintenanceNoticeKey
 	for _, s := range signers {
 		keys = append(keys, s.MaintenanceNoticeKey)
@@ -41,7 +47,7 @@ func startNoticePylon(t *testing.T, path, fortID string, signers ...noticetest.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	return noticePylon{startIconPylon(t, path, func(a *daemon.Admin) { a.MaintenanceNotices = v })}
+	return noticePylon{startIconPylon(t, path, func(a *daemon.Admin) { a.MaintenanceNotices, a.NoticeSenders = v, senders })}
 }
 
 // put sends p as an operator, signed by s.
@@ -309,6 +315,70 @@ func TestMaintenanceNoticeIsolation(t *testing.T) {
 		p.grantRole(t, "op", "group", "agent-operations", "maintenance_notice")
 		p.expect(t, "op", "GET", "/api/admin/services", nil, http.StatusOK)
 		p.expect(t, "super", "PUT", putNotice+"rollout", []byte(s.Body(t, noticetest.Publish("rollout", revision+1))), http.StatusOK)
+	})
+
+	t.Run("a sender of the startup configuration", func(t *testing.T) {
+		t.Parallel()
+		db, s := path(t), noticetest.NewSigner(t, "k1", ops)
+		pinned := []domain.PrincipalRef{{Type: domain.PrincipalMTLS, Principal: "agt_worker"}, {Type: domain.PrincipalMTLS, Principal: "alice"}}
+		p := startPinnedPylon(t, db, noticetest.FortID, pinned, s)
+		all := append(routesUnder(t, "/api/"), routesUnder(t, "/v1/")...)
+		all = append(all, [2]string{"DELETE", putNotice + "x"}, [2]string{"GET", putNotice + "x"}, [2]string{"GET", "/api/no-such-route"})
+		revision := uint64(0)
+		sendsOnly := func(policy string) {
+			t.Helper()
+			for _, r := range all {
+				if r[1] == "/v1/health" || r[1] == "/api/discovery" || r == [2]string{"PUT", putNotice + "x"} {
+					continue
+				}
+				if rr := p.send(t, worker, r[0], r[1], []byte("{}")); rr.Code != http.StatusForbidden {
+					t.Errorf("%s: %s %s = %d, want 403", policy, r[0], r[1], rr.Code)
+				}
+			}
+			revision++
+			p.expect(t, worker, "PUT", putNotice+"rollout", []byte(s.Body(t, noticetest.Publish("rollout", revision))), http.StatusOK)
+			p.sees(t, "user", fmt.Sprint("rollout@", revision))
+			revision++
+			p.expect(t, worker, "PUT", putNotice+"rollout", []byte(s.Body(t, noticetest.Revoke("rollout", revision))), http.StatusOK)
+			p.sees(t, "user")
+		}
+		sendsOnly("no grants")
+
+		// The signature counts for it too, and a signature alone for nobody.
+		body := []byte(s.Body(t, noticetest.Publish("other", 1)))
+		stranger := noticetest.NewSigner(t, "k1", ops)
+		p.expect(t, worker, "PUT", putNotice+"other", []byte(stranger.Body(t, noticetest.Publish("other", 1))), http.StatusForbidden)
+		p.expect(t, worker, "PUT", putNotice+"other", s.Payload(t, noticetest.Publish("other", 1)), http.StatusBadRequest)
+		p.expect(t, "", "PUT", putNotice+"other", body, http.StatusUnauthorized)
+		p.expect(t, "user", "PUT", putNotice+"other", body, http.StatusForbidden) // alice, but not by certificate
+
+		var grants []string
+		for _, role := range []string{"fort_icon", "certificate_renewal", "maintenance_notice", "operator", "super_admin"} {
+			grants = append(grants, p.grantRole(t, "super", "mtls", "agt_worker", role))
+			sendsOnly("also " + role)
+		}
+		const members = "/api/admin/policy/groups/agent-operations/members"
+		p.expect(t, "super", "POST", members, []byte(`{"principal_type":"mtls","principal":"agt_worker"}`), http.StatusCreated)
+		sendsOnly("also in agent-operations")
+		p = startPinnedPylon(t, db, noticetest.FortID, pinned, s)
+		sendsOnly("after a restart")
+		for _, id := range grants {
+			p.expect(t, "super", "DELETE", "/api/admin/policy/grants/"+id, nil, http.StatusNoContent)
+		}
+		p.expect(t, "super", "DELETE", members+"/agt_worker?principal_type=mtls", nil, http.StatusNoContent)
+		sendsOnly("grants deleted")
+
+		// Everybody else is as before.
+		p.expect(t, "op", "GET", "/api/admin/services", nil, http.StatusOK)
+		p.put(t, s, noticetest.Publish("other", 1), http.StatusOK)
+		p.dismiss(t, "user", "other", ops, 1, http.StatusNoContent)
+		p.sees(t, "user")
+		p.sees(t, "op", "other@1")
+
+		// Without the option, or with another name, the certificate has no role.
+		p = startPinnedPylon(t, db, noticetest.FortID, pinned[1:], s)
+		p.expect(t, worker, "PUT", putNotice+"other", []byte(s.Body(t, noticetest.Publish("other", 2))), http.StatusForbidden)
+		p.sees(t, worker, "other@1")
 	})
 
 	t.Run("dismissals", func(t *testing.T) {

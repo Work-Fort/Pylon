@@ -40,6 +40,9 @@ type Options struct {
 	// maintenance notices to accept: none without both.
 	MaintenanceNoticeFortID string
 	MaintenanceNoticeKeys   []domain.MaintenanceNoticeKey
+	// MaintenanceNoticeSenders are client certificates, as mtls:<name>, that may
+	// send those notices and do nothing else, whatever the stored policy says.
+	MaintenanceNoticeSenders string
 
 	LocalAuth       bool
 	DB              database.Database

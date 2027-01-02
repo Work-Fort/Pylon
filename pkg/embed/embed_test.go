@@ -429,13 +429,15 @@ func (rootOnly) Validate(context.Context, string) (domain.Claims, error) {
 	return domain.Claims{Subject: "id-root", Username: "root"}, nil
 }
 
-func TestEmbedMTLS(t *testing.T) {
+// selfSigned returns a certificate that is the CA, the server's and the client's,
+// with the common name flow: its files, and what a client needs.
+func selfSigned(t *testing.T) (*embed.MTLSConfig, tls.Certificate, *x509.CertPool) {
+	t.Helper()
 	dir := t.TempDir()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One certificate is the CA, the server's and the client's.
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "flow"}, IsCA: true, BasicConstraintsValid: true,
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
@@ -456,15 +458,14 @@ func TestEmbedMTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(certPEM)
+	return &embed.MTLSConfig{CertFile: crt, KeyFile: keyFile, ClientCAFile: crt}, pair, pool
+}
 
-	f := newFort(t, "alpha")
-	cfg := f.config()
-	cfg.MTLS = &embed.MTLSConfig{}
-	if _, err := embed.Start(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "requires a server certificate") {
-		t.Errorf("empty MTLSConfig: %v", err)
-	}
-	cfg.MTLS = &embed.MTLSConfig{CertFile: crt, KeyFile: keyFile, ClientCAFile: crt}
-	m := start(t, cfg)
+// serveMTLS serves the mTLS handler of m until the test ends, and returns its URL.
+func serveMTLS(t *testing.T, m *embed.Module) string {
+	t.Helper()
 	// Not httptest's TLS, which would add a certificate of its own.
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", m.MTLSTLSConfig())
 	if err != nil {
@@ -472,14 +473,24 @@ func TestEmbedMTLS(t *testing.T) {
 	}
 	srv := &http.Server{Handler: m.MTLSHandler()}
 	go srv.Serve(ln) //nolint:errcheck // ends with Close
-	defer srv.Close()
+	t.Cleanup(func() { srv.Close() })
+	return "https://" + ln.Addr().String()
+}
 
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(certPEM)
+func TestEmbedMTLS(t *testing.T) {
+	mtls, pair, pool := selfSigned(t)
+	f := newFort(t, "alpha")
+	cfg := f.config()
+	cfg.MTLS = &embed.MTLSConfig{}
+	if _, err := embed.Start(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "requires a server certificate") {
+		t.Errorf("empty MTLSConfig: %v", err)
+	}
+	cfg.MTLS = mtls
+	url := serveMTLS(t, start(t, cfg))
 	get := func(certs ...tls.Certificate) (int, error) {
 		tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, Certificates: certs}}
 		defer tr.CloseIdleConnections()
-		resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Get("https://" + ln.Addr().String() + "/api/services")
+		resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Get(url + "/api/services")
 		if err != nil {
 			return 0, err
 		}
@@ -541,6 +552,17 @@ func TestEmbedConfigErrors(t *testing.T) {
 			"ProbeCACert cannot be combined"},
 		"operator source":     {func(c *embed.Config) { c.EndpointSources = map[string]string{"ci": "operator"} }, "operator"},
 		"= in a name":         {func(c *embed.Config) { c.EndpointSources = map[string]string{"ci=x": "builds"} }, "EndpointSources"},
+		"empty sender":        {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{""} }, "MaintenanceNoticeSenders"},
+		"two senders in 1":    {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"mtls:a,mtls:b"} }, "MaintenanceNoticeSenders"},
+		"wildcard sender":     {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"*"} }, "is not mtls:<name>"},
+		"user as a sender":    {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"user:alice"} }, "is not mtls:<name>"},
+		"group as a sender":   {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"group:ops"} }, "is not mtls:<name>"},
+		"bare sender":         {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"connector"} }, "is not mtls:<name>"},
+		"sender listed twice": {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"mtls:a", "mtls:a"} }, "is listed twice"},
+		"sender as an admin": {func(c *embed.Config) {
+			c.MaintenanceNoticeSenders, c.BootstrapAdmins = []string{"mtls:a"}, []string{"mtls:a"}
+		}, "is also a super admin"},
+		"sender without keys": {func(c *embed.Config) { c.MaintenanceNoticeSenders = []string{"mtls:a"} }, "--maintenance-notice-keys"},
 		"service without URL": {func(c *embed.Config) { c.Services = []embed.ServiceSeed{{Name: "a"}} }, "entry 1 has no URL"},
 		"bad poll interval":   {func(c *embed.Config) { c.PollInterval = "often" }, "poll-interval"},
 	} {
