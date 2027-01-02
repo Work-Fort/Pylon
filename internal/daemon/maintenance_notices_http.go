@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -143,11 +144,13 @@ func (a *Admin) dismissMaintenanceNotice(w http.ResponseWriter, r *http.Request)
 }
 
 // noticeReader names who dismisses a notice, from the verified credentials only.
+// A subject is unique only within its identity issuer, which isn't the issuer of
+// the notice. Escaped, the issuer has no colon, so no two callers share a name.
 // It is empty for a caller without an identity, who can't dismiss any.
 func noticeReader(c domain.Claims) string {
 	switch {
-	case c.AuthMethod == domain.AuthOIDC && c.Subject != "":
-		return domain.AuthOIDC + ":" + c.Subject
+	case c.AuthMethod == domain.AuthOIDC && c.Issuer != "" && c.Subject != "":
+		return domain.AuthOIDC + ":" + url.QueryEscape(c.Issuer) + ":" + c.Subject
 	case c.AuthMethod == domain.AuthMTLS && c.Username != "":
 		return domain.AuthMTLS + ":" + c.Username
 	}

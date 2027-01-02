@@ -59,6 +59,9 @@ type iconPylon struct {
 // worker is the caller with the client certificate.
 const worker = "the worker"
 
+// idIssuer is the OIDC issuer of most callers.
+const idIssuer = "https://id.example"
+
 func startIconPylon(t *testing.T, path string, configure ...func(*daemon.Admin)) iconPylon {
 	t.Helper()
 	ctx := t.Context()
@@ -99,10 +102,13 @@ func startIconPylon(t *testing.T, path string, configure ...func(*daemon.Admin))
 	t.Cleanup(reg.Close)
 
 	cfg := daemon.ServerConfig{Registry: registry, Admin: admin, Routes: reg, Discovery: domain.DiscoveryResponse{Fort: "home"}, Validator: tokens{
-		"user":   {Subject: "1", Username: "alice"},
-		"op":     {Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}},
-		"super":  {Subject: "3", Username: "root"},
-		"member": {Subject: "4", Username: "mia"},
+		"user":   {Issuer: idIssuer, Subject: "1", Username: "alice"},
+		"op":     {Issuer: idIssuer, Subject: "2", Username: "oscar", Groups: []string{"agent-operations"}},
+		"super":  {Issuer: idIssuer, Subject: "3", Username: "root"},
+		"member": {Issuer: idIssuer, Subject: "4", Username: "mia"},
+		// Another person, whose issuer also gave them the subject "1".
+		"namesake":  {Issuer: "https://other.example", Subject: "1", Username: "alan"},
+		"anonymous": {Subject: "1", Username: "alice"}, // from no issuer
 	}}
 	srv, err := daemon.NewServer(cfg)
 	if err != nil {

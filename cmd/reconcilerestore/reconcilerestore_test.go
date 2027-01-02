@@ -113,7 +113,7 @@ func newFort(t *testing.T, isSQLite bool, env, location, driver, dsn string, ope
 		f.must(err)
 		f.must(s.PutMaintenanceNotice(ctx, notice("live", 3, false), noticeTime))
 		f.must(s.PutMaintenanceNotice(ctx, notice("gone", 7, true), noticeTime))
-		f.must(s.DismissMaintenanceNotice(ctx, "oidc:1", "ops", "live", 3, noticeTime))
+		f.must(s.DismissMaintenanceNotice(ctx, "oidc:https%3A%2F%2Fid.example:1", "ops", "live", 3, noticeTime))
 		_, err = s.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"})
 		f.must(err)
 		f.must(s.CreateNetworkPolicy(ctx, domain.NetworkPolicy{Name: "office"}))
@@ -415,7 +415,7 @@ func TestKeepsMaintenanceNotices(t *testing.T) {
 	onBoth(t, func(t *testing.T, f *fort) {
 		f.succeeds("Done.")
 		f.with(func(s domain.Store) {
-			for reader, want := range map[string]int{"oidc:1": 0, "oidc:2": 1} {
+			for reader, want := range map[string]int{"oidc:https%3A%2F%2Fid.example:1": 0, "oidc:https%3A%2F%2Fother.example:1": 1} {
 				if list, _, err := s.ListMaintenanceNotices(t.Context(), reader, noticeTime); err != nil || len(list) != want {
 					t.Errorf("%s sees %+v, %v; want %d", reader, list, err, want)
 				}

@@ -1,5 +1,5 @@
-github.com/Work-Fort/Proto v0.221.1-0.20270102094256-16cacd194269 h1:pwY/cOiqDT3W28b99Sq9qEKOlO2xtp5bgi8if7GRbtI=
-github.com/Work-Fort/Proto v0.221.1-0.20270102094256-16cacd194269/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
+github.com/Work-Fort/Proto v0.222.0 h1:coYOx3diQgVe0F7dBfVL0DrLhQCEzVfyaLVVJSx4SLw=
+github.com/Work-Fort/Proto v0.222.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 h1:5RVFMOWjMyRy8cARdy79nAmgYw3hK/4HUq48LQ6Wwqo=
 github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1/go.mod h1:ZXNYxsqcloTdSy/rNShjYzMhyjf0LaoftYK0p+A3h40=

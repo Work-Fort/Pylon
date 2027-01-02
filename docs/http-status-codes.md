@@ -1151,7 +1151,7 @@ The bodies are those of `workfort.pylon.v1` `maintenance_notices.proto`.
 |-------|---------|
 | `PUT /api/admin/maintenance-notices/{id}` | Publishes or revokes. 200 what is stored now, also when the same payload is sent again; 400 for an invalid payload; 403 without the role `maintenance_notice` (or a higher one), or if the key, the signature or the fort isn't trusted; 404 without `--maintenance-notice-keys`; 409 for a revision below the highest one that Pylon accepted for this issuer and ID, or for another payload with the same revision; 429 if 10 notices are active already; 503 without `--maintenance-notice-fort-id` |
 | `GET /api/maintenance-notices` | 200 `{"notices": [...]}`, with `Cache-Control: private, no-cache`: every notice that is neither expired, revoked nor dismissed by the caller, also before its `starts_at` |
-| `POST /api/maintenance-notices/{id}/dismiss` | 204; hides this revision from the caller alone. 404 if no active notice has this `issuer`, ID and `revision` |
+| `POST /api/maintenance-notices/{id}/dismiss` | 204; hides this revision from the caller alone, who is the subject of the token at its OIDC issuer, or the name in the client certificate. 404 if no active notice has this `issuer`, ID and `revision` |
 
 There is no `DELETE`: a signed revocation with a higher revision removes a notice. Anything
 but 200 on the `PUT` changes nothing. Pylon keeps the highest revision for good, also after

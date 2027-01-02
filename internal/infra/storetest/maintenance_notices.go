@@ -37,7 +37,7 @@ func testMaintenanceNotices(t *testing.T, newDB New) {
 	listed := func(now time.Time, wantExpired bool, want ...domain.MaintenanceNoticeChange) {
 		t.Helper()
 		for _, store := range []domain.Store{s, open(t)} {
-			got, expired, err := store.ListMaintenanceNotices(ctx, "oidc:1", now)
+			got, expired, err := store.ListMaintenanceNotices(ctx, "oidc:https%3A%2F%2Fid.example:1", now)
 			if err != nil || expired != wantExpired || !slices.EqualFunc(got, want, func(n domain.MaintenanceNotice, c domain.MaintenanceNoticeChange) bool {
 				return n == c.MaintenanceNotice
 			}) {
@@ -107,7 +107,7 @@ func testMaintenanceNotices(t *testing.T, newDB New) {
 func testMaintenanceNoticeDismissals(t *testing.T, newDB New) {
 	ctx, open := t.Context(), newDB(t)
 	s, at := open(t), time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
-	const ann, bot = "oidc:ann", "mtls:ann"
+	const ann, namesake, bot = "oidc:https%3A%2F%2Fid.example:ann", "oidc:https%3A%2F%2Fother.example:ann", "mtls:ann"
 	dismiss := func(caller, issuer, id string, revision uint64, now time.Time, want error) {
 		t.Helper()
 		if err := s.DismissMaintenanceNotice(ctx, caller, issuer, id, revision, now); !errors.Is(err, want) {
@@ -143,6 +143,7 @@ func testMaintenanceNoticeDismissals(t *testing.T, newDB New) {
 	dismiss(ann, "ops", "a", 2, at, nil)
 	sees(ann, "partner/a@2")
 	sees(bot, "ops/a@2", "partner/a@2")
+	sees(namesake, "ops/a@2", "partner/a@2")
 
 	must(t, s.PutMaintenanceNotice(ctx, published("ops", "a", 2, "x", at), at)) // a retry changes nothing
 	sees(ann, "partner/a@2")

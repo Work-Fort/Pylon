@@ -25,7 +25,7 @@ CREATE TABLE maintenance_notices (
 );
 -- Who hid which active notice. Rows go when the notice expires, is revoked or gets a higher revision.
 CREATE TABLE maintenance_notice_dismissals (
-	caller_key         TEXT NOT NULL, -- oidc:<subject> or mtls:<name>
+	caller_key         TEXT NOT NULL, -- oidc:<escaped identity issuer>:<subject> or mtls:<name>
 	issuer             TEXT NOT NULL,
 	notice_id          TEXT NOT NULL,
 	dismissed_revision TEXT NOT NULL,

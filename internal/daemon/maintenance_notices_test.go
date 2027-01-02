@@ -131,7 +131,7 @@ func TestMaintenanceNoticeIsolation(t *testing.T) {
 		p.dismiss(t, "user", "short", ops, 1, http.StatusNotFound)
 		p.sees(t, "user")
 		// Reading pruned it: an earlier time has nothing either, for nobody.
-		for _, reader := range []string{"oidc:1", "oidc:2"} {
+		for _, reader := range []string{"oidc:https%3A%2F%2Fid.example:1", "oidc:https%3A%2F%2Fid.example:2"} {
 			if list, expired, err := p.store.ListMaintenanceNotices(t.Context(), reader, time.Now().Add(-time.Hour)); err != nil || expired || len(list) != 0 {
 				t.Errorf("still stored for %s: %v, %v, %v", reader, list, expired, err)
 			}
@@ -323,7 +323,7 @@ func TestMaintenanceNoticeIsolation(t *testing.T) {
 		p.dismiss(t, "user", "unknown", ops, 2, http.StatusNotFound)
 		p.dismiss(t, "user", "gone", ops, 2, http.StatusNotFound)
 		p.dismiss(t, "user", "rollout", "somebody", 2, http.StatusNotFound)
-		p.expect(t, "user", "POST", noticesPath+"/rollout/dismiss", []byte(`{"issuer":"`+ops+`","revision":"2","caller_key":"oidc:2"}`), http.StatusBadRequest)
+		p.expect(t, "user", "POST", noticesPath+"/rollout/dismiss", []byte(`{"issuer":"`+ops+`","revision":"2","caller_key":"oidc:https%3A%2F%2Fid.example:2"}`), http.StatusBadRequest)
 		p.sees(t, "user", "rollout@2")
 
 		p.dismiss(t, "user", "rollout", ops, 2, http.StatusNoContent)
@@ -341,5 +341,40 @@ func TestMaintenanceNoticeIsolation(t *testing.T) {
 		p.put(t, s, noticetest.Revoke("rollout", 4), http.StatusOK)
 		p.put(t, s, noticetest.Publish("rollout", 5), http.StatusOK)
 		p.sees(t, "user", "rollout@5")
+	})
+
+	t.Run("dismissals of one subject and one ID at two issuers", func(t *testing.T) {
+		t.Parallel()
+		const partner = "example-partner"
+		db, s, other := path(t), noticetest.NewSigner(t, "k1", ops), noticetest.NewSigner(t, "k2", partner)
+		p := startNoticePylon(t, db, noticetest.FortID, s, other)
+		now := time.Now()
+		for i, signer := range []noticetest.Signer{other, s} { // the newest is listed first
+			in := noticetest.Publish("rollout", 2)
+			in.PublishedAt = timestamppb.New(now.Add(time.Duration(i-2) * time.Second))
+			p.put(t, signer, in, http.StatusOK)
+		}
+		// left checks whose notices the caller still sees.
+		left := func(caller string, want ...string) {
+			t.Helper()
+			var got []string
+			for _, n := range p.sees(t, caller, slices.Repeat([]string{"rollout@2"}, len(want))...) {
+				got = append(got, n.Issuer)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s sees the notices of %v, want %v", caller, got, want)
+			}
+		}
+		left("user", ops, partner)
+		p.dismiss(t, "user", "rollout", ops, 2, http.StatusNoContent)
+		for range 2 {
+			left("user", partner)
+			left("namesake", ops, partner)
+			p = startNoticePylon(t, db, noticetest.FortID, s, other)
+		}
+		p.dismiss(t, "namesake", "rollout", partner, 2, http.StatusNoContent)
+		left("user", partner)
+		left("namesake", ops)
+		p.dismiss(t, "anonymous", "rollout", ops, 2, http.StatusForbidden)
 	})
 }
