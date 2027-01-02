@@ -25,7 +25,7 @@ const policyGrants = `(
 	id             TEXT PRIMARY KEY,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
 	principal      TEXT NOT NULL,
-	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator', 'fort_icon', 'certificate_renewal')),
+	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator', 'fort_icon', 'certificate_renewal', 'maintenance_notice')),
 	created_at     TEXT NOT NULL,
 	UNIQUE (principal_type, principal, role)
 )`
@@ -88,6 +88,32 @@ CREATE TABLE IF NOT EXISTS oidc_jwks_cache (
 	cache_key  TEXT PRIMARY KEY, -- digest of the issuer URL and the configured JWKS URL
 	jwks       BLOB NOT NULL,    -- as received
 	updated_at TEXT NOT NULL
+);
+-- Signed maintenance notices. A row stays for good, because max_revision keeps old signed notices from
+-- coming back. Once a notice is revoked or expired, the columns from kind on are empty.
+CREATE TABLE IF NOT EXISTS maintenance_notices (
+	issuer         TEXT NOT NULL,
+	notice_id      TEXT NOT NULL,
+	max_revision   TEXT NOT NULL,    -- a uint64 in decimal
+	payload_sha256 TEXT NOT NULL,    -- of the signed payload with that revision
+	revoked        INTEGER NOT NULL,
+	kind           TEXT NOT NULL,
+	severity       TEXT NOT NULL,
+	title          TEXT NOT NULL,
+	body           TEXT NOT NULL,
+	starts_at      TEXT NOT NULL,    -- this and ends_at: also empty if not known
+	ends_at        TEXT NOT NULL,
+	published_at   TEXT NOT NULL,
+	expires_at     TEXT NOT NULL,
+	PRIMARY KEY (issuer, notice_id)
+);
+-- Who hid which active notice. Rows go when the notice expires, is revoked or gets a higher revision.
+CREATE TABLE IF NOT EXISTS maintenance_notice_dismissals (
+	caller_key         TEXT NOT NULL, -- oidc:<subject> or mtls:<name>
+	issuer             TEXT NOT NULL,
+	notice_id          TEXT NOT NULL,
+	dismissed_revision TEXT NOT NULL,
+	PRIMARY KEY (caller_key, issuer, notice_id)
 );
 CREATE TABLE IF NOT EXISTS update_notices (
 	id             INTEGER PRIMARY KEY CHECK (id = 1),
@@ -454,13 +480,13 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 }
 
 // allowNarrowGrants makes the policy_grants table of an older version again,
-// whose CHECK refuses the role certificate_renewal, and before that fort_icon:
-// SQLite can't change a constraint. It keeps the rowids, which are the order of
-// creation.
+// whose CHECK refuses the role maintenance_notice, and before that the other
+// narrow ones: SQLite can't change a constraint. It keeps the rowids, which are the
+// order of creation.
 func allowNarrowGrants(ctx context.Context, tx *sql.Tx) error {
 	var old bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master
-		WHERE type = 'table' AND name = 'policy_grants' AND sql NOT LIKE '%''certificate_renewal''%')`).Scan(&old); err != nil || !old {
+		WHERE type = 'table' AND name = 'policy_grants' AND sql NOT LIKE '%''maintenance_notice''%')`).Scan(&old); err != nil || !old {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `

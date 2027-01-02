@@ -353,7 +353,7 @@ func TestCertificateRenewalRole(t *testing.T) {
 		p.expect(t, caller, "PUT", fortIcon, picture, http.StatusOK)
 	}
 	out := p.expect(t, "op", "POST", "/api/admin/policy/grants", []byte(`{"principal_type":"user","principal":"eve","role":"renewer"}`), http.StatusBadRequest)
-	if !strings.Contains(string(out), "role must be operator, super_admin, fort_icon or certificate_renewal") {
+	if !strings.Contains(string(out), "role must be operator, super_admin, fort_icon, certificate_renewal or maintenance_notice") {
 		t.Errorf("an unknown role answered %s", out)
 	}
 }

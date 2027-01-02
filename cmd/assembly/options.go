@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/cmd/database"
+	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
 	"github.com/Work-Fort/Pylon/internal/startup"
 )
@@ -34,6 +35,11 @@ type Options struct {
 	ReleaseFeed   string
 	TelemetryURL  string
 	BundleVersion string
+
+	// MaintenanceNoticeFortID and MaintenanceNoticeKeys say which signed
+	// maintenance notices to accept: none without both.
+	MaintenanceNoticeFortID string
+	MaintenanceNoticeKeys   []domain.MaintenanceNoticeKey
 
 	LocalAuth       bool
 	DB              database.Database

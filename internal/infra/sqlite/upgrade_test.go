@@ -528,6 +528,9 @@ func TestUpgradeAllowsNarrowGrants(t *testing.T) {
 	t.Run("with fort_icon", func(t *testing.T) {
 		testUpgradeGrants(t, "'super_admin', 'operator', 'fort_icon'", "fort_icon")
 	})
+	t.Run("with certificate_renewal", func(t *testing.T) {
+		testUpgradeGrants(t, "'super_admin', 'operator', 'fort_icon', 'certificate_renewal'", "certificate_renewal")
+	})
 }
 
 // testUpgradeGrants upgrades a table that takes only roles, with a grant of
@@ -566,7 +569,7 @@ func testUpgradeGrants(t *testing.T, roles, second string) {
 	if _, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: "super_admin"}); !errors.Is(err, domain.ErrConflict) {
 		t.Errorf("the same grant again: %v, want ErrConflict", err)
 	}
-	for _, role := range []string{"fort_icon", "certificate_renewal"} {
+	for _, role := range []string{"fort_icon", "certificate_renewal", "maintenance_notice"} {
 		g, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "ci", Role: role})
 		if err != nil {
 			t.Fatal(err)

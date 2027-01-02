@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin, fort_icon, certificate_renewal), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), the fort's custom icon (/api/fort-icon), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), how to renew the CA certificates (/api/admin/certificate-renewal), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
+description: Manage a running Pylon over HTTP: roles (operator, super_admin, fort_icon, certificate_renewal, maintenance_notice), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), the fort's custom icon (/api/fort-icon), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), how to renew the CA certificates (/api/admin/certificate-renewal), signed maintenance notices (/api/admin/maintenance-notices), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
 ---
 
 # Pylon Management API
@@ -15,6 +15,7 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 | none | Read `GET /api/services`, `GET /api/theme`, `GET /api/fort-icon` and `GET /api/catalog-sources`. |
 | `fort_icon` | Also change the fort icon (section 11), and nothing else: every `/api/admin/*` route answers `403`. |
 | `certificate_renewal` | Also `GET` and `PUT /api/admin/certificate-renewal` (section 10), and nothing else: its `DELETE`, every other `/api/admin/*` route and changing the fort icon answer `403`. |
+| `maintenance_notice` | Only `PUT /api/admin/maintenance-notices/{id}` (section 12), with a payload signed by a trusted key. A caller with this role and no other can't even read: every other route that needs authentication answers `403`. |
 | `operator` | Manage everything: services, all settings, the theme, the fort icon, ceremony origins, catalog sources, the certificate renewal descriptor, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
 | `super_admin` | The same, and grant and revoke `super_admin`, also by changing the members of a group that has it. Nothing else needs this role. |
 
@@ -27,7 +28,7 @@ first start after upgrading from a version where they were permanent, so keep th
 ignore it and log a deprecation warning. After the import, manage super admins only through section 5.
 
 Errors: `{"error": "..."}` with `400` (validation), `401`, `403 forbidden`, `404`, `409` (conflict, or removing the
-last super admin), `500`.
+last super admin), `429` (too many active maintenance notices), `500`.
 
 Bodies are `workfort.pylon.v1` types. Answers leave out empty fields (`""`, `false`, `0`, `[]`), so an empty list answers
 `{}`; only the probe result writes them. An unknown key in a request is `400`.
@@ -276,7 +277,7 @@ pylon theme delete
 
 ## 5. Policy (`operator`; changes of who has `super_admin`: `super_admin`)
 
-Operators list all grants and groups, create and delete `operator`, `fort_icon` and `certificate_renewal` grants, and change the members of groups. Only a
+Operators list all grants and groups, create and delete `operator`, `fort_icon`, `certificate_renewal` and `maintenance_notice` grants, and change the members of groups. Only a
 `super_admin` can (`403 forbidden` for operators):
 
 - create or delete a grant with the role `super_admin`
@@ -293,8 +294,9 @@ Operators list all grants and groups, create and delete `operator`, `fort_icon` 
 
 - `principal_type`: `user`, `mtls` or (grants only) `group`. A redundant `group:`/`mtls:` prefix is stripped.
 - User principals are a username or `sub:<id>`.
-- `role`: `operator`, `super_admin`, `fort_icon` (only the fort icon, section 11) or `certificate_renewal` (only reading and
-  replacing the certificate renewal descriptor, section 10).
+- `role`: `operator`, `super_admin`, `fort_icon` (only the fort icon, section 11), `certificate_renewal` (only reading and
+  replacing the certificate renewal descriptor, section 10) or `maintenance_notice` (only sending signed maintenance
+  notices, section 12).
 - Removing the last super admin grant or membership is refused with `409`, except with `--local-auth`. A group counts
   only if it has a member stored in Pylon.
 - `bootstrap_admins` lists only super admins without a grant: the local user with `--local-auth`, otherwise nobody.
@@ -306,6 +308,7 @@ pylon policy grants list
 pylon policy grants create --type user --principal alice --role operator
 pylon policy grants create --type mtls --principal designer --role fort_icon
 pylon policy grants create --type mtls --principal renewer --role certificate_renewal
+pylon policy grants create --type mtls --principal announcer --role maintenance_notice
 pylon policy grants delete grt_4c1d
 pylon policy groups list
 pylon policy groups add-member admins --type user --principal alice
@@ -563,4 +566,74 @@ pylon fort-icon get
 pylon fort-icon set --file icon.png                  # or - for standard input
 pylon fort-icon download --size 512 --file icon.png
 pylon fort-icon delete
+```
+
+## 12. Maintenance notices (send: `maintenance_notice`, `operator`; read and dismiss: any authenticated caller)
+
+Announces planned work on the fort to everyone who is signed in. The role alone isn't enough: every notice is signed with
+an Ed25519 key, whose public half Pylon gets at the start with `--maintenance-notice-keys`, next to the fort's ID in
+`--maintenance-notice-fort-id` (`pylon skills show pylon-daemon`). Keep the private key with the sender, never on the fort.
+Without keys the `PUT` answers `404`, and without the fort ID `503`.
+
+| Method & path | Body | Answer |
+|---|---|---|
+| `PUT /api/admin/maintenance-notices/{id}` (`maintenance_notice`) | `{key_id, payload, signature}` | `200 {id, issuer, revision, revoked, notice}`; `400` invalid; `403` no role, or the key, signature or fort isn't trusted; `409` old or conflicting `revision`; `429` when 10 notices are active |
+| `GET /api/maintenance-notices` | | `200 {"notices":[...]}`: active, and not dismissed by the caller |
+| `POST /api/maintenance-notices/{id}/dismiss` | `{issuer, revision}` | `204`; `404` if that revision isn't active |
+
+`payload` is the base64 of this JSON, at most 16 KiB. `signature` is the base64 of the Ed25519 signature over the line
+`workfort-maintenance-notice-v1`, a newline, and exactly the bytes of the payload:
+
+```json
+{
+  "version": 1,
+  "key_id": "ops-2027-01",
+  "issuer": "example-operations",
+  "fort_id": "fort-example",
+  "notice_id": "rollout-0102",
+  "revision": "1",
+  "action": "MAINTENANCE_NOTICE_ACTION_PUBLISH",
+  "kind": "MAINTENANCE_NOTICE_KIND_SCHEDULED_ROLLOUT",
+  "severity": "MAINTENANCE_NOTICE_SEVERITY_INFO",
+  "title": "Planned update tonight",
+  "body": "The Fort restarts once. Running work continues after it.",
+  "starts_at": "2027-01-02T22:00:00Z",
+  "ends_at": "2027-01-02T22:30:00Z",
+  "published_at": "2027-01-02T09:00:00Z",
+  "expires_at": "2027-01-02T23:00:00Z"
+}
+```
+
+- `key_id` and `issuer` are those of the trusted key, and `notice_id` is the one in the path: letters, digits, `.`, `_`
+  and `-`. `fort_id` is the fort's own, or `*` for every fort if the key has `allow_wildcard`.
+- `title` has at most 120 characters and `body` 500. Both are plain text without control, bidirectional or invisible
+  characters, which also excludes emoji joined from several others. Only `body` may have newlines.
+- The notice shows from now until `expires_at`, which must be in the future. `starts_at` and `ends_at` are optional and
+  say when the work is.
+- An unknown field is `400`.
+
+To change a notice, send it with a higher `revision`; it then shows again to those who dismissed it. To remove it, send a
+higher `revision` with the action `MAINTENANCE_NOTICE_ACTION_REVOKE` and without `kind`, `severity`, `title`, `body`,
+`starts_at` and `ends_at`. There is no `DELETE`. Pylon never forgets the highest `revision` of an `issuer` and
+`notice_id`, so anything older stays refused, also after a restart or a new key. To retry, send the same bytes again.
+
+To replace a key, add the new one with the same `issuer`, restart, sign with it, and then take the old one out.
+
+Give the sender an identity of its own, such as a client certificate, with only this role (section 5). It then can't read
+or do anything else through Pylon's API. Don't make it a member of a project's team: routes of projects check that, not the
+role.
+
+```sh
+pylon policy grants create --type mtls --principal announcer --role maintenance_notice
+
+# notice.json is the payload, and key.pem the private key (openssl genpkey -algorithm ed25519).
+{ printf 'workfort-maintenance-notice-v1\n'; cat notice.json; } > signed.bin
+openssl pkeyutl -sign -rawin -inkey key.pem -in signed.bin -out notice.sig
+jq -n --arg key ops-2027-01 --arg payload "$(base64 -w0 notice.json)" --arg signature "$(base64 -w0 notice.sig)" \
+  '{key_id: $key, payload: $payload, signature: $signature}' |
+  curl -fsS -X PUT --cert announcer.pem --key announcer.key --json @- \
+    "$PYLON_MTLS_URL/api/admin/maintenance-notices/rollout-0102"
+
+# The public key for --maintenance-notice-keys:
+openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64
 ```

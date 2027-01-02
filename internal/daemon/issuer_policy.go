@@ -205,7 +205,7 @@ func newPolicyServer(cfg ServerConfig, mtls MTLSConfig) (*http.Server, error) {
 		// The server adds these only to its own copy, not to those below.
 		NextProtos: []string{"h2", "http/1.1"},
 	}
-	srv := newHTTPServer(mtls.Addr, v.require(refuseUncleanSharedUI(newMux(cfg))))
+	srv := newHTTPServer(mtls.Addr, v.require(confineNoticeSenders(cfg.Admin, refuseUncleanSharedUI(newMux(cfg)))))
 	srv.TLSConfig = base.Clone()
 	srv.TLSConfig.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		c := base.Clone()

@@ -178,6 +178,9 @@ set. An operator, or a caller with the role `certificate_renewal`, sets it with
 services say about it in their health answers, and `GET /api/discovery` doesn't
 have it.
 
+`maintenance_notices`, next to `services`, lists the announced maintenance that the
+caller hasn't dismissed; see [Maintenance notices](#maintenance-notices).
+
 ## Shared UI: Pylon → Scope
 
 Pylon's binary contains one bundle of shared WorkFort UI, built from
@@ -1075,7 +1078,8 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 | any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/fort-icon`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
 | `fort_icon` | plus `PUT` and `DELETE /api/fort-icon`, and nothing else: all of `/api/admin/*` answers `403`, also the older `/api/admin/endpoints`, where other project members reach the endpoints of their projects. `/v1/endpoints` isn't affected | `fort_icon` grants |
 | `certificate_renewal` | plus `GET` and `PUT /api/admin/certificate-renewal`, and nothing else: its `DELETE`, the rest of `/api/admin/*` (also `/api/admin/endpoints`, as for `fort_icon`) and changing the fort icon answer `403`. `/v1/endpoints` isn't affected | `certificate_renewal` grants |
-| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator`, `fort_icon` and `certificate_renewal` grants and for groups without `super_admin` | `operator` grants |
+| `maintenance_notice` | plus `PUT /api/admin/maintenance-notices/{id}`, with a payload signed by a trusted key. Who has this role and no other is a dedicated sender and gets `403` for everything else that needs authentication, also for reading; see [Maintenance notices](#maintenance-notices) | `maintenance_notice` grants |
+| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator`, `fort_icon`, `certificate_renewal` and `maintenance_notice` grants and for groups without `super_admin` | `operator` grants |
 | `super_admin` | plus granting and revoking `super_admin`, also through the members of a group that has it. Nothing else needs this role | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -1138,6 +1142,28 @@ The other way round, a change of `public_url`, `app_domain` or a service that wo
 take the host of a ceremony origin gets `409` with `{"error": "..."}`, and an HTTP or
 HTTPS route `409` with the `RouteError` code `listener_conflict`.
 
+## Maintenance notices
+
+A maintenance notice tells everyone who is signed in about planned work on the fort.
+The bodies are those of `workfort.pylon.v1` `maintenance_notices.proto`.
+
+| Route | Answers |
+|-------|---------|
+| `PUT /api/admin/maintenance-notices/{id}` | Publishes or revokes. 200 what is stored now, also when the same payload is sent again; 400 for an invalid payload; 403 without the role `maintenance_notice` (or a higher one), or if the key, the signature or the fort isn't trusted; 404 without `--maintenance-notice-keys`; 409 for a revision below the highest one that Pylon accepted for this issuer and ID, or for another payload with the same revision; 429 if 10 notices are active already; 503 without `--maintenance-notice-fort-id` |
+| `GET /api/maintenance-notices` | 200 `{"notices": [...]}`, with `Cache-Control: private, no-cache`: every notice that is neither expired, revoked nor dismissed by the caller, also before its `starts_at` |
+| `POST /api/maintenance-notices/{id}/dismiss` | 204; hides this revision from the caller alone. 404 if no active notice has this `issuer`, ID and `revision` |
+
+There is no `DELETE`: a signed revocation with a higher revision removes a notice. Anything
+but 200 on the `PUT` changes nothing. Pylon keeps the highest revision for good, also after
+the notice expired and after a change of keys, so an old signed payload can't come back.
+
+`GET /api/services` has the same notices as `maintenance_notices`; `GET /api/discovery`
+never has them.
+
+A caller whose only role is `maintenance_notice` can use only the `PUT`. Every other route
+on both listeners answers `403`, also those that any authenticated caller may read, except
+for the routes that need no authentication.
+
 ## Management API
 
 Errors are `{"error": "..."}`. The other bodies are `workfort.pylon.v1` types
@@ -1175,8 +1201,9 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor`; 404 when none is set. The role `certificate_renewal` is enough |
 | `PUT /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor` as stored (replaces all of it); 400 changes nothing. The role `certificate_renewal` is enough |
 | `DELETE /api/admin/certificate-renewal` | 204; 404 when none is set. Needs `operator` |
+| `PUT /api/admin/maintenance-notices/{id}` | 200; see [Maintenance notices](#maintenance-notices) |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
-| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`: `operator`, `super_admin`, `fort_icon` or `certificate_renewal`); 403 for an operator if `role` is `super_admin` |
+| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`: `operator`, `super_admin`, `fort_icon`, `certificate_renewal` or `maintenance_notice`); 403 for an operator if `role` is `super_admin` |
 | `DELETE /api/admin/policy/grants/{id}` | 204; 403 for an operator if its role is `super_admin` |
 | `GET /api/admin/policy/groups` | 200 `{"members": [...]}` |
 | `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`); 403 for an operator if the group has `super_admin` |

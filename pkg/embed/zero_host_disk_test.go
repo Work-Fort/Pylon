@@ -14,6 +14,7 @@ import (
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
+	"github.com/Work-Fort/Pylon/internal/noticetest"
 	"github.com/Work-Fort/Pylon/internal/picturetest"
 	"github.com/Work-Fort/Pylon/internal/renewaltest"
 	"github.com/Work-Fort/Pylon/pkg/embed"
@@ -77,12 +78,16 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 		cfg := f.config()
 		cfg.DBPath, cfg.DatabaseURL = "", postgrestest.URL(t)
 		cfg.PublicURL = "https://fort.example"
+		signer := noticetest.NewSigner(t, "k1", "example-operations")
+		cfg.MaintenanceNoticeFortID = noticetest.FortID
+		cfg.MaintenanceNoticeKeys = []embed.MaintenanceNoticeKey{embed.MaintenanceNoticeKey(signer.MaintenanceNoticeKey)}
 		empty := cfg
 		empty.DatabaseURL = postgrestest.URL(t)
 		unwritable(t)
 
 		m := start(t, cfg)
 		useEverything(t, f, m)
+		useNotices(t, f, m, signer, 1)
 		closeModule(t, m)
 
 		f.idp.Close()
@@ -91,6 +96,7 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 		}
 		m = start(t, cfg)
 		useEverything(t, f, m)
+		useNotices(t, f, m, signer, 3)
 		closeModule(t, m) // before its database is dropped
 	})
 }
@@ -140,6 +146,30 @@ func useEverything(t *testing.T, f fort, m *embed.Module) {
 	grant := created("/api/admin/policy/grants", `{"principal_type":"user","principal":"oli","role":"operator"}`)
 	wantIn(t, do("GET", "/api/admin/policy/grants", "", 200), "oli")
 	do("DELETE", grant, "", 204)
+}
+
+// useNotices publishes a maintenance notice with this revision, and reads,
+// dismisses and revokes it.
+func useNotices(t *testing.T, f fort, m *embed.Module, s noticetest.Signer, revision uint64) {
+	t.Helper()
+	h, root, ann := m.Handler(), f.token(t, "root"), f.token(t, "ann")
+	const put, list = "/api/admin/maintenance-notices/rollout", "/api/maintenance-notices"
+	notice := s.Body(t, noticetest.Publish("rollout", revision))
+	call(t, h, ann, "PUT", put, notice, 403)
+	wantIn(t, call(t, h, root, "PUT", put, notice, 200), "Planned update")
+	for _, path := range []string{list, "/api/services"} {
+		wantIn(t, call(t, h, ann, "GET", path, "", 200), "Planned update")
+	}
+	call(t, h, ann, "POST", list+"/rollout/dismiss", `{"issuer":"example-operations","revision":"`+strconv.FormatUint(revision, 10)+`"}`, 204)
+	if got := call(t, h, ann, "GET", list, "", 200); got != "{}" {
+		t.Errorf("after the dismissal: %s", got)
+	}
+	wantIn(t, call(t, h, root, "GET", list, "", 200), "Planned update")
+	call(t, h, root, "PUT", put, s.Body(t, noticetest.Revoke("rollout", revision+1)), 200)
+	call(t, h, root, "PUT", put, notice, 409)
+	if got := call(t, h, root, "GET", list, "", 200); got != "{}" {
+		t.Errorf("after the revocation: %s", got)
+	}
 }
 
 // fileWriters are the files linked into pkg/embed that may create or change

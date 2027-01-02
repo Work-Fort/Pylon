@@ -152,6 +152,9 @@ var defaults = map[string]any{
 	"local-auth":                false,
 	"local-app-port":            0,
 	"local-app-public-port":     0,
+
+	"maintenance-notice-fort-id": "",
+	"maintenance-notice-keys":    "",
 }
 
 // InitViper sets up viper defaults and config file search paths.

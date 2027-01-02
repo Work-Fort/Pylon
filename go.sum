@@ -1,5 +1,5 @@
-github.com/Work-Fort/Proto v0.211.0 h1:ygJKyy9v4sxp4tpbDAYlyjbz+rxfvLdmbQF1D+MWkX0=
-github.com/Work-Fort/Proto v0.211.0/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
+github.com/Work-Fort/Proto v0.221.1-0.20270102094256-16cacd194269 h1:pwY/cOiqDT3W28b99Sq9qEKOlO2xtp5bgi8if7GRbtI=
+github.com/Work-Fort/Proto v0.221.1-0.20270102094256-16cacd194269/go.mod h1:1wTnVnVo1B7hNASQFwBfsbFXd09rQsmNz7JbuD/opz4=
 github.com/aws/aws-sdk-go-v2 v1.51.5 h1:Zq8QcM2sF9Jh6HxGigq+JOuWZUDrHPQRBhgN23/eZGE=
 github.com/aws/aws-sdk-go-v2 v1.51.5/go.mod h1:2gmK0xucibOai5nN6h1dtS9iQdD+c2qRDehFyBzDab0=
 github.com/aws/aws-sdk-go-v2/credentials v1.22.6 h1:NSCehlelz39oII4PQvw0fudn3Z5Lrwzff/+1dK5NJTw=

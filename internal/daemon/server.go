@@ -86,12 +86,12 @@ func NewServer(cfg ServerConfig) (*http.Server, error) {
 		}
 	}
 
-	handler := requireBearerAuth(cfg.Validator, public)(refuseUncleanSharedUI(mux))
+	handler := requireBearerAuth(cfg.Validator, public)(confineNoticeSenders(cfg.Admin, refuseUncleanSharedUI(mux)))
 	return newHTTPServer(fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port), handler), nil
 }
 
 // newMux builds the routes shared by all listeners. Authentication is applied
-// by the caller, around refuseUncleanSharedUI.
+// by the caller, around confineNoticeSenders and refuseUncleanSharedUI.
 func newMux(cfg ServerConfig) *http.ServeMux {
 	mux := http.NewServeMux()
 

@@ -47,6 +47,7 @@ func HandleServices(reg *Registry) http.HandlerFunc {
 // So does the pattern of the origins of previews, from Pylon's own settings.
 // The fort icon is there for every caller too, also when none is set, and says
 // whether this caller may change it. It comes from memory.
+// The maintenance notices are those that the caller didn't dismiss.
 // The OIDC audience and JWKS URL come from Pylon's own configuration and token
 // validator. In cfg only Registry is required; previews is optional.
 func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFunc {
@@ -103,6 +104,23 @@ func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFun
 				return
 			}
 			body["fort_icon"] = json.RawMessage(icon)
+			active, err := admin.activeNotices(r.Context(), claims)
+			if err != nil {
+				writeStoreError(w, err)
+				return
+			}
+			var notices []json.RawMessage
+			for _, n := range active {
+				notice, err := wire.Marshal(protoMaintenanceNotice(n))
+				if err != nil {
+					writeStoreError(w, err)
+					return
+				}
+				notices = append(notices, notice)
+			}
+			if len(notices) > 0 {
+				body["maintenance_notices"] = notices
+			}
 		}
 		if pattern := previews.OriginPattern(); pattern != "" {
 			body["preview_origin_pattern"] = pattern

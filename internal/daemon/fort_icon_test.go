@@ -59,7 +59,7 @@ type iconPylon struct {
 // worker is the caller with the client certificate.
 const worker = "the worker"
 
-func startIconPylon(t *testing.T, path string) iconPylon {
+func startIconPylon(t *testing.T, path string, configure ...func(*daemon.Admin)) iconPylon {
 	t.Helper()
 	ctx := t.Context()
 	store, err := sqlite.Open(ctx, path)
@@ -92,6 +92,9 @@ func startIconPylon(t *testing.T, path string) iconPylon {
 	}
 	t.Cleanup(notices.Close)
 	admin.Telemetry, admin.UpdateNotices = tel, notices
+	for _, f := range configure {
+		f(admin)
+	}
 	reg := routes.New(routes.Config{Store: store, PublicURL: "https://pylon.example"})
 	t.Cleanup(reg.Close)
 

@@ -18,6 +18,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/hive"
 	"github.com/Work-Fort/Pylon/internal/infra/sharedui"
 	"github.com/Work-Fort/Pylon/internal/infra/tlsclient"
+	"github.com/Work-Fort/Pylon/internal/maintenance"
 	"github.com/Work-Fort/Pylon/internal/routes"
 	"github.com/Work-Fort/Pylon/internal/startup"
 	"github.com/Work-Fort/Pylon/internal/telemetry"
@@ -148,6 +149,13 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 		return err
 	}
 
+	noticeVerifier, err := maintenance.New(opts.MaintenanceNoticeFortID, opts.MaintenanceNoticeKeys)
+	if err != nil {
+		return fmt.Errorf("maintenance notices: %w", err)
+	}
+	if noticeVerifier != nil && opts.MaintenanceNoticeFortID == "" {
+		opts.log().Warn("maintenance notices have trusted keys but no fort ID, so all are refused")
+	}
 	telemetryCfg, err := telemetryConfig(opts)
 	if err != nil {
 		return err
@@ -239,6 +247,7 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
 	admin.IssuerURL, admin.NoAppDomain = auth.discovery.IssuerURL, noAppDomain(opts)
 	admin.LocalAuth = opts.LocalAuth
+	admin.MaintenanceNotices = noticeVerifier
 	admin.LocalShellURL, admin.LocalAppDomain = auth.shellURL, localAppDomain
 	if opts.LocalAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.

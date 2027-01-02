@@ -89,6 +89,9 @@ func TestPolicyCLI(t *testing.T) {
 			"principal_type=mtls", "principal=designer", "role=fort_icon")
 		has(t, run(t, "grants", "create", "--type", "mtls", "--principal", "renewer", "--role", "certificate_renewal"),
 			"principal_type=mtls", "principal=renewer", "role=certificate_renewal")
+		has(t, run(t, "grants", "create", "--type", "mtls", "--principal", "notifier", "--role", "maintenance_notice"),
+			"principal_type=mtls", "principal=notifier", "role=maintenance_notice")
+		has(t, run(t, "grants", "list"), grantOf(t, api, "notifier").ID+" mtls notifier maintenance_notice")
 		has(t, run(t, "grants", "list"), grantOf(t, api, "renewer").ID+" mtls renewer certificate_renewal")
 		bob := grantOf(t, api, "bob")
 		if bob.PrincipalType != "user" || bob.Role != "operator" {

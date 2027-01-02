@@ -75,7 +75,7 @@ func testFortIcon(t *testing.T, newDB New) {
 func testNarrowGrants(t *testing.T, newDB New) {
 	ctx := t.Context()
 	s := newDB(t)(t)
-	for _, role := range []string{"fort_icon", "certificate_renewal"} {
+	for _, role := range []string{"fort_icon", "certificate_renewal", "maintenance_notice"} {
 		for _, principalType := range []string{"user", "mtls", "group"} {
 			g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: principalType, Principal: "designer", Role: role})
 			must(t, err)

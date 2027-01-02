@@ -32,6 +32,8 @@ func TestResolveRole(t *testing.T) {
 	grants = append(grants,
 		domain.Grant{PrincipalType: "mtls", Principal: "renewer", Role: "certificate_renewal"},
 		domain.Grant{PrincipalType: "group", Principal: "renewers", Role: "certificate_renewal"},
+		domain.Grant{PrincipalType: "mtls", Principal: "notifier", Role: "maintenance_notice"},
+		domain.Grant{PrincipalType: "group", Principal: "notifiers", Role: "maintenance_notice"},
 	)
 	members := []domain.GroupMember{{Group: "agent-operations", PrincipalType: "mtls", Principal: "infra"}}
 
@@ -60,6 +62,10 @@ func TestResolveRole(t *testing.T) {
 		{"both narrow roles", oidc("fay", "renewers"), domain.RoleFortIcon | domain.RoleCertificateRenewal},
 		{"certificate renewal and operator", oidc("erin", "renewers", "agent-operations"), domain.RoleOperator},
 		{"certificate renewal and super admin", oidc("carol", "renewers"), domain.RoleSuperAdmin},
+		{"maintenance notice only", cert("notifier"), domain.RoleMaintenanceNotice},
+		{"maintenance notice and fort icon", oidc("fay", "notifiers"), domain.RoleFortIcon | domain.RoleMaintenanceNotice},
+		{"maintenance notice and operator", oidc("erin", "notifiers", "agent-operations"), domain.RoleOperator},
+		{"maintenance notice and super admin", oidc("carol", "notifiers"), domain.RoleSuperAdmin},
 		{"unknown role", oidc("zoe"), domain.RoleNone},
 		{"unknown", oidc("mallory"), domain.RoleNone},
 		{"no auth method", domain.Claims{Username: "root", Groups: []string{"admin"}}, domain.RoleNone},
@@ -73,23 +79,27 @@ func TestResolveRole(t *testing.T) {
 
 func TestRoleAllows(t *testing.T) {
 	const both = domain.RoleFortIcon | domain.RoleCertificateRenewal
-	required := []domain.Role{domain.RoleNone, domain.RoleFortIcon, domain.RoleCertificateRenewal, domain.RoleOperator, domain.RoleSuperAdmin}
+	required := []domain.Role{domain.RoleNone, domain.RoleFortIcon, domain.RoleCertificateRenewal, domain.RoleMaintenanceNotice, domain.RoleOperator, domain.RoleSuperAdmin}
 	for _, tt := range []struct {
 		name string
 		role domain.Role
 		want []bool // for each of required
 	}{
-		{"none", domain.RoleNone, []bool{true, false, false, false, false}},
-		{"fort_icon", domain.RoleFortIcon, []bool{true, true, false, false, false}},
-		{"certificate_renewal", domain.RoleCertificateRenewal, []bool{true, false, true, false, false}},
-		{"both narrow roles", both, []bool{true, true, true, false, false}},
-		{"operator", domain.RoleOperator, []bool{true, true, true, true, false}},
-		{"super_admin", domain.RoleSuperAdmin, []bool{true, true, true, true, true}},
+		{"none", domain.RoleNone, []bool{true, false, false, false, false, false}},
+		{"fort_icon", domain.RoleFortIcon, []bool{true, true, false, false, false, false}},
+		{"certificate_renewal", domain.RoleCertificateRenewal, []bool{true, false, true, false, false, false}},
+		{"maintenance_notice", domain.RoleMaintenanceNotice, []bool{true, false, false, true, false, false}},
+		{"both narrow roles", both, []bool{true, true, true, false, false, false}},
+		{"operator", domain.RoleOperator, []bool{true, true, true, true, true, false}},
+		{"super_admin", domain.RoleSuperAdmin, []bool{true, true, true, true, true, true}},
 	} {
 		for i, req := range required {
 			if got := tt.role.Allows(req); got != tt.want[i] {
 				t.Errorf("%s allows %b = %v, want %v", tt.name, req, got, tt.want[i])
 			}
+		}
+		if got := tt.role.SendsNoticesOnly(); got != (tt.role == domain.RoleMaintenanceNotice) {
+			t.Errorf("%s: SendsNoticesOnly = %v", tt.name, got)
 		}
 	}
 }

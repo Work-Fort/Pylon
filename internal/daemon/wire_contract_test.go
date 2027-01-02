@@ -137,7 +137,7 @@ func TestServicesWireContract_RoundTrip(t *testing.T) {
 // the contract must be added here and to handleServices.
 func TestServiceListWireContract_OIDC(t *testing.T) {
 	fields := protoFieldNames((&pylonv1.ServiceList{}).ProtoReflect().Descriptor())
-	if want := []string{"ceremony_origins", "certificate_renewal", "fort_icon", "oidc_audience", "oidc_jwks_url", "preview_origin_pattern", "services"}; !reflect.DeepEqual(fields, want) {
+	if want := []string{"ceremony_origins", "certificate_renewal", "fort_icon", "maintenance_notices", "oidc_audience", "oidc_jwks_url", "preview_origin_pattern", "services"}; !reflect.DeepEqual(fields, want) {
 		t.Errorf("ServiceList fields = %v, want %v", fields, want)
 	}
 
