@@ -50,7 +50,8 @@ formatPresence({ type: 'agent', online: true, state: 'idle' }); // { label: 'Idl
 It is plain DOM and needs no Solid. Pass on Chat's own `online` and `state`: only `formatPresence` turns them into words.
 When presence isn't known, such as when Chat can't be reached, pass `null`, and there is no state line. Mount again to
 change what is shown; an open card stays open. `kind` is `unheld` for a role nobody holds, and `unknown` when there is
-nothing to say about a name. For an avatar of your own, set `color="auto"` and `color-key` to
+nothing to say about a name. `statusEmoji` and `statusText` are the status somebody set themselves. Set `hideLastSeen` for
+somebody who chose "Show me as offline". For an avatar of your own, set `color="auto"` and `color-key` to
 `avatarColorKey(username)`, so that somebody has one colour everywhere, also under a new display name. `src/profile/card.ts` has every field.
 
 ### Times

@@ -11,6 +11,7 @@ export const hold: string = holdStateLabel('holding');
 export const colorKey: string = avatarColorKey('@mara');
 const cards: ProfileCardProps[] = [
   { type: 'agent', username: 'archive-dev', presence, recorded: { model: 'm-1' }, live: { model: 'm-2' } },
+  { type: 'user', username: 'mara', statusEmoji: '🤒', statusText: 'Out sick', hideLastSeen: true },
   { kind: 'unheld', handle: 'archive' },
   { kind: 'group', handle: 'night-crew', memberCount: 6 },
   { kind: 'unknown', name: 'nobody' },

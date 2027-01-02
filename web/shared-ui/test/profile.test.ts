@@ -67,14 +67,16 @@ describe('presence', () => {
 
 const agent: IdentityCard = { type: 'agent', username: 'archive-dev', presence: { online: true, state: 'working' } };
 const show = (props: ProfileCardProps) => { mountProfileCard(el, props); return el.querySelector('.wf-profile')!; };
-/** The text of each line of the card, without the avatar, which draws its initials later. */
-const lines = () => {
-  const card = el.querySelector('.wf-profile')!.cloneNode(true) as HTMLElement;
-  card.querySelector('void-avatar')?.remove();
-  return [...card.children].map((line) => line.textContent);
-};
+/** The text of each line of the card, those beside the avatar first. The avatar draws its initials later. */
+const lines = () => [...el.querySelectorAll('.wf-profile-who > *, .wf-profile > :not(:has(> .wf-profile-who))')].map((line) => line.textContent);
 const rows = () => [...el.querySelectorAll('dl > div')].map((row) => [...row.children].map((cell) => cell.textContent));
-const dot = () => el.querySelector('void-status-dot')?.getAttribute('status');
+const avatar = () => el.querySelector<HTMLElement>('void-avatar')!;
+/** The state's dot, which the avatar has too. */
+const dot = () => {
+  const status = el.querySelector('void-status-dot')?.getAttribute('status');
+  expect(el.querySelector('void-avatar')?.getAttribute('status') ?? undefined).toBe(status);
+  return status;
+};
 
 describe('the card', () => {
   it('shows an agent from top to bottom', () => {
@@ -88,11 +90,11 @@ describe('the card', () => {
       live: { model: 'm-2', account: 'team-b' },
     });
     expect(lines()).toEqual([
-      'archive-devagent', 'Holds @archive', 'Workingwi_12', `Last seen ${formatLocalizedTimestamp(lastSeen)}`,
+      'archive-devagent', 'Workingwi_12', 'Holds @archive', `Last seen ${formatLocalizedTimestamp(lastSeen)}`,
       expect.stringMatching(/^When this message was sent.*Currently: m-2$/),
     ]);
     expect(dot()).toBe('online');
-    expect(el.querySelector('.wf-profile-status code')!.textContent).toBe('wi_12');
+    expect(el.querySelector('.wf-profile-presence code')!.textContent).toBe('wi_12');
     expect(el.querySelector('time')!.getAttribute('datetime')).toBe(lastSeen);
     expect(el.querySelector('time')!.title).toBe(formatFullTimestamp(lastSeen));
     expect(rows()).toEqual([
@@ -129,9 +131,47 @@ describe('the card', () => {
     expect(dot()).toBeUndefined();
   });
 
+  it.each([
+    [{ online: true }, 'online'], [{ online: true, state: 'idle' }, 'away'], [{ online: false }, 'offline'], [null, null],
+  ])('has a large avatar, and for presence %j the state %j on it', (presence, status) => {
+    show({ type: 'user', username: 'mara', avatarUrl: '/mara.png', presence });
+    expect(avatar().getAttribute('size')).toBe('lg');
+    expect(avatar().getAttribute('status')).toBe(status);
+    expect(avatar().getAttribute('aria-hidden')).toBe('true');
+    expect(avatar().nextElementSibling!.className).toBe('wf-profile-who');
+  });
+
+  it('shows who holds a role beside the avatar when presence isn’t known', () => {
+    show({ ...agent, presence: null, heldHandle: '@archive' });
+    expect(lines()).toEqual(['archive-devagent', 'Holds @archive']);
+  });
+
+  it.each<[string, Partial<IdentityCard>, string[] | undefined]>([
+    ['an emoji and a phrase', { statusEmoji: ' 🤒 ', statusText: ' Out sick ' }, ['🤒', 'Out sick']],
+    ['only an emoji', { statusEmoji: '🤒', statusText: ' ' }, ['🤒']],
+    ['only a phrase', { statusEmoji: null, statusText: 'Out sick' }, ['Out sick']],
+    ['empty ones', { statusEmoji: ' ', statusText: '' }, undefined],
+    ['none', {}, undefined],
+  ])('shows the status somebody set, above "Last seen", with %s', (_, status, want) => {
+    const lastSeen = '2025-12-14T15:30:00Z';
+    show({ type: 'user', username: 'mara', presence: { online: false }, lastSeen, ...status });
+    const row = el.querySelector('.wf-profile-status');
+    expect(row ? [...row.children].map((part) => part.textContent) : undefined).toEqual(want);
+    expect(lines()).toEqual(['marauser', 'Offline', ...(want ? [want.join('')] : []), `Last seen ${formatLocalizedTimestamp(lastSeen)}`]);
+  });
+
+  it('has no "Last seen" for somebody who shows as offline', () => {
+    const person: IdentityCard = { type: 'user', username: 'mara', presence: { online: false }, statusText: 'Out sick', lastSeen: '2025-12-14T15:30:00Z' };
+    show({ ...person, hideLastSeen: true });
+    expect(lines()).toEqual(['marauser', 'Offline', 'Out sick']);
+    expect(el.querySelector('time')).toBeNull();
+    show({ ...person, hideLastSeen: false });
+    expect(el.querySelector('time')).not.toBeNull();
+  });
+
   it.each(HOLDS)('shows a hold (%s) with a yellow dot', (holdState, label) => {
     show({ ...agent, presence: { online: true, state: 'working', holdState } });
-    expect(el.querySelector('.wf-profile-status')!.textContent).toBe(label);
+    expect(el.querySelector('.wf-profile-presence')!.textContent).toBe(label);
     expect(dot()).toBe('away');
   });
 
@@ -139,7 +179,6 @@ describe('the card', () => {
     const person: IdentityCard = { type: 'user', username: 'mara', displayName: 'Mara Lind', presence: { online: true, state: 'idle' }, live: { model: 'm' } };
     show({ ...person, avatarUrl: '/mara.png' });
     expect(lines()).toEqual(['Mara Linduser', 'Away']);
-    const avatar = () => el.querySelector<HTMLElement>('void-avatar')!;
     await vi.waitFor(() => expect(avatar().querySelector('img')!.getAttribute('src')).toBe('/mara.png'));
     avatar().querySelector('img')!.dispatchEvent(new Event('error'));
     await vi.waitFor(() => expect(avatar().textContent).toBe('ML'));
@@ -190,10 +229,11 @@ describe('the card', () => {
     expect(dot()).toBeUndefined();
   });
 
-  it('puts names in as text', () => {
-    show({ ...agent, displayName: '<img src=x>', workItem: '<b>1</b>' });
+  it('puts names and statuses in as text', () => {
+    show({ ...agent, displayName: '<img src=x>', workItem: '<b>1</b>', statusEmoji: '<i>!</i>', statusText: '<script>1</script>' });
     expect(el.querySelector('.wf-profile-name')!.textContent).toBe('<img src=x>');
-    expect(el.querySelector('b, .wf-profile-name img')).toBeNull();
+    expect(el.querySelector('.wf-profile-status')!.textContent).toBe('<i>!</i><script>1</script>');
+    expect(el.querySelector('b, i, script, .wf-profile-name img')).toBeNull();
   });
 
   it('follows the host’s time zone and hour format until it is unmounted', () => {
@@ -242,7 +282,7 @@ describe('the mention', () => {
     ]) {
       button().click();
       await opened();
-      expect(lines()).toEqual(['archive-devagent', 'Holds @archive', 'Working']);
+      expect(lines()).toEqual(['archive-devagent', 'Working', 'Holds @archive']);
       el.querySelector('.wf-profile')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
       expect(hover().open).toBe(true);
       close();

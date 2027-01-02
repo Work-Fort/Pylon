@@ -113,13 +113,28 @@
 .wf-profile-head {
   display: flex;
   align-items: center;
+  gap: var(--void-space-3);
+}
+
+.wf-profile-head > void-avatar { flex: none; }
+
+/* What is beside the avatar. */
+.wf-profile-who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--void-space-1);
+  min-inline-size: 0;
+}
+
+.wf-profile-title {
+  display: flex;
+  align-items: center;
   gap: var(--void-space-2);
 }
 
-.wf-profile-head > * { flex: none; }
+.wf-profile-title > void-badge { flex: none; }
 
-.wf-profile-head > .wf-profile-name {
-  flex: 0 1 auto;
+.wf-profile-name {
   min-inline-size: 0;
   font-family: var(--void-type-heading-family);
   font-size: var(--void-type-body-size);
@@ -130,21 +145,21 @@
 
 .wf-profile-text { color: var(--void-color-text-secondary); }
 
-.wf-profile-status {
+.wf-profile-presence {
   display: flex;
   align-items: baseline;
   gap: var(--void-space-2);
 }
 
 /* In the middle of the first line. */
-.wf-profile-status > void-status-dot {
+.wf-profile-presence > void-status-dot {
   align-self: flex-start;
   margin-block-start: calc((1lh - 0.5rem) / 2);
 }
 
-.wf-profile-status > span { flex: none; }
+.wf-profile-presence > span { flex: none; }
 
-.wf-profile-status > code {
+.wf-profile-presence > code {
   min-inline-size: 0;
   padding: 0;
   border: 0;
@@ -153,6 +168,16 @@
   font-size: var(--void-type-caption-size);
   color: var(--void-color-text-secondary);
 }
+
+/* The status they set themselves. */
+.wf-profile-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--void-space-2);
+}
+
+/* In colour, also an emoji that is a plain sign by default. */
+.wf-profile-emoji { font-variant-emoji: emoji; }
 
 .wf-profile-runtime {
   display: grid;
