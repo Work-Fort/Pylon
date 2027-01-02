@@ -156,6 +156,10 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 	if noticeVerifier != nil && opts.MaintenanceNoticeFortID == "" {
 		opts.log().Warn("maintenance notices have trusted keys but no fort ID, so all are refused")
 	}
+	noticeSenders, err := noticeSenders(opts, bootstrap)
+	if err != nil {
+		return fmt.Errorf("--maintenance-notice-senders: %w", err)
+	}
 	telemetryCfg, err := telemetryConfig(opts)
 	if err != nil {
 		return err
@@ -247,7 +251,7 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 	admin := pylonDaemon.NewAdmin(store, registry, auth.admins)
 	admin.IssuerURL, admin.NoAppDomain = auth.discovery.IssuerURL, noAppDomain(opts)
 	admin.LocalAuth = opts.LocalAuth
-	admin.MaintenanceNotices = noticeVerifier
+	admin.MaintenanceNotices, admin.NoticeSenders = noticeVerifier, noticeSenders
 	admin.LocalShellURL, admin.LocalAppDomain = auth.shellURL, localAppDomain
 	if opts.LocalAppPort != 0 {
 		// Also while the key is missing: with it, the next start would fail.
@@ -399,6 +403,9 @@ func (p *Pylon) assemble(ctx context.Context, opts Options) error {
 		return pylonDaemon.RefuseAppHosts(routeRegistry.AppDomain, h)
 	}
 
+	if !withMTLS && len(noticeSenders) > 0 {
+		opts.log().Warn("--maintenance-notice-senders names client certificates, but there is no mTLS listener for them")
+	}
 	if !withMTLS && opts.MTLSCert+opts.MTLSKey+opts.MTLSCACert+opts.MTLSPolicyFile != "" {
 		opts.log().Warn("mTLS certificate options are set but the listener is disabled; set --mtls-addr or --mtls-port")
 	}

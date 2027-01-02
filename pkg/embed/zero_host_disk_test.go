@@ -2,7 +2,9 @@
 package embed_test
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
@@ -81,6 +84,10 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 		signer := noticetest.NewSigner(t, "k1", "example-operations")
 		cfg.MaintenanceNoticeFortID = noticetest.FortID
 		cfg.MaintenanceNoticeKeys = []embed.MaintenanceNoticeKey{embed.MaintenanceNoticeKey(signer.MaintenanceNoticeKey)}
+		mtls, pair, pool := selfSigned(t)
+		cfg.MTLS, cfg.MaintenanceNoticeSenders = mtls, []string{"mtls:flow"}
+		client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{pair}}}}
 		empty := cfg
 		empty.DatabaseURL = postgrestest.URL(t)
 		unwritable(t)
@@ -88,6 +95,7 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 		m := start(t, cfg)
 		useEverything(t, f, m)
 		useNotices(t, f, m, signer, 1)
+		usePinnedSender(t, f, m, client, signer, 1)
 		closeModule(t, m)
 
 		f.idp.Close()
@@ -97,6 +105,7 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 		m = start(t, cfg)
 		useEverything(t, f, m)
 		useNotices(t, f, m, signer, 3)
+		usePinnedSender(t, f, m, client, signer, 3)
 		closeModule(t, m) // before its database is dropped
 	})
 }
@@ -169,6 +178,43 @@ func useNotices(t *testing.T, f fort, m *embed.Module, s noticetest.Signer, revi
 	call(t, h, root, "PUT", put, notice, 409)
 	if got := call(t, h, root, "GET", list, "", 200); got != "{}" {
 		t.Errorf("after the revocation: %s", got)
+	}
+}
+
+// usePinnedSender publishes and revokes a notice as the sender of the startup
+// configuration, mtls:flow, which no grant lets do more.
+func usePinnedSender(t *testing.T, f fort, m *embed.Module, client *http.Client, s noticetest.Signer, revision uint64) {
+	t.Helper()
+	h, root, url := m.Handler(), f.token(t, "root"), serveMTLS(t, m)
+	defer client.CloseIdleConnections()
+	send := func(method, path, body string, want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, url+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s %s as the sender = %d, want %d", method, path, resp.StatusCode, want)
+		}
+	}
+	const put, list = "/api/admin/maintenance-notices/pinned", "/api/maintenance-notices"
+	send("PUT", put, s.Body(t, noticetest.Publish("pinned", revision)), 200)
+	wantIn(t, call(t, h, root, "GET", list, "", 200), "Planned update")
+	// The first run leaves the grant for the second one, after a restart.
+	if revision == 1 {
+		call(t, h, root, "POST", "/api/admin/policy/grants", `{"principal_type":"mtls","principal":"flow","role":"super_admin"}`, 201)
+	}
+	for _, path := range []string{"/api/services", list, "/api/fort-icon", "/api/admin/services", "/v1/routes"} {
+		send("GET", path, "", 403)
+	}
+	send("PUT", put, s.Body(t, noticetest.Revoke("pinned", revision+1)), 200)
+	if got := call(t, h, root, "GET", list, "", 200); got != "{}" {
+		t.Errorf("after the sender revoked it: %s", got)
 	}
 }
 

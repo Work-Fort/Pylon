@@ -119,6 +119,11 @@ func (p PrincipalRef) matchesIdentity(c Claims) bool {
 	}
 }
 
+// NamedIn reports whether one of refs, each a user or an mTLS name, is the caller.
+func (c Claims) NamedIn(refs []PrincipalRef) bool {
+	return slices.ContainsFunc(refs, func(p PrincipalRef) bool { return p.matchesIdentity(c) })
+}
+
 // ResolveRole returns the capabilities of all roles the caller holds. permanent principals
 // are super admins without a grant. Groups come from the OIDC token and from
 // locally managed memberships.

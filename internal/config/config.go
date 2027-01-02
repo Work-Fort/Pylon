@@ -155,6 +155,7 @@ var defaults = map[string]any{
 
 	"maintenance-notice-fort-id": "",
 	"maintenance-notice-keys":    "",
+	"maintenance-notice-senders": "",
 }
 
 // InitViper sets up viper defaults and config file search paths.

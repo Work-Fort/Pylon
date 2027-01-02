@@ -121,6 +121,12 @@ type Config struct {
 	// MaintenanceNoticeKeys are trusted to sign maintenance notices. Without any,
 	// nobody can publish one.
 	MaintenanceNoticeKeys []MaintenanceNoticeKey
+	// MaintenanceNoticeSenders are client certificates, each as mtls:<name>, that
+	// may send signed maintenance notices from the first start on, and do nothing
+	// else. Grants and groups in the database can neither widen nor remove that.
+	// They need MaintenanceNoticeFortID, MaintenanceNoticeKeys and MTLS, and none
+	// can be in BootstrapAdmins.
+	MaintenanceNoticeSenders []string
 
 	// MTLS makes Module.MTLSHandler available. Optional.
 	MTLS *MTLSConfig
@@ -266,7 +272,8 @@ func (c Config) options() (assembly.Options, error) {
 		ReleaseFeed:  c.ReleaseFeed,
 		TelemetryURL: c.TelemetryURL,
 
-		MaintenanceNoticeFortID: c.MaintenanceNoticeFortID,
+		MaintenanceNoticeFortID:  c.MaintenanceNoticeFortID,
+		MaintenanceNoticeSenders: list("MaintenanceNoticeSenders", c.MaintenanceNoticeSenders),
 	}
 	for _, k := range c.MaintenanceNoticeKeys {
 		o.MaintenanceNoticeKeys = append(o.MaintenanceNoticeKeys, domain.MaintenanceNoticeKey(k))

@@ -619,7 +619,13 @@ higher `revision` with the action `MAINTENANCE_NOTICE_ACTION_REVOKE` and without
 
 To replace a key, add the new one with the same `issuer`, restart, sign with it, and then take the old one out.
 
-Give the sender an identity of its own, such as a client certificate, with only this role (section 5). It then can't read
+A certificate in `--maintenance-notice-senders` (`PYLON_MAINTENANCE_NOTICE_SENDERS`, or `MaintenanceNoticeSenders` of
+`pkg/embed.Config`), as `mtls:<name>`, can send from the first start on, without a grant. It has exactly this role: section
+5 can neither give it more nor take the role away, and the grant listing doesn't show it. Its notices need a valid signature
+like all others. Don't leave such a certificate as the only `super_admin` grant: Pylon counts that grant as a remaining
+super admin, but it has no effect.
+
+Give any other sender an identity of its own, such as a client certificate, with only this role (section 5). It then can't read
 or do anything else through Pylon's API. Don't make it a member of a project's team: routes of projects check that, not the
 role.
 

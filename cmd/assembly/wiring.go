@@ -32,6 +32,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/telemetryreceiver"
 	"github.com/Work-Fort/Pylon/internal/infra/usage"
 	"github.com/Work-Fort/Pylon/internal/localauth"
+	"github.com/Work-Fort/Pylon/internal/maintenance"
 	"github.com/Work-Fort/Pylon/internal/routes"
 	"github.com/Work-Fort/Pylon/internal/startup"
 	"github.com/Work-Fort/Pylon/internal/telemetry"
@@ -176,6 +177,27 @@ func endpointSources(opts Options) (map[string]string, error) {
 		sources[name] = source
 	}
 	return sources, nil
+}
+
+// noticeSenders returns the callers that --maintenance-notice-senders makes
+// dedicated senders of maintenance notices. admins are those of --bootstrap-admin.
+func noticeSenders(opts Options, admins []domain.PrincipalRef) ([]domain.PrincipalRef, error) {
+	senders, err := maintenance.ParseSenders(opts.MaintenanceNoticeSenders, admins)
+	if err != nil || len(senders) == 0 {
+		return nil, err
+	}
+	if opts.MaintenanceNoticeFortID == "" || len(opts.MaintenanceNoticeKeys) == 0 {
+		return nil, errors.New("needs --maintenance-notice-fort-id and --maintenance-notice-keys: every notice must be signed for this fort")
+	}
+	if opts.MTLSSANSuffix != "" || opts.MTLSPolicyFile != "" {
+		for _, s := range senders {
+			// Such a name would match no caller, and leave the real one unconfined.
+			if s.Principal != strings.ToLower(s.Principal) || strings.Contains(s.Principal, ".") {
+				return nil, fmt.Errorf("%q must be lowercase and without dots, as names from a DNS SAN are", s.Principal)
+			}
+		}
+	}
+	return senders, nil
 }
 
 // newFollower returns what follows the endpoints with the VMs of Nexus, or nil
