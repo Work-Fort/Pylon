@@ -30,7 +30,7 @@ export interface IdentityCard {
   type: IdentityType;
   username: string;
   displayName?: string | null;
-  /** Without it, or when it doesn't load: initials on the colour of `username`. */
+  /** Without it, or when it doesn't load: initials on the colour of `avatarColorKey`. */
   avatarUrl?: string | null;
   /** The role it holds, such as `archive`. */
   heldHandle?: string | null;
@@ -70,14 +70,21 @@ const BADGES: Partial<Record<IdentityType, { label: string; color: string }>> = 
   service: { label: 'Service', color: 'warning' },
 };
 
+/**
+ * What picks the colour of somebody's initials: the `color-key` of every `<void-avatar color="auto">`. From `alt`
+ * alone, which is empty beside a name, one person would get two colours.
+ */
+export const avatarColorKey = (displayName: string | null | undefined, username: string): string =>
+  text(displayName) || text(username).replace(/^@/, '');
+
 function identityHead(card: IdentityCard): HTMLElement {
   const username = text(card.username).replace(/^@/, '');
   const displayName = text(card.displayName);
   const badge = BADGES[card.type];
   return h('div', { class: 'wf-profile-head' },
-    // The name is beside it. `alt` picks the colour, so it's the name that is the same in every app.
+    // The name is beside it, so it has none of its own.
     h('void-avatar', {
-      size: 'sm', color: 'auto', src: text(card.avatarUrl), alt: username, initials: initials(displayName || username), 'aria-hidden': 'true',
+      size: 'sm', color: 'auto', 'color-key': avatarColorKey(displayName, username), src: text(card.avatarUrl), alt: '', initials: initials(displayName || username), 'aria-hidden': 'true',
     }),
     name(displayName || at(username)),
     badge && h('void-badge', { size: 'sm', variant: 'outline', color: badge.color }, badge.label));
@@ -106,15 +113,28 @@ function lastSeenLine(lastSeen: string): { el: HTMLElement; update: () => void }
 
 const modelOf = (runtime: AgentRuntime | null | undefined) => text(runtime?.resolvedModel) || text(runtime?.model);
 
-function runtimeRows(runtime: AgentRuntime | null | undefined): [label: string, value: string][] {
-  const model = modelOf(runtime);
+/** The model that was asked for, when that isn't the one that ran. */
+function requestedOf(runtime: AgentRuntime | null | undefined): string {
   const requested = text(runtime?.requestedModel);
+  return requested === modelOf(runtime) ? '' : requested;
+}
+
+/** What runs now, when its model or the one that was asked for isn't what the message recorded. */
+function currently(recorded: AgentRuntime | null | undefined, live: AgentRuntime | null | undefined): string {
+  const model = modelOf(live);
+  const requested = requestedOf(live);
+  const requestedChanged = requested !== '' && requested !== text(recorded?.requestedModel);
+  if (!requestedChanged && (!model || model === modelOf(recorded))) return '';
+  return `Currently: ${[model, requestedChanged && `requested ${requested}`].filter(Boolean).join(', ')}`;
+}
+
+function runtimeRows(runtime: AgentRuntime | null | undefined): [label: string, value: string][] {
   const harness = text(runtime?.harness);
   const where = text(runtime?.runtime);
   const adjutant = text(runtime?.adjutantVersion) && `Adjutant ${text(runtime?.adjutantVersion)}`;
   const rows: [string, string][] = [
-    ['Model', model],
-    ['Requested', requested === model ? '' : requested],
+    ['Model', modelOf(runtime)],
+    ['Requested', requestedOf(runtime)],
     ['Provider', text(runtime?.provider)],
     ['Account', text(runtime?.account)],
     ['Harness', harness && `${harness} ${text(runtime?.harnessVersion)}`.trim()],
@@ -129,11 +149,11 @@ function runtimeSection(card: IdentityCard): HTMLElement | null {
   const recorded = runtimeRows(card.recorded);
   const rows = recorded.length ? recorded : runtimeRows({ ...card.live, account: null });
   if (!rows.length) return null;
-  const now = modelOf(card.live);
+  const now = recorded.length ? currently(card.recorded, card.live) : '';
   return h('div', { class: 'wf-profile-runtime' },
     line(recorded.length ? 'When this message was sent' : 'Current'),
     h('dl', {}, ...rows.map(([label, value]) => h('div', {}, h('dt', {}, label), h('dd', {}, value)))),
-    recorded.length > 0 && now && now !== modelOf(card.recorded) && h('div', {}, `Currently: ${now}`));
+    now && h('div', {}, now));
 }
 
 /** The card, and what ends its updates. */

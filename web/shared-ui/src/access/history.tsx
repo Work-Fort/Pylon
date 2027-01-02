@@ -3,7 +3,7 @@
 import { createEffect, createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import type { Policy, PolicyRevision, PolicySnapshot } from '@workfort/proto';
-import { formatHostDate } from '../lib/time-zone';
+import { formatHostDate } from '../time/index';
 import { voidOn } from '../lib/void-events';
 import { AccessError, getRevision, listRevisions, rollbackPolicy } from './api';
 import { ReviewDialog } from './dialogs';

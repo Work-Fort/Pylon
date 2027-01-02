@@ -166,26 +166,29 @@ function formatterFor(locale: string | string[] | undefined, options: Intl.DateT
   return formatter;
 }
 
-/** Runs `use` with a formatter in the host's zone and the moment to give it. */
-function inHostZone<T>(
-  date: Date,
-  locale: string | string[] | undefined,
-  options: Intl.DateTimeFormatOptions,
-  use: (formatter: Intl.DateTimeFormat, date: Date) => T,
-): T {
+/** `UTC-6` or `UTC+5:30`. */
+function offsetLabel(offsetMinutes: number): string {
+  const total = Math.floor(Math.abs(offsetMinutes));
+  const minutes = total % 60;
+  return `UTC${offsetMinutes < 0 ? '-' : '+'}${Math.floor(total / 60)}${minutes ? `:${String(minutes).padStart(2, '0')}` : ''}`;
+}
+
+/** The parts of a date and time in the host's zone. */
+function partsInHostZone(date: Date, locale: string | string[] | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormatPart[] {
   try {
     if (offsets) {
       const offsetMinutes = offsetAt(offsets, date.getTime());
       const zone = offsetZone(offsetMinutes);
-      if (zone) return use(formatterFor(locale, { ...options, timeZone: zone }), date);
-      // Older engines have no offset zones: move the moment, so that its UTC fields read as local time.
-      return use(formatterFor(locale, { ...options, timeZone: 'UTC' }), new Date(date.getTime() + offsetMinutes * 60_000));
+      if (zone) return formatterFor(locale, { ...options, timeZone: zone }).formatToParts(date);
+      // Older engines have no offset zones: move the moment, so that its UTC fields read as local time. It isn't UTC, so it must not say so.
+      return formatterFor(locale, { ...options, timeZone: 'UTC' }).formatToParts(new Date(date.getTime() + offsetMinutes * 60_000))
+        .map((part) => (part.type === 'timeZoneName' ? { ...part, value: offsetLabel(offsetMinutes) } : part));
     }
-    if (timeZone) return use(formatterFor(locale, { ...options, timeZone }), date);
+    if (timeZone) return formatterFor(locale, { ...options, timeZone }).formatToParts(date);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
   }
-  return use(formatterFor(locale, options), date);
+  return formatterFor(locale, options).formatToParts(date);
 }
 
 const FIELDS: Intl.DateTimeFormatOptions = {
@@ -194,7 +197,7 @@ const FIELDS: Intl.DateTimeFormatOptions = {
 
 /** The date and time that a clock in the host's zone shows at a moment. */
 function localFields(date: Date) {
-  const parts = inHostZone(date, 'en-US-u-ca-gregory-nu-latn', FIELDS, (formatter, d) => formatter.formatToParts(d));
+  const parts = partsInHostZone(date, 'en-US-u-ca-gregory-nu-latn', FIELDS);
   const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
   return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
 }
@@ -209,6 +212,16 @@ export function resolveOffsetMinutes(utcMs: number): number {
   return (local - Math.floor(utcMs / 1000) * 1000) / 60_000;
 }
 
+/** The fields as if they were UTC, in milliseconds. Null when no calendar or clock has them, such as February 31. */
+function fieldsToUtc(year: number, month: number, day: number, hour: number, minute: number, second: number): number | null {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day); // `Date.UTC` takes the year 26 for 1926.
+  date.setUTCHours(hour, minute, second);
+  const same = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    && date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second;
+  return same ? date.getTime() : null;
+}
+
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|([+-])(\d{2}):?(\d{2}))$/;
 
 /** Text without a zone is ambiguous, and `Date` turns February 31 into March 3: neither is taken for a time. */
@@ -220,10 +233,7 @@ function parse(input: TimeInput): Date | null {
   const m = TIMESTAMP.exec(input.trim());
   if (!m) return null;
   const [, y, mo, d, h, mi, s = '00', fraction = '', zone, sign, zh, zm] = m;
-  const lastDay = new Date(Date.UTC(2000, Number(mo), 0));
-  lastDay.setUTCFullYear(Number(y), Number(mo), 0);
-  if (Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > lastDay.getUTCDate()) return null;
-  if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return null;
+  if (fieldsToUtc(Number(y), Number(mo), Number(d), Number(h), Number(mi), Number(s)) === null) return null;
   if (zone !== 'Z' && (Number(zh) > 23 || Number(zm) > 59)) return null;
   const date = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}.${fraction.padEnd(3, '0').slice(0, 3)}${zone === 'Z' ? 'Z' : `${sign}${zh}:${zm}`}`);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -232,8 +242,8 @@ function parse(input: TimeInput): Date | null {
 const plainMeridiem = (text: string) => text.replace(/\b([ap])\.?m\.?(?=\s|$)/gi, (_, letter: string) => `${letter.toUpperCase()}M`);
 
 function format(date: Date, locale: string | string[] | undefined, options: Intl.DateTimeFormatOptions): string {
-  const all = hourCycle ? { ...options, hourCycle } : options;
-  return plainMeridiem(inHostZone(date, locale, all, (formatter, d) => formatter.format(d)));
+  const all = hourCycle ? { hourCycle, ...options } : options;
+  return plainMeridiem(partsInHostZone(date, locale, all).map((part) => part.value).join(''));
 }
 
 /**
@@ -256,4 +266,94 @@ export function formatLocalizedTimestamp(input: TimeInput, now: TimeInput = new 
 export function formatFullTimestamp(input: TimeInput, locale?: string | string[]): string {
   const date = parse(input);
   return date ? format(date, locale, { dateStyle: 'medium', timeStyle: 'medium' }) : '';
+}
+
+/** As for `Intl.DateTimeFormat`, without the time zone, which is the host's. */
+export type HostDateOptions = Omit<Intl.DateTimeFormatOptions, 'timeZone'>;
+
+const SHOWS_SOMETHING = [
+  'weekday', 'year', 'month', 'day', 'dayPeriod', 'hour', 'minute', 'second', 'fractionalSecondDigits', 'dateStyle', 'timeStyle',
+] as const;
+
+/**
+ * Any other form, for what the two above don't cover: `date.toLocaleString(locale, options)` in the host's zone, and
+ * in its hour format unless `options` has one. Empty when `input` is no time.
+ */
+export function formatHostDate(input: TimeInput, options: HostDateOptions = {}, locale?: string | string[]): string {
+  const date = parse(input);
+  if (!date) return '';
+  // `toLocaleString` shows the date and the time when it isn't told what to show, and `Intl` only the date.
+  const all: HostDateOptions = SHOWS_SOMETHING.some((name) => options[name] !== undefined)
+    ? options
+    : { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', ...options };
+  return format(date, locale, all);
+}
+
+// ── The host's calendar ──
+
+/** What a calendar and a clock in the host's zone show. */
+export interface HostDateParts {
+  year: number;
+  /** 1 is January, unlike in `Date`. */
+  month: number;
+  day: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  /** 0 is Sunday, as in `Date`. */
+  weekday: number;
+}
+
+/** The date and time in the host's zone. Null when `input` is no time. */
+export function hostDateParts(input: TimeInput): HostDateParts | null {
+  const date = parse(input);
+  if (!date) return null;
+  const { year, month, day, hour, minute, second } = localFields(date);
+  const weekday = new Date(fieldsToUtc(year, month, day, 0, 0, 0) ?? NaN).getUTCDay();
+  return { year, month, day, hours: hour, minutes: minute, seconds: second, weekday };
+}
+
+/** The day in the host's zone as `YYYY-MM-DD`, to group and sort by. Empty when `input` is no time. */
+export function hostDayKey(input: TimeInput): string {
+  const parts = hostDateParts(input);
+  if (!parts) return '';
+  const pad = (n: number, length: number) => String(n).padStart(length, '0');
+  return `${pad(parts.year, 4)}-${pad(parts.month, 2)}-${pad(parts.day, 2)}`;
+}
+
+/** Whether both are on one day in the host's zone. False when either is no time. */
+export function isSameHostDay(a: TimeInput, b: TimeInput): boolean {
+  const day = hostDayKey(a);
+  return day !== '' && day === hostDayKey(b);
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The moment when a clock in the host's zone shows this, with `month` from 1. Null when there is no such date or time.
+ * Where the clock goes back and shows it twice, it is the first time. Where the clock goes forward and skips it, it is
+ * as much later as the clock moved: 2:30 becomes 3:30. `Date` does the same.
+ */
+export function hostLocalToUtc(year: number, month: number, day: number, hour: number, minute: number, second = 0): Date | null {
+  const local = fieldsToUtc(year, month, day, hour, minute, second);
+  if (local === null) return null;
+  // No offset reaches a day, so these are the ones before and after any change near it.
+  const before = resolveOffsetMinutes(local - DAY_MS);
+  const after = resolveOffsetMinutes(local + DAY_MS);
+  const at = (offsetMinutes: number) => Math.round(local - offsetMinutes * 60_000);
+  for (const offset of [before, after]) if (resolveOffsetMinutes(at(offset)) === offset) return new Date(at(offset));
+  return new Date(at(before));
+}
+
+const LOCAL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/**
+ * The moment of `YYYY-MM-DDTHH:MM`, with or without seconds, on a clock in the host's zone: the value of an
+ * `<input type="datetime-local">`. Null for anything else, also for text with a zone.
+ */
+export function parseHostLocalDateTime(text: string): Date | null {
+  const m = LOCAL.exec(text.trim());
+  if (!m) return null;
+  const [year, month, day, hour, minute, second] = m.slice(1).map((field) => Number(field ?? 0)) as [number, number, number, number, number, number];
+  return hostLocalToUtc(year, month, day, hour, minute, second);
 }

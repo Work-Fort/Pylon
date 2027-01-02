@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /** A host's own code, for the type check of the packed declarations. */
 import {
-  formatPresence, holdStateLabel, mountMention, mountProfileCard, unmountMention, unmountProfileCard,
+  avatarColorKey, formatPresence, holdStateLabel, mountMention, mountProfileCard, unmountMention, unmountProfileCard,
   type MentionProps, type PresenceDisplay, type PresenceInput, type ProfileCardProps,
 } from '@workfort/ui/profile';
 
 const presence: PresenceInput = { type: 'agent', online: true, state: 'working', holdState: null };
 export const shown: PresenceDisplay | null = formatPresence(presence);
 export const hold: string = holdStateLabel('holding');
+export const colorKey: string = avatarColorKey(null, 'mara');
 const cards: ProfileCardProps[] = [
   { type: 'agent', username: 'archive-dev', presence, recorded: { model: 'm-1' }, live: { model: 'm-2' } },
   { kind: 'unheld', handle: 'archive' },

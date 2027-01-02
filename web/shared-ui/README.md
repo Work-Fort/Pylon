@@ -50,7 +50,8 @@ formatPresence({ type: 'agent', online: true, state: 'idle' }); // { label: 'Idl
 It is plain DOM and needs no Solid. Pass on Chat's own `online` and `state`: only `formatPresence` turns them into words.
 When presence isn't known, such as when Chat can't be reached, pass `null`, and there is no state line. Mount again to
 change what is shown; an open card stays open. `kind` is `unheld` for a role nobody holds, and `unknown` when there is
-nothing to say about a name. `src/profile/card.ts` has every field.
+nothing to say about a name. For an avatar of your own, set `color="auto"` and `color-key` to
+`avatarColorKey(displayName, username)`, so that somebody has one colour everywhere. `src/profile/card.ts` has every field.
 
 ### Times
 
@@ -63,8 +64,22 @@ const stop = subscribeTimeSettings(show);
 ```
 
 The time zone rules of a web view can be older than the system's. Scope then publishes the right ones on `window`, and
-these functions use them. Don't format with `Intl` or `toLocaleString` directly. Text without a time zone gives an empty
+these functions use them. `formatHostDate(at, options)` takes the options of `Intl.DateTimeFormat` for any other form. Don't format with `Intl` or `toLocaleString` directly. Text without a time zone gives an empty
 string. `getEffectiveTimeZone()` is only right for now; for another moment use `resolveOffsetMinutes()`.
+
+Days and input are in the host's zone too. Don't use the fields of a `Date` for them:
+
+```ts
+import { hostDateParts, hostDayKey, hostLocalToUtc, isSameHostDay, parseHostLocalDateTime } from '@workfort/ui/time';
+
+isSameHostDay(due, Date.now()); // Today?
+hostDayKey(due); // '2026-12-14', to group by.
+const { year, month, day, weekday } = hostDateParts(due)!; // Months from 1; 0 is Sunday.
+hostLocalToUtc(year, month, day, 23, 59); // The end of that day, as a Date.
+parseHostLocalDateTime('2026-12-14T23:59'); // From an <input type="datetime-local">.
+```
+
+This is for moments. A date without a time, or a schedule with a zone of its own, keeps its meaning: don't pass it through here.
 
 ## Work on it
 

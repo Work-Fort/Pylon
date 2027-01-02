@@ -2,7 +2,7 @@
 import '@voidable/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  formatPresence, holdStateLabel, mountMention, mountProfileCard, unmountMention, unmountProfileCard,
+  avatarColorKey, formatPresence, holdStateLabel, mountMention, mountProfileCard, unmountMention, unmountProfileCard,
   type IdentityCard, type PresenceInput, type ProfileCardProps,
 } from '../src/library/profile';
 import { formatFullTimestamp, formatLocalizedTimestamp } from '../src/time';
@@ -110,6 +110,19 @@ describe('the card', () => {
     expect(el.textContent).not.toContain('Currently');
   });
 
+  it.each<[string, IdentityCard['recorded'], IdentityCard['live'], string | undefined]>([
+    ['both changed', { model: 'm-1', requestedModel: 'small' }, { model: 'm-2', requestedModel: 'large' }, 'Currently: m-2, requested large'],
+    ['only the model changed', { model: 'm-1', requestedModel: 'large' }, { model: 'm-2', requestedModel: 'large' }, 'Currently: m-2'],
+    ['only the request changed', { model: 'm-1', requestedModel: 'small' }, { model: 'm-1', requestedModel: 'large' }, 'Currently: m-1, requested large'],
+    ['the request is new and the model unknown', { model: 'm-1' }, { requestedModel: 'large' }, 'Currently: requested large'],
+    ['it runs what was asked for', { model: 'm-1', requestedModel: 'large' }, { model: 'm-1', requestedModel: 'm-1' }, undefined],
+    ['nothing changed', { model: 'm-1', requestedModel: 'large' }, { model: 'm-1', requestedModel: 'large' }, undefined],
+    ['nothing is known about now', { model: 'm-1', requestedModel: 'large' }, null, undefined],
+  ])('says what runs now when %s', (_, recorded, live, want) => {
+    show({ ...agent, recorded, live });
+    expect(el.textContent!.match(/Currently: .*$/)?.[0]).toBe(want);
+  });
+
   it('has no state line when presence isn’t known, and no "Last seen" without a time', () => {
     show({ type: 'agent', username: 'archive-dev', presence: null, workItem: 'wi_12', lastSeen: 'soon' });
     expect(lines()).toEqual(['@archive-devAgent']);
@@ -130,12 +143,29 @@ describe('the card', () => {
     await vi.waitFor(() => expect(avatar().querySelector('img')!.getAttribute('src')).toBe('/mara.png'));
     avatar().querySelector('img')!.dispatchEvent(new Event('error'));
     await vi.waitFor(() => expect(avatar().textContent).toBe('ML'));
-    const colour = avatar().getAttribute('data-void-color');
-    expect(colour).toMatch(/^[1-8]$/);
+    expect(avatar().getAttribute('data-void-color')).toMatch(/^[1-8]$/);
     show({ type: 'user', username: '@mara' });
     await vi.waitFor(() => expect(avatar().textContent).toBe('MA'));
-    expect(avatar().getAttribute('data-void-color')).toBe(colour);
     expect(el.querySelector('.wf-profile-name')!.textContent).toBe('@mara');
+  });
+
+  it('gives somebody the same colour with and without their name beside the avatar', async () => {
+    expect(avatarColorKey(' Mara Lind ', 'mara')).toBe('Mara Lind');
+    for (const none of ['', ' ', null, undefined]) expect(avatarColorKey(none, '@mara')).toBe('mara');
+    for (const displayName of ['Mara Lind', null]) {
+      show({ type: 'user', username: 'mara', displayName });
+      const beside = el.querySelector('void-avatar')!;
+      expect(beside.getAttribute('color')).toBe('auto');
+      expect(beside.getAttribute('color-key')).toBe(displayName ?? 'mara');
+      expect(beside.getAttribute('alt')).toBe('');
+      expect(beside.getAttribute('aria-hidden')).toBe('true');
+      const alone = document.createElement('void-avatar');
+      // Another name for screen readers must not matter.
+      for (const [name, value] of Object.entries({ color: 'auto', 'color-key': avatarColorKey(displayName, 'mara'), alt: 'Mara, on call', initials: 'X' })) alone.setAttribute(name, value);
+      document.body.append(alone);
+      await vi.waitFor(() => expect(alone.getAttribute('data-void-color')).toMatch(/^[1-8]$/));
+      expect(beside.getAttribute('data-void-color')).toBe(alone.getAttribute('data-void-color'));
+    }
   });
 
   it('marks a service', () => {

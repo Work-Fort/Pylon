@@ -5,7 +5,7 @@ import '@voidable/ui';
 
 export { formatPresence, holdStateLabel } from '../profile/presence';
 export type { IdentityType, PresenceDisplay, PresenceInput } from '../profile/presence';
-export { mountProfileCard, unmountProfileCard } from '../profile/card';
+export { avatarColorKey, mountProfileCard, unmountProfileCard } from '../profile/card';
 export type {
   AgentRuntime, GroupCard, IdentityCard, ProfileCardProps, UnheldCard, UnknownCard,
 } from '../profile/card';

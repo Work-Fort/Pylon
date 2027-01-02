@@ -11,9 +11,9 @@ process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const fail = (why) => { throw new Error(`shared UI library: ${why}`); };
 const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, 'vite.lib.config.ts');
 const [{ output }] = [await build({ ...config, configFile: false })].flat();
-/** What each file must import. `styles.js` is what access and profile share; profile takes the time from time.js. */
+/** What each file must import. `styles.js` is what access and profile share; both take the time from time.js. */
 const files = {
-  'access.js': ['solid-js', '@solidjs/web', '@voidable/ui'],
+  'access.js': ['solid-js', '@solidjs/web', '@voidable/ui', 'time.js'],
   'profile.js': ['@voidable/ui', 'time.js'],
   'styles.js': [],
   'time.js': [],

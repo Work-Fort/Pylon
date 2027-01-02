@@ -15,7 +15,7 @@ describe('its mentions, cards and times', () => {
 
   it('shows a card and a mention, and updates their times with the host', async () => {
     const { mountProfileCard, unmountProfileCard, mountMention, unmountMention } = await import('@workfort/ui/profile');
-    const { formatLocalizedTimestamp } = await import('@workfort/ui/time');
+    const { formatLocalizedTimestamp, hostDayKey, parseHostLocalDateTime } = await import('@workfort/ui/time');
     const el = document.body.appendChild(document.createElement('div'));
     const lastSeen = '2026-12-14T15:30:00Z';
     mountProfileCard(el, { type: 'agent', username: 'archive-dev', presence: { online: true, state: 'working' }, lastSeen });
@@ -25,6 +25,8 @@ describe('its mentions, cards and times', () => {
       zone(offset);
       expect(el.querySelector('time')!.textContent).toBe(formatLocalizedTimestamp(lastSeen));
       expect(el.querySelector('time')!.textContent).toContain(offset < 0 ? '9:30' : '5:30');
+      expect(parseHostLocalDateTime('2026-12-14T23:59')!.toISOString()).toBe(offset < 0 ? '2026-12-15T05:59:00.000Z' : '2026-12-14T21:59:00.000Z');
+      expect(hostDayKey('2026-12-15T05:59:00Z')).toBe(offset < 0 ? '2026-12-14' : '2026-12-15');
     }
     unmountProfileCard(el);
     mountMention(el, { name: 'archive', profile: { kind: 'unheld', handle: 'archive' } });
@@ -56,7 +58,7 @@ describe('its dependencies', () => {
     expect(imports).toContain('@solidjs/web');
     expect(imports).toContain('@voidable/ui');
     const declared = [...Object.keys(pkg.peerDependencies), ...Object.keys(pkg.dependencies)];
-    const packages = [...imports].filter((name) => name !== './styles.js'); // In the package itself.
+    const packages = [...imports].filter((name) => !['./styles.js', './time.js'].includes(name)); // In the package itself.
     for (const name of packages) expect(declared.some((d) => name === d || name.startsWith(`${d}/`)), name).toBe(true);
     expect(Object.keys(pkg.peerDependencies).sort()).toEqual(['@solidjs/web', '@voidable/theme', '@voidable/ui', 'lit', 'solid-js']);
     expect(code).not.toMatch(/customElements\s*\.\s*define/);
