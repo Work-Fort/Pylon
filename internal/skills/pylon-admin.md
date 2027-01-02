@@ -1,6 +1,6 @@
 ---
 name: pylon-admin
-description: Manage a running Pylon over HTTP: roles (operator, super_admin), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), how to renew the CA certificates (/api/admin/certificate-renewal), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
+description: Manage a running Pylon over HTTP: roles (operator, super_admin, fort_icon), /api/admin/services (CRUD, probe, ?wait), /api/admin/settings, update notices (/api/admin/update-notices), usage telemetry (/api/admin/telemetry), fort theme (/api/theme, /api/admin/theme), the fort's custom icon (/api/fort-icon), hardware-key ceremony origins (/api/admin/ceremony-origins), approved app catalogs (/api/catalog-sources, /api/admin/catalog-sources), how to renew the CA certificates (/api/admin/certificate-renewal), /api/admin/policy grants and groups, and the CLI for routes, network policies, endpoints and route certificates (/v1/routes, /v1/network-policies, /v1/endpoints, /v1/certificate-settings, /v1/host-suffix-grants, /v1/internal-suffixes).
 ---
 
 # Pylon Management API
@@ -12,8 +12,9 @@ JSON; request bodies are strict (unknown fields and trailing data are `400`), at
 
 | Role | Can |
 |---|---|
-| none | Read `GET /api/services`, `GET /api/theme` and `GET /api/catalog-sources`. |
-| `operator` | Manage everything: services, all settings, the theme, ceremony origins, catalog sources, the certificate renewal descriptor, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
+| none | Read `GET /api/services`, `GET /api/theme`, `GET /api/fort-icon` and `GET /api/catalog-sources`. |
+| `fort_icon` | Also change the fort icon (section 11), and nothing else: every `/api/admin/*` route answers `403`. |
+| `operator` | Manage everything: services, all settings, the theme, the fort icon, ceremony origins, catalog sources, the certificate renewal descriptor, routes, endpoints, host names and certificates, and policy (grants and groups) except for `super_admin`. |
 | `super_admin` | The same, and grant and revoke `super_admin`, also by changing the members of a group that has it. Nothing else needs this role. |
 
 A caller's role is the highest of the grants on its user (`preferred_username` or `sub:<id>`), its mTLS name, or its
@@ -274,7 +275,7 @@ pylon theme delete
 
 ## 5. Policy (`operator`; changes of who has `super_admin`: `super_admin`)
 
-Operators list all grants and groups, create and delete `operator` grants, and change the members of groups. Only a
+Operators list all grants and groups, create and delete `operator` and `fort_icon` grants, and change the members of groups. Only a
 `super_admin` can (`403 forbidden` for operators):
 
 - create or delete a grant with the role `super_admin`
@@ -291,7 +292,7 @@ Operators list all grants and groups, create and delete `operator` grants, and c
 
 - `principal_type`: `user`, `mtls` or (grants only) `group`. A redundant `group:`/`mtls:` prefix is stripped.
 - User principals are a username or `sub:<id>`.
-- `role`: `operator` or `super_admin`.
+- `role`: `operator`, `super_admin` or `fort_icon` (only the fort icon, section 11).
 - Removing the last super admin grant or membership is refused with `409`, except with `--local-auth`. A group counts
   only if it has a member stored in Pylon.
 - `bootstrap_admins` lists only super admins without a grant: the local user with `--local-auth`, otherwise nobody.
@@ -301,13 +302,14 @@ The same with the CLI. Sign in as in section 3. `--json` prints the API's answer
 ```sh
 pylon policy grants list
 pylon policy grants create --type user --principal alice --role operator
+pylon policy grants create --type mtls --principal designer --role fort_icon
 pylon policy grants delete grt_4c1d
 pylon policy groups list
 pylon policy groups add-member admins --type user --principal alice
 pylon policy groups remove-member admins alice --type user
 ```
 
-A Go client for the routes of sections 2 to 5 is in `github.com/Work-Fort/Pylon/client/go`.
+A Go client for the routes of sections 2 to 5, 10 and 11 is in `github.com/Work-Fort/Pylon/client/go`.
 
 ## 6. Ceremony origins (`operator`)
 
@@ -530,4 +532,29 @@ pylon certificate-renewal get --json |
   jq --arg der "$(openssl x509 -in online.pem -outform DER | base64 -w0)" \
     '(.profiles[] | select(.name == "online")).current_cert_der = $der' |
   pylon certificate-renewal set --file -
+```
+
+## 11. Fort icon (read: any authenticated caller; change: `fort_icon`, `operator`)
+
+| Method & path | Role | Answer |
+|---|---|---|
+| `GET /api/fort-icon?size=N` | any authenticated | `200` PNG; `304` for the current `ETag`; `400` for another `size` than 16, 24, 32, 48, 64, 128, 256 or 512; `404` when unset |
+| `PUT /api/fort-icon` | `fort_icon` | `200 {can_edit, sha256, updated_at, sizes}`; `400` if the picture is refused; `413` over 2 MiB |
+| `DELETE /api/fort-icon` | `fort_icon` | `204` (idempotent) |
+
+The body of `PUT` is the picture itself: a still PNG, JPEG or WebP, with sides of 16 to 4096 pixels and at most
+16,000,000 pixels. Pylon crops it to a square around its center and stores new PNGs without the metadata. It refuses
+SVG, animations and files with anything after the picture, and doesn't apply EXIF orientation. A refused picture leaves
+the icon as it was. `fort_icon` in `GET /api/services` says whether an icon is set and whether the caller may change it.
+
+To let someone change only the icon, for example an agent with a client certificate, give them the role `fort_icon`
+(section 5), and delete the grant when they are done.
+
+The same with the CLI. Sign in as in section 3.
+
+```sh
+pylon fort-icon get
+pylon fort-icon set --file icon.png                  # or - for standard input
+pylon fort-icon download --size 512 --file icon.png
+pylon fort-icon delete
 ```

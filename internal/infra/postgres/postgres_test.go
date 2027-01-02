@@ -91,6 +91,36 @@ func TestMigrationsRunOnce(t *testing.T) {
 	}
 }
 
+// The migration keeps the grants that an older version stored.
+func TestMigrationAllowsFortIconGrants(t *testing.T) {
+	ctx, databaseURL := t.Context(), postgrestest.URL(t)
+	s, db := open(t, databaseURL), connect(t, databaseURL)
+	old, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: "super_admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE fort_icon, fort_icon_images;
+		ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
+			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator'));
+		DELETE FROM schema_migrations WHERE version >= 6`); err != nil {
+		t.Fatal(err)
+	}
+	icon := domain.Grant{PrincipalType: "mtls", Principal: "designer", Role: "fort_icon"}
+	if _, err := s.CreateGrant(ctx, icon); err == nil {
+		t.Fatal("the old schema takes fort_icon")
+	}
+	s = open(t, databaseURL)
+	if _, err := s.CreateGrant(ctx, icon); err != nil {
+		t.Fatal(err)
+	}
+	if grants, err := s.ListGrants(ctx); err != nil || len(grants) != 2 || grants[0].ID != old.ID || grants[1].Role != "fort_icon" {
+		t.Errorf("grants = %+v, %v", grants, err)
+	}
+	if _, err := s.GetFortIcon(ctx); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("GetFortIcon: %v, want ErrNotFound", err)
+	}
+}
+
 // A failed migration leaves nothing behind, so that the next start can retry.
 func TestFailedMigrationRollsBack(t *testing.T) {
 	databaseURL := postgrestest.URL(t)

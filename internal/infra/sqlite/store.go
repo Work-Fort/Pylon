@@ -20,6 +20,16 @@ import (
 	"github.com/Work-Fort/Pylon/internal/domain"
 )
 
+// policyGrants is the body of the policy_grants table. See allowFortIconGrants.
+const policyGrants = `(
+	id             TEXT PRIMARY KEY,
+	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
+	principal      TEXT NOT NULL,
+	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator', 'fort_icon')),
+	created_at     TEXT NOT NULL,
+	UNIQUE (principal_type, principal, role)
+)`
+
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -57,6 +67,17 @@ CREATE TABLE IF NOT EXISTS theme (
 	payload    TEXT NOT NULL, -- compact JSON object, never interpreted
 	updated_at TEXT NOT NULL
 );
+-- The custom icon of the fort, and its PNG in each size. No row: none is set.
+CREATE TABLE IF NOT EXISTS fort_icon (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	sha256     TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	updated_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fort_icon_images (
+	size INTEGER PRIMARY KEY, -- width and height in pixels
+	png  BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS certificate_renewal (
 	id              INTEGER PRIMARY KEY CHECK (id = 1),
 	descriptor_json TEXT NOT NULL, -- common.v1 CertificateRenewalDescriptor as ProtoJSON
@@ -88,14 +109,7 @@ CREATE TABLE IF NOT EXISTS destinations (
 	url      TEXT NOT NULL CHECK (url <> ''),
 	revision TEXT NOT NULL CHECK (revision <> '') -- random, and new whenever url changes
 );
-CREATE TABLE IF NOT EXISTS policy_grants (
-	id             TEXT PRIMARY KEY,
-	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
-	principal      TEXT NOT NULL,
-	role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator')),
-	created_at     TEXT NOT NULL,
-	UNIQUE (principal_type, principal, role)
-);
+CREATE TABLE IF NOT EXISTS policy_grants ` + policyGrants + `;
 CREATE TABLE IF NOT EXISTS policy_group_members (
 	group_name     TEXT NOT NULL,
 	principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'mtls')),
@@ -421,6 +435,9 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 			WHERE source_ref <> '';`); err != nil {
 		return fmt.Errorf("upgrade route_endpoints: %w", err)
 	}
+	if err := allowFortIconGrants(ctx, tx); err != nil {
+		return fmt.Errorf("upgrade policy_grants: %w", err)
+	}
 	if err := trackSettings(ctx, tx); err != nil {
 		return fmt.Errorf("upgrade settings: %w", err)
 	}
@@ -428,6 +445,24 @@ func upgrade(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("add the official catalog source: %w", err)
 	}
 	return nil
+}
+
+// allowFortIconGrants makes the policy_grants table of an older version again,
+// whose CHECK refuses the role fort_icon: SQLite can't change a constraint. It
+// keeps the rowids, which are the order of creation.
+func allowFortIconGrants(ctx context.Context, tx *sql.Tx) error {
+	var old bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master
+		WHERE type = 'table' AND name = 'policy_grants' AND sql NOT LIKE '%''fort_icon''%')`).Scan(&old); err != nil || !old {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		CREATE TABLE policy_grants_new `+policyGrants+`;
+		INSERT INTO policy_grants_new (rowid, id, principal_type, principal, role, created_at)
+			SELECT rowid, id, principal_type, principal, role, created_at FROM policy_grants;
+		DROP TABLE policy_grants;
+		ALTER TABLE policy_grants_new RENAME TO policy_grants;`)
+	return err
 }
 
 // Close closes the database.

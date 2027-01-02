@@ -24,6 +24,10 @@ func TestResolveRole(t *testing.T) {
 		{PrincipalType: "group", Principal: "agent-operations", Role: "operator"},
 		{PrincipalType: "mtls", Principal: "deployer", Role: "operator"},
 		{PrincipalType: "user", Principal: "carol", Role: "super_admin"},
+		{PrincipalType: "user", Principal: "fay", Role: "fort_icon"},
+		{PrincipalType: "mtls", Principal: "painter", Role: "fort_icon"},
+		{PrincipalType: "mtls", Principal: "deployer", Role: "fort_icon"}, // after operator
+		{PrincipalType: "user", Principal: "zoe", Role: "later"},          // of a newer version
 	}
 	members := []domain.GroupMember{{Group: "agent-operations", PrincipalType: "mtls", Principal: "infra"}}
 
@@ -44,6 +48,10 @@ func TestResolveRole(t *testing.T) {
 		{"stored membership", cert("infra"), domain.RoleOperator},
 		{"membership is type specific", oidc("infra"), domain.RoleNone},
 		{"direct mtls grant", cert("deployer"), domain.RoleOperator},
+		{"fort icon only", oidc("fay"), domain.RoleFortIcon},
+		{"fort icon by certificate", cert("painter"), domain.RoleFortIcon},
+		{"fort icon before operator", oidc("fay", "agent-operations"), domain.RoleOperator},
+		{"unknown role", oidc("zoe"), domain.RoleNone},
 		{"unknown", oidc("mallory"), domain.RoleNone},
 		{"no auth method", domain.Claims{Username: "root", Groups: []string{"admin"}}, domain.RoleNone},
 	}

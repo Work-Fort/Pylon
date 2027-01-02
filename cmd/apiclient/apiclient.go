@@ -97,6 +97,11 @@ func (c *Connection) token() (string, error) {
 
 // ReadFile returns the content of the named file, or of stdin for "-".
 func ReadFile(stdin io.Reader, name string) ([]byte, error) {
+	return ReadFileUpTo(stdin, name, maxFile)
+}
+
+// ReadFileUpTo is ReadFile for a file of at most limit bytes.
+func ReadFileUpTo(stdin io.Reader, name string, limit int) ([]byte, error) {
 	in := stdin
 	if name != "-" {
 		f, err := os.Open(name)
@@ -106,12 +111,12 @@ func ReadFile(stdin io.Reader, name string) ([]byte, error) {
 		defer f.Close() //nolint:errcheck // only read
 		in = f
 	}
-	raw, err := io.ReadAll(io.LimitReader(in, maxFile+1))
+	raw, err := io.ReadAll(io.LimitReader(in, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > maxFile {
-		return nil, fmt.Errorf("larger than %d bytes", maxFile)
+	if len(raw) > limit {
+		return nil, fmt.Errorf("larger than %d bytes", limit)
 	}
 	return raw, nil
 }
@@ -156,6 +161,11 @@ func (c *Connection) Call(ctx context.Context, method, path string, in, out prot
 // CallJSON is Call for JSON that has no message type. body is nil for a request
 // without one, and the answer is empty if the daemon sends none (204).
 func (c *Connection) CallJSON(ctx context.Context, method, path string, body []byte) ([]byte, error) {
+	return c.CallRaw(ctx, method, path, "application/json", body)
+}
+
+// CallRaw is CallJSON for a body of any type.
+func (c *Connection) CallRaw(ctx context.Context, method, path, contentType string, body []byte) ([]byte, error) {
 	base := cmp.Or(c.url, os.Getenv("PYLON_URL"), defaultURL)
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -174,7 +184,7 @@ func (c *Connection) CallJSON(ctx context.Context, method, path string, body []b
 		return nil, err
 	}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)

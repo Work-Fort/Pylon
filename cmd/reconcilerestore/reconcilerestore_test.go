@@ -18,9 +18,11 @@ import (
 
 	"github.com/Work-Fort/Pylon/internal/config"
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/forticon"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/picturetest"
 )
 
 const (
@@ -97,6 +99,12 @@ func newFort(t *testing.T, isSQLite bool, env, location, driver, dsn string, ope
 		_, err = s.AddGroupMember(ctx, domain.GroupMember{Group: "ops", PrincipalType: "mtls", Principal: "ci"}, domain.RoleSuperAdmin)
 		f.must(err)
 		f.must(s.PutTheme(ctx, []byte(`{"theme":"void"}`)))
+		images, hash, err := forticon.Normalize(picturetest.PNG(t, 48, 32))
+		f.must(err)
+		_, err = s.PutFortIcon(ctx, hash, "sub:1", images)
+		f.must(err)
+		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "designer", Role: "fort_icon"})
+		f.must(err)
 		_, err = s.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"})
 		f.must(err)
 		f.must(s.CreateNetworkPolicy(ctx, domain.NetworkPolicy{Name: "office"}))
@@ -180,7 +188,7 @@ func (f *fort) legacy() {
 		_, err := f.db.Exec("ALTER TABLE " + c)
 		f.must(err)
 	}
-	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions", "certificate_renewal"} {
+	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions", "certificate_renewal", "fort_icon", "fort_icon_images"} {
 		_, err := f.db.Exec("DROP TABLE " + table)
 		f.must(err)
 	}
@@ -346,6 +354,30 @@ func TestMovesOnlyWhatWasSeeded(t *testing.T) {
 		if got := f.service("flow").URL; got != "https://fort.third.example/flow" {
 			t.Errorf("after the next restore: %s", got)
 		}
+	})
+}
+
+// The fort icon of the restored database is the same after the command, in every size.
+func TestKeepsTheFortIcon(t *testing.T) {
+	onBoth(t, func(t *testing.T, f *fort) {
+		images, hash, err := forticon.Normalize(picturetest.PNG(t, 48, 32))
+		f.must(err)
+		f.succeeds("Done.")
+		f.with(func(s domain.Store) {
+			if icon, err := s.GetFortIcon(t.Context()); err != nil || icon.SHA256 != hash || icon.UpdatedBy != "sub:1" || icon.UpdatedAt.IsZero() {
+				t.Errorf("icon = %+v, %v", icon, err)
+			}
+			for _, size := range domain.FortIconSizes() {
+				if png, of, err := s.GetFortIconImage(t.Context(), size); err != nil || of != hash || !bytes.Equal(png, images[size]) {
+					t.Errorf("size %d: %d bytes of %s, %v", size, len(png), of, err)
+				}
+			}
+			grants, err := s.ListGrants(t.Context())
+			f.must(err)
+			if !slices.ContainsFunc(grants, func(g domain.Grant) bool { return g.Principal == "designer" && g.Role == "fort_icon" }) {
+				t.Errorf("grants = %+v", grants)
+			}
+		})
 	})
 }
 

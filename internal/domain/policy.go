@@ -27,6 +27,9 @@ type Role int
 const (
 	// RoleNone may only read the service catalog.
 	RoleNone Role = iota
+	// RoleFortIcon may additionally set and remove the fort icon, and nothing
+	// under /api/admin/.
+	RoleFortIcon
 	// RoleOperator may manage everything except who is a super admin.
 	RoleOperator
 	// RoleSuperAdmin may additionally grant and revoke super_admin, and change
@@ -36,6 +39,7 @@ const (
 
 // Role names as stored in grants.
 const (
+	RoleNameFortIcon   = "fort_icon"
 	RoleNameOperator   = "operator"
 	RoleNameSuperAdmin = "super_admin"
 )
@@ -131,7 +135,9 @@ func ResolveRole(c Claims, permanent []PrincipalRef, grants []Grant, members []G
 		case RoleNameSuperAdmin:
 			return RoleSuperAdmin
 		case RoleNameOperator:
-			role = RoleOperator
+			role = max(role, RoleOperator)
+		case RoleNameFortIcon:
+			role = max(role, RoleFortIcon)
 		}
 	}
 	return role

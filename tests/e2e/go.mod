@@ -10,7 +10,7 @@ require (
 )
 
 require (
-	github.com/Work-Fort/Proto v0.203.0 // indirect
+	github.com/Work-Fort/Proto v0.211.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect

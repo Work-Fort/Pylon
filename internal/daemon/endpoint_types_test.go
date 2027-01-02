@@ -63,6 +63,8 @@ var typedEndpoints = map[string]bodies{
 	"GET /api/admin/certificate-renewal": {nil, &commonv1.CertificateRenewalDescriptor{}},
 	"PUT /api/admin/certificate-renewal": {&commonv1.CertificateRenewalDescriptor{}, &commonv1.CertificateRenewalDescriptor{}},
 
+	"PUT /api/fort-icon": {nil, &pylonv1.FortIconInfo{}}, // the request is the picture
+
 	"GET /api/catalog-sources":              {nil, &pylonv1.ListCatalogSourcesResponse{}},
 	"GET /api/admin/catalog-sources":        {nil, &pylonv1.ListCatalogSourcesResponse{}},
 	"POST /api/admin/catalog-sources":       {&pylonv1.CreateCatalogSourceRequest{}, &pylonv1.CatalogSource{}},
@@ -151,6 +153,9 @@ var untypedEndpoints = map[string]string{
 	"DELETE /api/admin/catalog-sources/{id}": noContent,
 
 	"DELETE /api/admin/certificate-renewal": noContent,
+
+	"GET /api/fort-icon":    notJSON,
+	"DELETE /api/fort-icon": noContent,
 
 	"DELETE /v1/preview-targets/{preview_ref}": noContent,
 	"DELETE /v1/previews/{id}":                 noContent,

@@ -38,6 +38,7 @@ Pylon, with the same sign-in and the same permissions as the API
 | Command | Manages |
 |---------|---------|
 | `pylon theme` | The fort theme: `get`, `set --file theme.json` (`-` for standard input), `delete` |
+| `pylon fort-icon` | The fort's custom icon: `get`, `download --size 512 --file icon.png`, `set --file icon.png` (`-` for standard input), `delete`. Everyone signed in can read it; changing it needs the role `fort_icon`, `operator` or `super_admin` |
 | `pylon telemetry` | Usage telemetry, off by default: `get` (with a preview of the report), `enable`, `disable` |
 | `pylon update-notices` | Notices about new releases and security problems, off by default: `get`, `enable`, `disable` |
 | `pylon ceremony-origins` | The origins for hardware keys: `list`, `get`, `create`, `update`, `delete` |

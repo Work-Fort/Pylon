@@ -92,7 +92,7 @@ type SettingsPatch struct {
 	ProbeTimeout *string `json:"probe_timeout,omitempty"`
 }
 
-// Grant binds a principal to a role ("operator" or "super_admin").
+// Grant binds a principal to a role ("operator", "super_admin" or "fort_icon").
 type Grant struct {
 	ID            string    `json:"id"`
 	PrincipalType string    `json:"principal_type"`

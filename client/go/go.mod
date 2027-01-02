@@ -8,6 +8,6 @@ toolchain go1.27.5
 retract [v1.0.0, v1.0.1]
 
 require (
-	github.com/Work-Fort/Proto v0.203.0
+	github.com/Work-Fort/Proto v0.211.0
 	google.golang.org/protobuf v1.36.12
 )

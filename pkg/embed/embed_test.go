@@ -40,6 +40,7 @@ import (
 	"github.com/Work-Fort/Pylon/internal/infra/httpprober"
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
 	"github.com/Work-Fort/Pylon/internal/infra/sqlite"
+	"github.com/Work-Fort/Pylon/internal/picturetest"
 	"github.com/Work-Fort/Pylon/pkg/embed"
 )
 
@@ -355,6 +356,8 @@ func TestEmbedPortableDBParity(t *testing.T) {
 		{"POST", "/api/admin/catalog-sources", `{"name":"Ours","url":"https://apps.example/catalog.json"}`, 201},
 		{"POST", "/api/admin/policy/grants", `{"principal_type":"user","principal":"oli","role":"operator"}`, 201},
 		{"POST", "/api/admin/policy/grants", `{"principal_type":"mtls","principal":"ci","role":"super_admin"}`, 201},
+		{"POST", "/api/admin/policy/grants", `{"principal_type":"user","principal":"fay","role":"fort_icon"}`, 201},
+		{"PUT", "/api/fort-icon", string(picturetest.PNG(t, 40, 30)), 200},
 	} {
 		call(t, m.Handler(), root, c.method, c.path, c.body, c.want)
 	}
@@ -363,10 +366,20 @@ func TestEmbedPortableDBParity(t *testing.T) {
 		for _, path := range []string{"services", "settings", "catalog-sources", "policy/grants", "policy/groups"} {
 			out[path] = call(t, h, root, "GET", "/api/admin/"+path, "", 200)
 		}
+		for _, size := range []string{"16", "512"} {
+			out["icon "+size] = call(t, h, root, "GET", "/api/fort-icon?size="+size, "", 200)
+		}
+		var list struct {
+			Icon json.RawMessage `json:"fort_icon"`
+		}
+		if err := json.Unmarshal([]byte(call(t, h, root, "GET", "/api/services", "", 200)), &list); err != nil {
+			t.Fatal(err)
+		}
+		out["icon"] = string(list.Icon)
 		return out
 	}
 	embedded := state(m.Handler())
-	wantIn(t, strings.Join(slices.Collect(maps.Values(embedded)), " "), "wiki.example", "Ours", "2h", "apps.example", "oli", "ci", "https://fort.example")
+	wantIn(t, strings.Join(slices.Collect(maps.Values(embedded)), " "), "wiki.example", "Ours", "2h", "apps.example", "oli", "ci", "fay", "https://fort.example", `"can_edit":true`, `"sha256"`)
 	closeModule(t, m)
 
 	store, err := sqlite.Open(t.Context(), f.db)
