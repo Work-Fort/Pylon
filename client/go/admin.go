@@ -19,7 +19,7 @@ import (
 // super_admin, also through the members of a group that has it, requires the
 // super_admin role. SetFortIcon and DeleteFortIcon need only the fort_icon role,
 // and GetCertificateRenewal and PutCertificateRenewal only the certificate_renewal
-// role. Neither allows anything else here. Authenticate with a bearer JWT, or pass an
+// role. None of them allows anything else here. Authenticate with a bearer JWT, or pass an
 // empty token and a client-certificate transport via WithHTTPClient.
 
 // ServiceRecords lists the configured service catalog.

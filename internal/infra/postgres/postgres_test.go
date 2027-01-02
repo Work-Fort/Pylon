@@ -100,7 +100,7 @@ func TestMigrationAllowsFortIconGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DROP TABLE fort_icon, fort_icon_images, oidc_jwks_cache;
+	if _, err := db.Exec(`DROP TABLE fort_icon, fort_icon_images, oidc_jwks_cache, maintenance_notices, maintenance_notice_dismissals;
 		ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
 			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator'));
 		DELETE FROM schema_migrations WHERE version >= 6`); err != nil {
@@ -134,7 +134,8 @@ func TestMigrationAllowsCertificateRenewalGrants(t *testing.T) {
 		}
 		want = append(want, g)
 	}
-	if _, err := db.Exec(`ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
+	if _, err := db.Exec(`DROP TABLE maintenance_notices, maintenance_notice_dismissals;
+		ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
 			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator', 'fort_icon'));
 		DELETE FROM schema_migrations WHERE version >= 8`); err != nil {
 		t.Fatal(err)
@@ -151,6 +152,43 @@ func TestMigrationAllowsCertificateRenewalGrants(t *testing.T) {
 	want = append(want, g)
 	if grants, err := s.ListGrants(ctx); err != nil || !slices.Equal(grants, want) {
 		t.Errorf("grants = %+v, %v; want %+v", grants, err, want)
+	}
+}
+
+// The migration keeps the grants of a version without maintenance notices, and adds
+// their tables.
+func TestMigrationAddsMaintenanceNotices(t *testing.T) {
+	ctx, databaseURL := t.Context(), postgrestest.URL(t)
+	s, db := open(t, databaseURL), connect(t, databaseURL)
+	var want []domain.Grant
+	for _, role := range []string{"super_admin", "operator", "fort_icon", "certificate_renewal"} {
+		g, err := s.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, g)
+	}
+	if _, err := db.Exec(`DROP TABLE maintenance_notices, maintenance_notice_dismissals;
+		ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
+			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator', 'fort_icon', 'certificate_renewal'));
+		DELETE FROM schema_migrations WHERE version >= 9`); err != nil {
+		t.Fatal(err)
+	}
+	sender := domain.Grant{PrincipalType: "mtls", Principal: "notifier", Role: "maintenance_notice"}
+	if _, err := s.CreateGrant(ctx, sender); err == nil {
+		t.Fatal("the old schema takes maintenance_notice")
+	}
+	s = open(t, databaseURL)
+	g, err := s.CreateGrant(ctx, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, g)
+	if grants, err := s.ListGrants(ctx); err != nil || !slices.Equal(grants, want) {
+		t.Errorf("grants = %+v, %v; want %+v", grants, err, want)
+	}
+	if list, _, err := s.ListMaintenanceNotices(ctx, "", time.Now()); err != nil || len(list) != 0 {
+		t.Errorf("notices = %+v, %v", list, err)
 	}
 }
 

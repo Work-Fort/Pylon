@@ -65,6 +65,9 @@ var typedEndpoints = map[string]bodies{
 
 	"PUT /api/fort-icon": {nil, &pylonv1.FortIconInfo{}}, // the request is the picture
 
+	"PUT /api/admin/maintenance-notices/{id}": {&pylonv1.SignedMaintenanceNotice{}, &pylonv1.PutMaintenanceNoticeResponse{}},
+	"GET /api/maintenance-notices":            {nil, &pylonv1.ListMaintenanceNoticesResponse{}},
+
 	"GET /api/catalog-sources":              {nil, &pylonv1.ListCatalogSourcesResponse{}},
 	"GET /api/admin/catalog-sources":        {nil, &pylonv1.ListCatalogSourcesResponse{}},
 	"POST /api/admin/catalog-sources":       {&pylonv1.CreateCatalogSourceRequest{}, &pylonv1.CatalogSource{}},
@@ -156,6 +159,8 @@ var untypedEndpoints = map[string]string{
 
 	"GET /api/fort-icon":    notJSON,
 	"DELETE /api/fort-icon": noContent,
+
+	"POST /api/maintenance-notices/{id}/dismiss": "the request is DismissMaintenanceNoticeRequest, answered without a body",
 
 	"DELETE /v1/preview-targets/{preview_ref}": noContent,
 	"DELETE /v1/previews/{id}":                 noContent,

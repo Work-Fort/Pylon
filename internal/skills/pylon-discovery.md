@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, certificate_renewal for renewing the CA certificates, fort_icon for the fort's custom icon, and the oidc_audience and oidc_jwks_url for checking tokens).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, certificate_renewal for renewing the CA certificates, fort_icon for the fort's custom icon, maintenance_notices for announced maintenance, and the oidc_audience and oidc_jwks_url for checking tokens).
 ---
 
 # Pylon Service Discovery
@@ -48,7 +48,8 @@ On the mTLS listener this route also needs a client certificate (only `/v1/healt
 ## 2. `GET /api/services` (any authenticated caller)
 
 Send `Authorization: Bearer <JWT>` on the main listener, or a client certificate on the mTLS listener. Any valid
-caller may read the listing; no role is needed. Services hosted for a project are listed only for callers who can access
+caller may read the listing; no role is needed. Only a caller whose single role is `maintenance_notice` gets `403`: it may
+send maintenance notices and nothing else. Services hosted for a project are listed only for callers who can access
 that project, and for operators. Without a token the answer is `401` with
 `{"error":"authentication required","discovery_url":"/api/discovery"}` and `WWW-Authenticate: Bearer`; a bad token
 gets `401 {"error":"invalid token"}`.
@@ -57,7 +58,7 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "certificate_renewal": CertificateRenewalDescriptor, "fort_icon": FortIconInfo, "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "certificate_renewal": CertificateRenewalDescriptor, "fort_icon": FortIconInfo, "maintenance_notices": [MaintenanceNotice, ...], "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
 registration order, served from cache (no probe per request). `preview_origin_pattern` is the CSP `frame-src` source for the
 origins of Live Design previews, from Pylon's own settings; it is omitted when there are none, and `GET /api/discovery`
 doesn't have it.
@@ -189,6 +190,25 @@ The fort's custom icon. `fort_icon` is always there, also while no icon is set; 
 
 Get a square PNG with the same sign-in from `GET /api/fort-icon?size=64&v=<sha256>`. Revalidate it with `If-None-Match`.
 To change it, see `pylon skills show pylon-admin`, section 11.
+
+### MaintenanceNotice
+
+Maintenance that the fort's operators announced. `maintenance_notices` has the notices that are active and that this caller
+hasn't dismissed, and is omitted when there are none. `GET /api/maintenance-notices` answers the same list as
+`{"notices": [...]}`. `GET /api/discovery` never has it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id`, `issuer`, `revision` | string | Together they name this version of the notice. `revision` is an integer. |
+| `kind` | string | `MAINTENANCE_NOTICE_KIND_...`, such as `..._SCHEDULED_ROLLOUT`. Accept values you don't know. |
+| `severity` | string | `MAINTENANCE_NOTICE_SEVERITY_...`, such as `..._INFO`. |
+| `title`, `body` | string | Plain text, never HTML or Markdown. `body` may have newlines. |
+| `starts_at`, `ends_at` | string? | When the work is (RFC 3339). A notice shows before `starts_at` too. |
+| `published_at`, `expires_at` | string | Stop showing it at `expires_at`, also without a new answer. |
+
+To hide a notice for this user, send `POST /api/maintenance-notices/<id>/dismiss` with
+`{"issuer": "<issuer>", "revision": "<revision>"}`. It answers `204`, or `404` if that revision isn't active any more: then
+get the list again. A later revision shows again. Operators send notices (`pylon skills show pylon-admin`, section 12).
 
 ## 3. Typical client flow
 

@@ -34,8 +34,11 @@ const (
 	// RoleCertificateRenewal may additionally read and replace the certificate
 	// renewal descriptor, but not remove it, and nothing else.
 	RoleCertificateRenewal Role = 1 << 1
+	// RoleMaintenanceNotice may send signed maintenance notices. Alone, it takes
+	// away the rest, also what callers without a role may do; see SendsNoticesOnly.
+	RoleMaintenanceNotice Role = 1 << 4
 	// RoleOperator may manage everything except who is a super admin.
-	RoleOperator = RoleFortIcon | RoleCertificateRenewal | 1<<2
+	RoleOperator = RoleFortIcon | RoleCertificateRenewal | RoleMaintenanceNotice | 1<<2
 	// RoleSuperAdmin may additionally grant and revoke super_admin, and change
 	// the members of groups that have it. Nothing else may need this role.
 	RoleSuperAdmin = RoleOperator | 1<<3
@@ -44,10 +47,15 @@ const (
 // Allows reports whether r has every capability of req.
 func (r Role) Allows(req Role) bool { return r&req == req }
 
+// SendsNoticesOnly reports whether r is the role of a dedicated sender of
+// maintenance notices, who may read nothing.
+func (r Role) SendsNoticesOnly() bool { return r == RoleMaintenanceNotice }
+
 // Role names as stored in grants.
 const (
 	RoleNameFortIcon           = "fort_icon"
 	RoleNameCertificateRenewal = "certificate_renewal"
+	RoleNameMaintenanceNotice  = "maintenance_notice"
 	RoleNameOperator           = "operator"
 	RoleNameSuperAdmin         = "super_admin"
 )
@@ -148,6 +156,8 @@ func ResolveRole(c Claims, permanent []PrincipalRef, grants []Grant, members []G
 			role |= RoleFortIcon
 		case RoleNameCertificateRenewal:
 			role |= RoleCertificateRenewal
+		case RoleNameMaintenanceNotice:
+			role |= RoleMaintenanceNotice
 		}
 	}
 	return role

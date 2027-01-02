@@ -191,6 +191,7 @@ type Store interface {
 	FortIconStore
 	CertificateRenewalStore
 	JWKSStore
+	MaintenanceNoticeStore
 	UpdateNoticeStore
 	TelemetryStore
 	PolicyStore

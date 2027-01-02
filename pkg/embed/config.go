@@ -3,6 +3,7 @@ package embed
 
 import (
 	"cmp"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Work-Fort/Pylon/cmd/assembly"
 	"github.com/Work-Fort/Pylon/cmd/database"
+	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/startup"
 )
 
@@ -113,6 +115,13 @@ type Config struct {
 	ReleaseFeed  string
 	TelemetryURL string
 
+	// MaintenanceNoticeFortID is the ID of this fort in signed maintenance notices.
+	// Without it every notice is refused; FortID doesn't stand in for it.
+	MaintenanceNoticeFortID string
+	// MaintenanceNoticeKeys are trusted to sign maintenance notices. Without any,
+	// nobody can publish one.
+	MaintenanceNoticeKeys []MaintenanceNoticeKey
+
 	// MTLS makes Module.MTLSHandler available. Optional.
 	MTLS *MTLSConfig
 
@@ -134,6 +143,17 @@ type ServiceSeed struct {
 	// HealthPath replaces /ui/health.
 	HealthPath string
 	Label      string
+}
+
+// MaintenanceNoticeKey is a public key of an operator who signs maintenance notices.
+type MaintenanceNoticeKey struct {
+	// KeyID is what a notice names the key by. Every key has another one.
+	KeyID string
+	// Issuer is the stable name of who signs, the same after a key rotation.
+	Issuer    string
+	PublicKey ed25519.PublicKey
+	// AllowWildcard also accepts notices that are for every fort ("*").
+	AllowWildcard bool
 }
 
 // MTLSConfig says which client certificates to accept.
@@ -245,6 +265,11 @@ func (c Config) options() (assembly.Options, error) {
 
 		ReleaseFeed:  c.ReleaseFeed,
 		TelemetryURL: c.TelemetryURL,
+
+		MaintenanceNoticeFortID: c.MaintenanceNoticeFortID,
+	}
+	for _, k := range c.MaintenanceNoticeKeys {
+		o.MaintenanceNoticeKeys = append(o.MaintenanceNoticeKeys, domain.MaintenanceNoticeKey(k))
 	}
 	for i, s := range c.Services {
 		if strings.TrimSpace(s.URL) == "" {

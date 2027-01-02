@@ -52,7 +52,7 @@ func resolveAppOriginDomain(flags *pflag.FlagSet) (value, name string) {
 
 func NewCmd() *cobra.Command {
 	var opts assembly.Options
-	var dbPath, databaseURL string
+	var dbPath, databaseURL, noticeKeys string
 
 	cmd := &cobra.Command{
 		Use:   "daemon",
@@ -114,6 +114,8 @@ func NewCmd() *cobra.Command {
 			fromViper(&opts.ReleaseFeed, "release-feed-url")
 			fromViper(&opts.TelemetryURL, "telemetry-url")
 			fromViper(&opts.BundleVersion, "release-bundle-version")
+			fromViper(&opts.MaintenanceNoticeFortID, "maintenance-notice-fort-id")
+			fromViper(&noticeKeys, "maintenance-notice-keys")
 			fromViper(&dbPath, "db-path", "db")
 			fromViper(&databaseURL, "database-url")
 			fromViper(&opts.BootstrapAdmin, "bootstrap-admin")
@@ -160,6 +162,9 @@ func NewCmd() *cobra.Command {
 				opts.MTLSPort = viper.GetInt("mtls-port")
 			}
 			var err error
+			if opts.MaintenanceNoticeKeys, err = startup.ParseMaintenanceNoticeKeys(noticeKeys); err != nil {
+				return fmt.Errorf("--maintenance-notice-keys: %w", err)
+			}
 			if opts.DB, err = database.Choose(dbPath, databaseURL, config.DatabasePath()); err != nil {
 				return err
 			}
@@ -212,6 +217,8 @@ func NewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.ReleaseFeed, "release-feed-url", "", "https:// URL of the published release and security feed, read once a day and only while an operator has update notices on for this URL (empty: Pylon never checks, and has no API to turn them on)")
 	cmd.Flags().StringVar(&opts.TelemetryURL, "telemetry-url", "", "https:// URL that gets a usage report once a week, only while an operator has usage telemetry on for this URL (empty: Pylon never sends one, and has no API to turn it on)")
 	cmd.Flags().StringVar(&opts.BundleVersion, "release-bundle-version", "", "Version of the official WorkFort release bundle that Pylon is part of, set by that bundle only, for usage reports")
+	cmd.Flags().StringVar(&opts.MaintenanceNoticeFortID, "maintenance-notice-fort-id", "", "ID of this fort in signed maintenance notices (empty: Pylon refuses all notices)")
+	cmd.Flags().StringVar(&noticeKeys, "maintenance-notice-keys", "", "Comma-separated public keys trusted to sign maintenance notices, as <key_id>|<issuer>|<Ed25519 public key in base64>, with |allow_wildcard at the end for a key that may also sign notices for every fort (empty: nobody can publish one)")
 	cmd.Flags().StringVar(&opts.RouteAddrs, "route-private-addrs", "", "Deprecated one-time import of the route_private_addresses setting, the comma-separated private IP addresses route listeners may bind besides loopback: "+importedOnce)
 	cmd.Flags().StringVar(&opts.RoutePolicies, "route-network-policies", "", "Deprecated one-time import of network access policies, as ref=cidr|cidr,ref2=cidr: copied into the database if it never held any, and ignored after that")
 	cmd.Flags().StringVar(&opts.RouteCertDir, "route-cert-dir", "", "Directory of certificates, as <host>.crt and <host>.key, for https and tls terminate routes stored before routes had a certificate source, as long as their host stays the same")

@@ -43,6 +43,7 @@ func (a *Admin) register(mux *http.ServeMux) {
 	a.registerCatalogSources(mux)
 	a.registerCertificateRenewal(mux)
 	a.registerFortIcon(mux)
+	a.registerMaintenanceNotices(mux)
 
 	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))
 	mux.HandleFunc("GET /api/admin/theme", operator(a.getTheme))
@@ -99,10 +100,12 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrLastSuperAdmin),
 		errors.Is(err, domain.ErrCeremonyHost), errors.Is(err, domain.ErrAppHost), errors.Is(err, errPublicURLNeeded),
-		errors.Is(err, domain.ErrDestinationChanged):
+		errors.Is(err, domain.ErrDestinationChanged), errors.Is(err, domain.ErrNoticeRevision):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrTelemetryConsent), errors.Is(err, domain.ErrDestinationRevision):
 		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, domain.ErrTooManyNotices):
+		writeError(w, http.StatusTooManyRequests, err.Error())
 	default:
 		log.Error("management request failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -376,8 +379,8 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, err := checkPrincipal(in.GetPrincipalType(), in.GetPrincipal(), true)
-	if err == nil && !slices.Contains([]string{domain.RoleNameOperator, domain.RoleNameSuperAdmin, domain.RoleNameFortIcon, domain.RoleNameCertificateRenewal}, in.GetRole()) {
-		err = errors.New("role must be operator, super_admin, fort_icon or certificate_renewal")
+	if err == nil && !slices.Contains([]string{domain.RoleNameOperator, domain.RoleNameSuperAdmin, domain.RoleNameFortIcon, domain.RoleNameCertificateRenewal, domain.RoleNameMaintenanceNotice}, in.GetRole()) {
+		err = errors.New("role must be operator, super_admin, fort_icon, certificate_renewal or maintenance_notice")
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

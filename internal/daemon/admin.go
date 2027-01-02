@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/log"
 
 	"github.com/Work-Fort/Pylon/internal/domain"
+	"github.com/Work-Fort/Pylon/internal/maintenance"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
 
@@ -49,6 +50,10 @@ type Admin struct {
 	// UpdateNotices enables the API of the notices about new releases and
 	// security problems. Set it before serving. Optional.
 	UpdateNotices UpdateNotices
+
+	// MaintenanceNotices verifies signed maintenance notices. Without it none can
+	// be published or revoked. Set it before serving. Optional.
+	MaintenanceNotices *maintenance.Verifier
 
 	// Telemetry enables the API of the opt-in usage telemetry. Set it before
 	// serving. Optional.

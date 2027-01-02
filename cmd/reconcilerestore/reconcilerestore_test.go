@@ -4,6 +4,7 @@ package reconcilerestore
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 
@@ -107,6 +109,11 @@ func newFort(t *testing.T, isSQLite bool, env, location, driver, dsn string, ope
 		f.must(err)
 		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "renewer", Role: "certificate_renewal"})
 		f.must(err)
+		_, err = s.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "notifier", Role: "maintenance_notice"})
+		f.must(err)
+		f.must(s.PutMaintenanceNotice(ctx, notice("live", 3, false), noticeTime))
+		f.must(s.PutMaintenanceNotice(ctx, notice("gone", 7, true), noticeTime))
+		f.must(s.DismissMaintenanceNotice(ctx, "oidc:https%3A%2F%2Fid.example:1", "ops", "live", 3, noticeTime))
 		_, err = s.CreateCeremonyOrigin(ctx, domain.CeremonyOrigin{ID: "keys", Origin: "https://keys.example", RPID: "keys.example"})
 		f.must(err)
 		f.must(s.CreateNetworkPolicy(ctx, domain.NetworkPolicy{Name: "office"}))
@@ -190,12 +197,12 @@ func (f *fort) legacy() {
 		_, err := f.db.Exec("ALTER TABLE " + c)
 		f.must(err)
 	}
-	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions", "certificate_renewal", "fort_icon", "fort_icon_images", "oidc_jwks_cache"} {
+	for _, table := range []string{"catalog_sources", "preview_targets", "preview_sessions", "certificate_renewal", "fort_icon", "fort_icon_images", "oidc_jwks_cache", "maintenance_notices", "maintenance_notice_dismissals"} {
 		_, err := f.db.Exec("DROP TABLE " + table)
 		f.must(err)
 	}
 	// It had no narrow roles, so no grants of them either.
-	_, err := f.db.Exec("DELETE FROM policy_grants WHERE role IN ('fort_icon', 'certificate_renewal')")
+	_, err := f.db.Exec("DELETE FROM policy_grants WHERE role IN ('fort_icon', 'certificate_renewal', 'maintenance_notice')")
 	f.must(err)
 	forget := "DELETE FROM schema_migrations WHERE version > 1"
 	if f.sqlite {
@@ -379,11 +386,43 @@ func TestKeepsTheFortIcon(t *testing.T) {
 			}
 			grants, err := s.ListGrants(t.Context())
 			f.must(err)
-			for principal, role := range map[string]string{"designer": "fort_icon", "renewer": "certificate_renewal"} {
+			for principal, role := range map[string]string{"designer": "fort_icon", "renewer": "certificate_renewal", "notifier": "maintenance_notice"} {
 				if !slices.ContainsFunc(grants, func(g domain.Grant) bool {
 					return g.PrincipalType == "mtls" && g.Principal == principal && g.Role == role
 				}) {
 					t.Errorf("no grant of %s in %+v", role, grants)
+				}
+			}
+		})
+	})
+}
+
+var noticeTime = time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC)
+
+func notice(id string, revision uint64, revoke bool) domain.MaintenanceNoticeChange {
+	c := domain.MaintenanceNoticeChange{Revoked: revoke, PayloadSHA256: fmt.Sprint(id, revision)}
+	c.ID, c.Issuer, c.Revision = id, "ops", revision
+	if !revoke {
+		c.Kind, c.Severity, c.Title, c.Body = "kind", "severity", "Title", "Body"
+		c.PublishedAt, c.ExpiresAt = noticeTime, noticeTime.Add(time.Hour)
+	}
+	return c
+}
+
+// After a restore, a signed notice from before it still can't come back, and who
+// dismissed one doesn't see it again.
+func TestKeepsMaintenanceNotices(t *testing.T) {
+	onBoth(t, func(t *testing.T, f *fort) {
+		f.succeeds("Done.")
+		f.with(func(s domain.Store) {
+			for reader, want := range map[string]int{"oidc:https%3A%2F%2Fid.example:1": 0, "oidc:https%3A%2F%2Fother.example:1": 1} {
+				if list, _, err := s.ListMaintenanceNotices(t.Context(), reader, noticeTime); err != nil || len(list) != want {
+					t.Errorf("%s sees %+v, %v; want %d", reader, list, err, want)
+				}
+			}
+			for id, revision := range map[string]uint64{"live": 2, "gone": 6} {
+				if err := s.PutMaintenanceNotice(t.Context(), notice(id, revision, false), noticeTime); !errors.Is(err, domain.ErrNoticeRevision) {
+					t.Errorf("replay of %s: %v, want ErrNoticeRevision", id, err)
 				}
 			}
 		})

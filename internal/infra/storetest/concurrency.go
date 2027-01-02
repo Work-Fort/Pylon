@@ -114,6 +114,29 @@ func testConcurrentWriters(t *testing.T, newDB New) {
 		return err
 	})
 
+	// Of several payloads with one revision, one is accepted.
+	one("publish a notice", domain.ErrNoticeRevision, func(s domain.Store, i int) error {
+		return s.PutMaintenanceNotice(ctx, published("a", "same", 1, fmt.Sprint(i), now), now)
+	})
+	all("publish the same notice", func(s domain.Store, _ int) error {
+		return s.PutMaintenanceNotice(ctx, published("a", "retry", 1, "same", now), now)
+	})
+	must(t, s.PutMaintenanceNotice(ctx, revoked("a", "same", 2), now))
+	must(t, s.PutMaintenanceNotice(ctx, revoked("a", "retry", 2), now))
+	if n := race("publish many notices", domain.ErrTooManyNotices, func(s domain.Store, i int) error {
+		for j := range 2 {
+			if err := s.PutMaintenanceNotice(ctx, published("a", fmt.Sprint(i, j), 1, "x", now), now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); n == writers {
+		t.Error("no writer reached the limit")
+	}
+	if list, _, err := s.ListMaintenanceNotices(ctx, "", now); err != nil || len(list) != domain.MaxMaintenanceNotices {
+		t.Errorf("%d active notices, %v; want the limit, %d", len(list), err, domain.MaxMaintenanceNotices)
+	}
+
 	const limit = 3
 	n := 0
 	var over *domain.PublicNameLimitError

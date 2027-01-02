@@ -35,6 +35,8 @@ func Run(t *testing.T, newDB New) {
 		{"NarrowGrants", testNarrowGrants},
 		{"CertificateRenewal", testCertificateRenewal},
 		{"JWKS", testJWKS},
+		{"MaintenanceNotices", testMaintenanceNotices},
+		{"MaintenanceNoticeDismissals", testMaintenanceNoticeDismissals},
 		{"ServiceCommandsPathRoundTrip", testServiceCommandsPathRoundTrip},
 		{"Ping", testPing},
 		{"SettingsBeforeSeed", testSettingsBeforeSeed},
