@@ -145,10 +145,12 @@
 
 .wf-profile-text { color: var(--void-color-text-secondary); }
 
+/* A work item that doesn't fit beside the state goes below it. */
 .wf-profile-presence {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--void-space-2);
+  column-gap: var(--void-space-2);
 }
 
 /* In the middle of the first line. */
@@ -157,7 +159,10 @@
   margin-block-start: calc((1lh - 0.5rem) / 2);
 }
 
-.wf-profile-presence > span { flex: none; }
+.wf-profile-presence > span {
+  flex: none;
+  max-inline-size: calc(100% - 0.5rem - var(--void-space-2)); /* beside the dot */
+}
 
 .wf-profile-presence > code {
   min-inline-size: 0;
