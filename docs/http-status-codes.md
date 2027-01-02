@@ -225,6 +225,45 @@ example `{"theme": "void", "skin": null, "knobs": {"accent-hue": 250}}`).
 | No theme set | 204 | empty |
 | Theme set | 200 | the stored JSON object, compact, exactly as stored |
 
+## Fort icon
+
+`GET /api/services` has `fort_icon` (`FortIconInfo` of `workfort.pylon.v1`) for every
+authenticated caller, on both listeners, also while no icon is set. `can_edit` is true
+if this caller may change the icon. `sha256`, `updated_at` and `sizes` are present only
+while an icon is set. Pylon answers from memory. `GET /api/discovery` never says
+anything about the icon. An answer leaves out a false `can_edit`, so
+`"fort_icon": {}` means no icon and no permission to set one.
+
+`/api/fort-icon` is outside `/api/admin/`, on both listeners:
+
+| Route | Role | Success |
+|-------|------|---------|
+| `GET /api/fort-icon?size=N` | any authenticated caller | 200 `image/png`, or 304 if `If-None-Match` has the current `ETag` |
+| `PUT /api/fort-icon` | `fort_icon` | 200 `FortIconInfo` |
+| `DELETE /api/fort-icon` | `fort_icon` | 204 (also when none is set) |
+
+| Condition | Status |
+|-----------|--------|
+| Unauthenticated, also with a matching `If-None-Match` | 401 |
+| `PUT` or `DELETE` without the role | 403 |
+| `GET` while no icon is set | 404 |
+| `size` is missing, repeated or not 16, 24, 32, 48, 64, 128, 256 or 512 | 400 |
+| `PUT` body over 2 MiB | 413 |
+| `PUT` body isn't a picture that Pylon accepts | 400 |
+
+- The body of `PUT` is the picture itself: a still PNG, JPEG or WebP, with sides of 16 to
+  4096 pixels and at most 16,000,000 pixels. Pylon looks at the bytes and ignores
+  `Content-Type`. It refuses SVG, animations, damaged pictures and files with anything
+  after the picture. A refused upload changes nothing.
+- Pylon crops the picture to a square around its center, scales it to every size and
+  stores new PNGs, without the metadata of the upload. It doesn't apply the
+  orientation in EXIF data, so rotate such photos before you upload them.
+- Pictures have `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox` and the `ETag`
+  `"<sha256>-<size>"`. Clients may add `&v=<sha256>` to the URL; Pylon ignores it.
+- With several Pylons on one PostgreSQL database, the others serve a new icon at once
+  but show its `sha256` in `GET /api/services` only after a restart.
+
 ## Launching apps: Scope → Pylon
 
 Off while the [setting](#runtime-settings) `app_domain` is empty; the path is
@@ -1032,8 +1071,9 @@ start with that, a malformed pair, or a name that is listed twice or is also in
 
 | Role | Allows | Held by |
 |------|--------|---------|
-| any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
-| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator` grants and for groups without `super_admin` | `operator` grants |
+| any authenticated caller | `GET /api/services`, `GET /api/theme`, `GET /api/fort-icon`, `GET /api/catalog-sources`, `GET /api/shared-ui/*` | everyone who passes authentication |
+| `fort_icon` | plus `PUT` and `DELETE /api/fort-icon`, and nothing else: all of `/api/admin/*` answers `403`, also the older `/api/admin/endpoints`, where other project members reach the endpoints of their projects. `/v1/endpoints` isn't affected | `fort_icon` grants |
+| `operator` | plus all of `/api/admin/*` and `/v1/*` for every project, except for changing who has `super_admin`: `open` routes, routes on the addresses of services, the sign-in provider and Pylon itself, host names and certificates, and `/api/admin/policy/*` for `operator` and `fort_icon` grants and for groups without `super_admin` | `operator` grants |
 | `super_admin` | plus granting and revoking `super_admin`, also through the members of a group that has it. Nothing else needs this role | `super_admin` grants, and the user of a `--local-auth` install |
 
 A principal is a `user` (OIDC username, or `sub:<subject>`), an `mtls`
@@ -1120,6 +1160,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `GET /api/admin/theme` | 200 stored theme object, or 204 when none is set |
 | `PUT /api/admin/theme` | 200 stored theme object |
 | `DELETE /api/admin/theme` | 204 (also when none is set) |
+| `GET /api/fort-icon`, `PUT /api/fort-icon`, `DELETE /api/fort-icon` | see [Fort icon](#fort-icon) |
 | `GET /api/admin/ceremony-origins`, `GET /api/admin/ceremony-origins/{id}` | 200; see [Ceremony origins](#ceremony-origins) |
 | `POST /api/admin/ceremony-origins` | 201 |
 | `PUT /api/admin/ceremony-origins/{id}`, `DELETE /api/admin/ceremony-origins/{id}` | 200 |
@@ -1133,7 +1174,7 @@ request with a key that Pylon doesn't know is refused with `400`.
 | `PUT /api/admin/certificate-renewal` | 200 `CertificateRenewalDescriptor` as stored (replaces all of it); 400 changes nothing |
 | `DELETE /api/admin/certificate-renewal` | 204; 404 when none is set |
 | `GET /api/admin/policy/grants` | 200 `{"grants": [...], "bootstrap_admins": [...]}` |
-| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`); 403 for an operator if `role` is `super_admin` |
+| `POST /api/admin/policy/grants` | 201 grant (`principal_type`, `principal`, `role`: `operator`, `super_admin` or `fort_icon`); 403 for an operator if `role` is `super_admin` |
 | `DELETE /api/admin/policy/grants/{id}` | 204; 403 for an operator if its role is `super_admin` |
 | `GET /api/admin/policy/groups` | 200 `{"members": [...]}` |
 | `POST /api/admin/policy/groups/{group}/members` | 201 member (`principal_type`, `principal`); 403 for an operator if the group has `super_admin` |

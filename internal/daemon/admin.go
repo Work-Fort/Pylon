@@ -62,8 +62,12 @@ type Admin struct {
 	// older snapshot can never overwrite a newer one.
 	writeMu sync.Mutex
 
+	// iconMu serialises changes of the fort icon with the update of fortIcon.
+	iconMu sync.Mutex
+
 	mu       sync.RWMutex
 	fortName string
+	fortIcon *domain.FortIcon // nil if none is set; never changed in place
 }
 
 // NewAdmin creates the management layer. permanent principals, such as the user
@@ -80,6 +84,9 @@ func (a *Admin) Load(ctx context.Context) error {
 	}
 	if err := a.applySettings(settings); err != nil {
 		return fmt.Errorf("apply settings: %w", err)
+	}
+	if err := a.loadFortIcon(ctx); err != nil {
+		return fmt.Errorf("load fort icon: %w", err)
 	}
 	return a.reloadServices(ctx)
 }

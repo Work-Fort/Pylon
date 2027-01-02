@@ -518,3 +518,54 @@ func TestUpgradeAddsOfficialCatalogSource(t *testing.T) {
 		t.Errorf("after deleting it and reopening: %+v, %v", got, err)
 	}
 }
+
+// The roles that older versions could store are kept, in order, and fort_icon is
+// added to them.
+func TestUpgradeAllowsFortIconGrants(t *testing.T) {
+	ctx, path := context.Background(), filepath.Join(t.TempDir(), "pylon.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		CREATE TABLE policy_grants (
+			id             TEXT PRIMARY KEY,
+			principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'mtls')),
+			principal      TEXT NOT NULL,
+			role           TEXT NOT NULL CHECK (role IN ('super_admin', 'operator')),
+			created_at     TEXT NOT NULL,
+			UNIQUE (principal_type, principal, role)
+		);
+		INSERT INTO policy_grants (rowid, id, principal_type, principal, role, created_at) VALUES
+			(7, 'grt_b', 'user', 'root', 'super_admin', '2026-12-14T00:00:00Z'),
+			(9, 'grt_a', 'group', 'ops', 'operator', '2026-12-15T00:00:00Z');`); err != nil {
+		t.Fatal(err)
+	}
+
+	store := open(t, path)
+	at := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	want := []domain.Grant{
+		{ID: "grt_b", PrincipalType: "user", Principal: "root", Role: "super_admin", CreatedAt: at},
+		{ID: "grt_a", PrincipalType: "group", Principal: "ops", Role: "operator", CreatedAt: at.AddDate(0, 0, 1)},
+	}
+	if got, err := store.ListGrants(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the upgrade: %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "user", Principal: "root", Role: "super_admin"}); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("the same grant again: %v, want ErrConflict", err)
+	}
+	g, err := store.CreateGrant(ctx, domain.Grant{PrincipalType: "mtls", Principal: "designer", Role: "fort_icon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reopening runs the upgrade again, which must be a no-op.
+	got, err := open(t, path).ListGrants(ctx)
+	if err != nil || len(got) != 3 || got[2].ID != g.ID || got[2].Role != "fort_icon" {
+		t.Errorf("after reopening: %+v, %v", got, err)
+	}
+	var tables int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'policy_grants%'`).Scan(&tables); err != nil || tables != 1 {
+		t.Errorf("%d tables of grants, %v; want 1", tables, err)
+	}
+}

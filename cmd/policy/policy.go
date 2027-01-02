@@ -40,7 +40,8 @@ func NewCmd() *cobra.Command {
 
 Sign in as an operator with a bearer token in PYLON_TOKEN or --token-file, or
 with a client certificate at the mTLS listener. Only a super admin can create or
-delete super_admin grants, and change the members of groups that have one.
+delete super_admin grants, and change the members of groups that have one. The
+role fort_icon allows only changing the fort icon (pylon fort-icon).
 
 A principal is a user name or sub:<subject> (user), the name in a client
 certificate (mtls), or a group (group).`,
@@ -104,10 +105,11 @@ func section(w io.Writer, title string, header []string, rows [][]string) error 
 func (c *command) createGrant() *cobra.Command {
 	var in pylonv1.CreatePolicyGrantRequest
 	cmd := &cobra.Command{
-		Use:     "create",
-		Short:   "Give a principal a role",
-		Example: `  pylon policy grants create --type user --principal alice --role operator`,
-		Args:    cobra.NoArgs,
+		Use:   "create",
+		Short: "Give a principal a role",
+		Example: `  pylon policy grants create --type user --principal alice --role operator
+  pylon policy grants create --type mtls --principal designer --role fort_icon`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var out pylonv1.PolicyGrant
 			raw, err := c.conn.Call(cmd.Context(), http.MethodPost, grantsPath, &in, &out)
@@ -128,7 +130,7 @@ func (c *command) createGrant() *cobra.Command {
 	}
 	required(cmd, &in.PrincipalType, "type", "Type of the principal: user, mtls or group")
 	required(cmd, &in.Principal, "principal", "Principal that gets the role")
-	required(cmd, &in.Role, "role", "Role: operator or super_admin")
+	required(cmd, &in.Role, "role", "Role: operator, super_admin or fort_icon (only change the fort icon)")
 	return cmd
 }
 

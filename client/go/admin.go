@@ -17,7 +17,8 @@ import (
 
 // The management API below requires the operator role. Only granting and revoking
 // super_admin, also through the members of a group that has it, requires the
-// super_admin role. Authenticate with a bearer JWT, or pass an
+// super_admin role. SetFortIcon and DeleteFortIcon need only the fort_icon role,
+// which allows nothing else here. Authenticate with a bearer JWT, or pass an
 // empty token and a client-certificate transport via WithHTTPClient.
 
 // ServiceRecords lists the configured service catalog.
@@ -251,35 +252,18 @@ func (c *Client) RemovePolicyGroupMember(ctx context.Context, group, principalTy
 // do performs an authenticated JSON request. Any 2xx status is success; out is
 // decoded when non-nil and the status is not 204 No Content.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
+	var body []byte
 	if in != nil {
-		buf, err := json.Marshal(in)
-		if err != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
 			return fmt.Errorf("encode request: %w", err)
 		}
-		body = bytes.NewReader(buf)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	resp, err := c.send(ctx, method, path, "application/json", "application/json", body)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("pylon request failed: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return decodeAPIError(resp)
-	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
@@ -287,4 +271,34 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return nil
+}
+
+// send performs an authenticated request and returns the answer if its status is
+// 2xx. The caller closes its body. A nil body sends none.
+func (c *Client) send(ctx context.Context, method, path, accept, contentType string, body []byte) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Accept", accept)
+	if body != nil {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("pylon request failed: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		defer resp.Body.Close()
+		return nil, decodeAPIError(resp)
+	}
+	return resp, nil
 }

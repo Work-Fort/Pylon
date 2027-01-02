@@ -2,6 +2,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Work-Fort/Pylon/internal/infra/postgres/postgrestest"
+	"github.com/Work-Fort/Pylon/internal/picturetest"
 	"github.com/Work-Fort/Pylon/internal/renewaltest"
 	"github.com/Work-Fort/Pylon/tests/e2e/harness"
 )
@@ -48,7 +50,7 @@ func TestDatabase_RestartKeepsState(t *testing.T) {
 			t.Setenv("PYLON_SERVICES", manifestService(t, "seeded"))
 			args = append(args, "--bootstrap-admin", "root", "--log-stderr", "--log-level", "debug")
 			hc := http.DefaultClient
-			paths := []string{"/api/admin/services", "/api/admin/settings", "/api/admin/policy/grants", "/v1/network-policies", "/api/admin/certificate-renewal"}
+			paths := []string{"/api/admin/services", "/api/admin/settings", "/api/admin/policy/grants", "/v1/network-policies", "/api/admin/certificate-renewal", "/api/fort-icon?size=16", "/api/fort-icon?size=512", "/api/services"}
 			var before []string
 
 			for start := range 3 {
@@ -63,13 +65,24 @@ func TestDatabase_RestartKeepsState(t *testing.T) {
 					call(t, hc, token, "PATCH", base+"/api/admin/settings", `{"fort_name":"kept","public_url":"https://fort.example.com"}`, http.StatusOK)
 					call(t, hc, token, "POST", base+"/api/admin/policy/grants", `{"principal_type":"user","principal":"alice","role":"operator"}`, http.StatusCreated)
 					call(t, hc, token, "PUT", base+"/api/admin/certificate-renewal", renewaltest.JSON(t, renewaltest.Descriptor(t)), http.StatusOK)
+					call(t, hc, token, "PUT", base+"/api/fort-icon", string(picturetest.JPEG(t, 60, 40)), http.StatusOK)
 				}
 				if health := string(call(t, hc, "", "GET", base+"/v1/health", "", http.StatusOK)); !strings.Contains(health, `"name":"database","severity":"ok"`) {
 					t.Errorf("health = %s", health)
 				}
 				var got []string
 				for _, path := range paths {
-					got = append(got, string(call(t, hc, token, "GET", base+path, "", http.StatusOK)))
+					body := call(t, hc, token, "GET", base+path, "", http.StatusOK)
+					if path == "/api/services" { // the rest has the new port of the issuer
+						var list struct {
+							FortIcon json.RawMessage `json:"fort_icon"`
+						}
+						if err := json.Unmarshal(body, &list); err != nil || !strings.Contains(string(list.FortIcon), "sha256") {
+							t.Errorf("start %d: fort_icon = %s (error %v)", start, list.FortIcon, err)
+						}
+						body = list.FortIcon
+					}
+					got = append(got, string(body))
 				}
 				if start == 0 {
 					before = got

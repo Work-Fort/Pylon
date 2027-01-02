@@ -8,7 +8,7 @@ toolchain go1.27.5
 ignore ./web/shared-ui/node_modules
 
 require (
-	github.com/Work-Fort/Proto v0.203.0
+	github.com/Work-Fort/Proto v0.211.0
 	github.com/aws/aws-sdk-go-v2 v1.51.5
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.6
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.20
@@ -26,6 +26,7 @@ require (
 	github.com/standard-webhooks/standard-webhooks/libraries v1.4.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	google.golang.org/protobuf v1.36.12

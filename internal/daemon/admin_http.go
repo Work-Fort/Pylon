@@ -42,6 +42,7 @@ func (a *Admin) register(mux *http.ServeMux) {
 	a.registerCeremonyOrigins(mux)
 	a.registerCatalogSources(mux)
 	a.registerCertificateRenewal(mux)
+	a.registerFortIcon(mux)
 
 	mux.HandleFunc("GET /api/theme", requireClaims(a.getTheme))
 	mux.HandleFunc("GET /api/admin/theme", operator(a.getTheme))
@@ -375,8 +376,8 @@ func (a *Admin) createGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, err := checkPrincipal(in.GetPrincipalType(), in.GetPrincipal(), true)
-	if err == nil && in.GetRole() != domain.RoleNameOperator && in.GetRole() != domain.RoleNameSuperAdmin {
-		err = errors.New("role must be operator or super_admin")
+	if err == nil && !slices.Contains([]string{domain.RoleNameOperator, domain.RoleNameSuperAdmin, domain.RoleNameFortIcon}, in.GetRole()) {
+		err = errors.New("role must be operator, super_admin or fort_icon")
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

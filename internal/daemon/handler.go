@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/Work-Fort/Proto/wire"
+
 	"github.com/Work-Fort/Pylon/internal/domain"
 	"github.com/Work-Fort/Pylon/internal/routes"
 )
@@ -43,23 +45,25 @@ func HandleServices(reg *Registry) http.HandlerFunc {
 // The ceremony origins and the certificate renewal descriptor come from the store
 // at every request, for every caller.
 // So does the pattern of the origins of previews, from Pylon's own settings.
+// The fort icon is there for every caller too, also when none is set, and says
+// whether this caller may change it. It comes from memory.
 // The OIDC audience and JWKS URL come from Pylon's own configuration and token
 // validator. In cfg only Registry is required; previews is optional.
 func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFunc {
 	reg, admin, projects := cfg.Registry, cfg.Admin, cfg.Projects
 	return func(w http.ResponseWriter, r *http.Request) {
+		claims, known := ClaimsFromContext(r.Context())
+		role := domain.RoleNone
+		if known && admin != nil {
+			var err error
+			if role, err = admin.role(r.Context(), claims); err != nil {
+				writeStoreError(w, err)
+				return
+			}
+		}
 		list := reg.Services()
 		if slices.ContainsFunc(list, func(e domain.ServiceEntry) bool { return e.ProjectID != "" }) {
-			claims, known := ClaimsFromContext(r.Context())
-			operator := false
-			if known && admin != nil {
-				role, err := admin.role(r.Context(), claims)
-				if err != nil {
-					writeStoreError(w, err)
-					return
-				}
-				operator = role >= domain.RoleOperator
-			}
+			operator := role >= domain.RoleOperator
 			person := known && isPerson(claims)
 			hosted := list
 			list = make([]domain.ServiceEntry, 0, len(hosted))
@@ -93,6 +97,12 @@ func handleServices(cfg ServerConfig, previews *routes.Previews) http.HandlerFun
 				writeStoreError(w, err)
 				return
 			}
+			icon, err := wire.Marshal(admin.fortIconInfo(role))
+			if err != nil {
+				writeStoreError(w, err)
+				return
+			}
+			body["fort_icon"] = json.RawMessage(icon)
 		}
 		if pattern := previews.OriginPattern(); pattern != "" {
 			body["preview_origin_pattern"] = pattern

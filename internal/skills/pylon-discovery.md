@@ -1,6 +1,6 @@
 ---
 name: pylon-discovery
-description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, certificate_renewal for renewing the CA certificates, and the oidc_audience and oidc_jwks_url for checking tokens).
+description: Find a fort's services through Pylon: GET /api/discovery (public sign-in config) and GET /api/services (authenticated service listing with ServiceEntry fields, commands_path, notification_sounds, entity_prefixes and icon, the ceremony_origins for hardware keys, certificate_renewal for renewing the CA certificates, fort_icon for the fort's custom icon, and the oidc_audience and oidc_jwks_url for checking tokens).
 ---
 
 # Pylon Service Discovery
@@ -57,7 +57,7 @@ gets `401 {"error":"invalid token"}`.
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18000/api/services | jq '.services[] | {name, base_url, connected}'
 ```
 
-The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "certificate_renewal": CertificateRenewalDescriptor, "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
+The body is `{"services": [ServiceEntry, ...], "ceremony_origins": [CeremonyOrigin, ...], "certificate_renewal": CertificateRenewalDescriptor, "fort_icon": FortIconInfo, "preview_origin_pattern": "https://*.apps.example", "oidc_audience": "https://fort.example.com", "oidc_jwks_url": "https://idp.example.com/jwks"}`. The services are in
 registration order, served from cache (no probe per request). `preview_origin_pattern` is the CSP `frame-src` source for the
 origins of Live Design previews, from Pylon's own settings; it is omitted when there are none, and `GET /api/discovery`
 doesn't have it.
@@ -174,6 +174,21 @@ operator has set it. Pylon reads it from its database at every request, never fr
 The `_der` fields are base64 of an X.509 certificate in DER. The descriptor is no trust anchor: check `fort` and
 `identity_issuer` against the selected fort, and every certificate against the root CA you already trust, before you ask for
 a token or a PIN. The full rules are in `workfort/common/v1/certificate_renewal_descriptor.proto`.
+
+### FortIconInfo
+
+The fort's custom icon. `fort_icon` is always there, also while no icon is set; only an older Pylon omits it.
+`GET /api/discovery` doesn't have it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `can_edit` | bool? | This caller may change the icon. Omitted when false. |
+| `sha256` | string? | Identifies the icon. Omitted when none is set: then show your default. |
+| `updated_at` | string? | When it was set (RFC 3339). |
+| `sizes` | number[]? | Widths in pixels: 16, 24, 32, 48, 64, 128, 256 and 512. |
+
+Get a square PNG with the same sign-in from `GET /api/fort-icon?size=64&v=<sha256>`. Revalidate it with `If-None-Match`.
+To change it, see `pylon skills show pylon-admin`, section 11.
 
 ## 3. Typical client flow
 

@@ -33,7 +33,8 @@ func (p catalogPylon) listedRenewal(t *testing.T) *commonv1.CertificateRenewalDe
 		"an operator":   p.raw(t, "op", "GET", "/api/services", "", http.StatusOK).Body.String(),
 		"a super admin": p.raw(t, "super", "GET", "/api/services", "", http.StatusOK).Body.String(),
 	} {
-		if got != member {
+		// Only who may change the fort icon differs.
+		if got := strings.Replace(got, `"fort_icon":{"can_edit":true}`, `"fort_icon":{}`, 1); got != member {
 			t.Errorf("%s gets %s, a member %s", caller, got, member)
 		}
 	}

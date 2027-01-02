@@ -66,9 +66,9 @@ func (a *Admin) registerRoutes(mux *http.ServeMux, cfg ServerConfig) {
 	mux.HandleFunc("PATCH /v1/certificate-settings", h.as(h.updateCertificateSettings))
 
 	// The older API of the endpoints operators register by hand.
-	mux.HandleFunc("GET /api/admin/endpoints", h.as(h.listEndpoints))
-	mux.HandleFunc("POST /api/admin/endpoints", h.as(h.createEndpoint))
-	mux.HandleFunc("DELETE /api/admin/endpoints/{id}", h.as(h.deleteEndpoint))
+	mux.HandleFunc("GET /api/admin/endpoints", h.asAdmin(h.listEndpoints))
+	mux.HandleFunc("POST /api/admin/endpoints", h.asAdmin(h.createEndpoint))
+	mux.HandleFunc("DELETE /api/admin/endpoints/{id}", h.asAdmin(h.deleteEndpoint))
 }
 
 type routeAPI struct {
@@ -94,6 +94,25 @@ func (h *routeAPI) as(next func(http.ResponseWriter, *http.Request, routes.Calle
 				return h.projects != nil && h.projects.AllowsProject(claims, id)
 			},
 		})
+	})
+}
+
+// asAdmin is as for /api/admin/, which is closed to those who may only change
+// the Fort's icon. Project members among them have /v1/endpoints.
+func (h *routeAPI) asAdmin(next func(http.ResponseWriter, *http.Request, routes.Caller)) http.HandlerFunc {
+	allowed := h.as(next)
+	return requireClaims(func(w http.ResponseWriter, r *http.Request) {
+		claims, _ := ClaimsFromContext(r.Context())
+		role, err := h.admin.role(r.Context(), claims)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		if role == domain.RoleFortIcon {
+			writeError(w, http.StatusForbidden, "the fort_icon role only allows changing the Fort's icon")
+			return
+		}
+		allowed(w, r)
 	})
 }
 

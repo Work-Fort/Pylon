@@ -85,6 +85,8 @@ func TestPolicyCLI(t *testing.T) {
 		api := apitest.Start(t)
 		has(t, run(t, "grants", "create", "--type", "user", "--principal", "bob", "--role", "operator"),
 			"principal_type=user", "principal=bob", "role=operator")
+		has(t, run(t, "grants", "create", "--type", "mtls", "--principal", "designer", "--role", "fort_icon"),
+			"principal_type=mtls", "principal=designer", "role=fort_icon")
 		bob := grantOf(t, api, "bob")
 		if bob.PrincipalType != "user" || bob.Role != "operator" {
 			t.Errorf("stored %+v", bob)

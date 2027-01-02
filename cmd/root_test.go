@@ -60,6 +60,7 @@ func TestCommandsAreRegistered(t *testing.T) {
 		"services list", "policy grants list", "policy groups list", "settings get",
 		"theme get", "theme set", "theme delete",
 		"certificate-renewal get", "certificate-renewal set", "certificate-renewal delete",
+		"fort-icon get", "fort-icon download", "fort-icon set", "fort-icon delete",
 		"telemetry get", "telemetry enable", "telemetry disable",
 		"update-notices get", "update-notices enable", "update-notices disable",
 		"ceremony-origins list", "ceremony-origins get", "ceremony-origins create", "ceremony-origins update", "ceremony-origins delete",
@@ -106,8 +107,12 @@ func TestOneShotCommandsRejectMissingFlags(t *testing.T) {
 // Commands that only talk to a daemon use none of its directories or config,
 // at any depth.
 func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, "{}") //nolint:errcheck // test
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := "{}"
+		if r.URL.Path == "/api/services" {
+			answer = `{"fort_icon":{}}`
+		}
+		io.WriteString(w, answer) //nolint:errcheck // test
 	}))
 	defer srv.Close()
 	missing := filepath.Join(t.TempDir(), "missing.yaml") // reading the config would fail
@@ -134,6 +139,10 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 		"certificate-renewal get":     {"", ""},
 		"certificate-renewal set":     {"", "not set"},
 		"certificate-renewal delete":  {"", ""},
+		"fort-icon get":               {"", ""},
+		"fort-icon download":          {"", "not set"},
+		"fort-icon set":               {"", "not set"},
+		"fort-icon delete":            {"", ""},
 		"telemetry get":               {"", ""},
 		"telemetry enable":            {"", ""},
 		"telemetry disable":           {"", ""},
@@ -185,7 +194,7 @@ func TestOneShotClientCommandsSkipConfigInit(t *testing.T) {
 			t.Errorf("%s isn't tested here", name)
 		}
 	}
-	for _, name := range []string{"services", "policy", "settings", "theme", "certificate-renewal", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "catalog-sources", "route-certs"} {
+	for _, name := range []string{"services", "policy", "settings", "theme", "certificate-renewal", "fort-icon", "telemetry", "update-notices", "ceremony-origins", "routes", "network-policies", "endpoints", "catalog-sources", "route-certs"} {
 		cmd, _, err := rootCmd.Find([]string{name})
 		if err != nil {
 			t.Fatal(err)

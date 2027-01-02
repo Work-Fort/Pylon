@@ -47,6 +47,19 @@ type ThemeStore interface {
 	DeleteTheme(ctx context.Context) error
 }
 
+// FortIconStore persists the custom icon of the fort.
+type FortIconStore interface {
+	// GetFortIcon returns ErrNotFound when no icon is set.
+	GetFortIcon(ctx context.Context) (FortIcon, error)
+	// GetFortIconImage returns the PNG in one of FortIconSizes, and the SHA256 of
+	// the icon that it belongs to. It returns ErrNotFound when no icon is set.
+	GetFortIconImage(ctx context.Context, size int) (png []byte, sha256 string, err error)
+	// PutFortIcon replaces the whole icon at once, and sets the time.
+	PutFortIcon(ctx context.Context, sha256, updatedBy string, images FortIconImages) (FortIcon, error)
+	// DeleteFortIcon removes the icon. Removing an unset icon is not an error.
+	DeleteFortIcon(ctx context.Context) error
+}
+
 // CertificateRenewalStore persists how to renew the CA certificates of the fort:
 // a common.v1 CertificateRenewalDescriptor, as ProtoJSON.
 type CertificateRenewalStore interface {
@@ -167,6 +180,7 @@ type Store interface {
 	ServiceStore
 	SettingsStore
 	ThemeStore
+	FortIconStore
 	CertificateRenewalStore
 	UpdateNoticeStore
 	TelemetryStore
