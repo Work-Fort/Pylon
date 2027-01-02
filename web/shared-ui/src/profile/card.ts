@@ -41,6 +41,13 @@ export interface IdentityCard {
   /** The status they set themselves, such as 🤒 and "Out sick". Either can be there without the other. Leave out one that is over. */
   statusEmoji?: string | null;
   statusText?: string | null;
+  /**
+   * The picture of an emoji of their own, over HTTP(S) or as a path. Wins over `statusEmoji`, which takes its place when
+   * it doesn't load.
+   */
+  statusEmojiUrl?: string | null;
+  /** The same picture without motion, for somebody who asked for less of it. Only used with `statusEmojiUrl`. */
+  statusEmojiStillUrl?: string | null;
   /** RFC 3339. */
   lastSeen?: string | null;
   /** They chose "Show me as offline": then there is no "Last seen", also when `lastSeen` is set. */
@@ -111,14 +118,38 @@ const presenceLine = (presence: PresenceDisplay, workItem: string) => h('div', {
   h('span', {}, presence.label),
   workItem && h('code', {}, workItem));
 
+/** The address of a picture, or nothing when it isn't HTTP(S) or relative. The base only stands in for the page's own. */
+function pictureUrl(value: unknown): string {
+  const url = text(value);
+  try {
+    return url && /^https?:$/.test(new URL(url, 'https://page.invalid').protocol) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
 /** The status they set themselves. */
 function statusLine(card: IdentityCard): HTMLElement | null {
   const emoji = text(card.statusEmoji);
   const phrase = text(card.statusText);
-  if (!emoji && !phrase) return null;
-  return h('div', { class: 'wf-profile-status' },
-    emoji && h('span', { class: 'wf-profile-emoji' }, emoji),
-    phrase && h('span', {}, phrase));
+  const url = pictureUrl(card.statusEmojiUrl);
+  if (!emoji && !phrase && !url) return null;
+  const mark = (emoji || url) && h('span', { class: 'wf-profile-emoji' }, !url && emoji);
+  const row = h('div', { class: 'wf-profile-status' }, mark, phrase && h('span', {}, phrase));
+  if (mark && url) {
+    const image = h('img', { src: url, alt: '', 'aria-hidden': 'true' });
+    // Such as an emoji that was removed: never a broken picture.
+    image.addEventListener('error', () => {
+      if (emoji) mark.replaceChildren(emoji);
+      else (phrase ? mark : row).remove();
+    });
+    const still = pictureUrl(card.statusEmojiStillUrl);
+    // A space would end the address in a `srcset`.
+    mark.append(still
+      ? h('picture', {}, h('source', { media: '(prefers-reduced-motion: reduce)', srcset: still.replace(/\s/g, '%20') }), image)
+      : image);
+  }
+  return row;
 }
 
 /** "Last seen", and what keeps it right when the host's time settings change. */

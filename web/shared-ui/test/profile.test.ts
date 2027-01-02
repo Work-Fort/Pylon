@@ -160,6 +160,65 @@ describe('the card', () => {
     expect(lines()).toEqual(['marauser', 'Offline', ...(want ? [want.join('')] : []), `Last seen ${formatLocalizedTimestamp(lastSeen)}`]);
   });
 
+  describe('with a picture as the emoji of the status', () => {
+    const person: IdentityCard = { type: 'user', username: 'mara', statusText: 'Out sick' };
+    const row = () => el.querySelector('.wf-profile-status');
+    const image = () => el.querySelector<HTMLImageElement>('.wf-profile-status img');
+    const fail = () => image()!.dispatchEvent(new Event('error'));
+
+    it('shows it in place of the emoji, hidden from a screen reader', () => {
+      show({ ...person, statusEmoji: '🎉', statusEmojiUrl: ' https://chat.example/party.gif ' });
+      expect(image()!.getAttribute('src')).toBe('https://chat.example/party.gif');
+      expect(image()!.getAttribute('alt')).toBe('');
+      expect(image()!.getAttribute('aria-hidden')).toBe('true');
+      expect(el.querySelector('picture')).toBeNull();
+      expect(row()!.textContent).toBe('Out sick');
+      show({ type: 'user', username: 'mara', statusEmojiUrl: '/party.gif' });
+      expect(image()!.getAttribute('src')).toBe('/party.gif');
+      expect(row()!.children).toHaveLength(1);
+    });
+
+    it('shows the still one to somebody who wants less motion', () => {
+      show({ ...person, statusEmojiUrl: '/party.gif', statusEmojiStillUrl: '/party still.png' });
+      const source = el.querySelector('.wf-profile-status picture > source')!;
+      expect(source.getAttribute('media')).toBe('(prefers-reduced-motion: reduce)');
+      expect(source.getAttribute('srcset')).toBe('/party%20still.png');
+      expect(source.nextElementSibling).toBe(image());
+      show({ ...person, statusEmojiStillUrl: '/party.png' });
+      expect(image()).toBeNull();
+    });
+
+    it.each([undefined, '/party.png'])('shows the emoji when it doesn’t load (still: %s)', (statusEmojiStillUrl) => {
+      show({ ...person, statusEmoji: '<b>🎉</b>', statusEmojiUrl: '/gone.gif', statusEmojiStillUrl });
+      fail();
+      expect(el.querySelector('img, picture, b')).toBeNull();
+      expect([...row()!.children].map((part) => part.textContent)).toEqual(['<b>🎉</b>', 'Out sick']);
+    });
+
+    it('leaves nothing of it when it doesn’t load and there is no emoji', () => {
+      show({ ...person, statusEmojiUrl: '/gone.gif', statusEmojiStillUrl: '/gone.png' });
+      fail();
+      expect([...row()!.children].map((part) => part.textContent)).toEqual(['Out sick']);
+      show({ type: 'user', username: 'mara', statusEmojiUrl: '/gone.gif' });
+      fail();
+      expect(row()).toBeNull();
+    });
+
+    it.each([
+      'javascript:alert(1)', ' JavaScript:alert(1)', 'java\nscript:alert(1)', 'data:image/svg+xml,<svg/>', 'blob:https://a.example/1',
+      'file:///etc/passwd', 'https://', ' ',
+    ])('takes no picture from %j', (url) => {
+      show({ ...person, statusEmoji: '🎉', statusEmojiUrl: url });
+      expect(image()).toBeNull();
+      expect(row()!.textContent).toBe('🎉Out sick');
+      show({ ...person, statusEmojiUrl: '/party.gif', statusEmojiStillUrl: url });
+      expect(image()).not.toBeNull();
+      expect(el.querySelector('source')).toBeNull();
+      show({ type: 'user', username: 'mara', statusEmojiUrl: url });
+      expect(row()).toBeNull();
+    });
+  });
+
   it('has no "Last seen" for somebody who shows as offline', () => {
     const person: IdentityCard = { type: 'user', username: 'mara', presence: { online: false }, statusText: 'Out sick', lastSeen: '2025-12-14T15:30:00Z' };
     show({ ...person, hideLastSeen: true });

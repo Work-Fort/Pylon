@@ -87,6 +87,10 @@
   .wf-mention:has(> button:focus-visible) { outline-color: Highlight; }
 }
 
+/* Voidable keeps the open card clear of the mention only. This keeps it clear of the edge of the screen too, on the
+   side away from the mention: the margin changes sides when the card does. */
+.wf-mention-card > void-hover-card-content[data-void-position="anchor"] { margin-inline-end: var(--void-overlay-gap); }
+
 /* ── The card ── */
 
 /* As wide as its text, up to a limit. It can open from inside any text, so it takes none of that text's style. */
@@ -182,7 +186,20 @@
 }
 
 /* In colour, also an emoji that is a plain sign by default. */
-.wf-profile-emoji { font-variant-emoji: emoji; }
+.wf-profile-emoji {
+  flex: none;
+  max-inline-size: 100%;
+  font-variant-emoji: emoji;
+}
+
+/* As large as an emoji of the font, and as high on the line. */
+.wf-profile-emoji img {
+  display: inline-block;
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  object-fit: contain;
+  vertical-align: -0.2em;
+}
 
 .wf-profile-runtime {
   display: grid;
