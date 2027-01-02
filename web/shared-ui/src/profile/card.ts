@@ -6,7 +6,7 @@
 import { addStyles } from '../lib/styles';
 import { formatFullTimestamp, formatLocalizedTimestamp, subscribeTimeSettings } from '../time/index';
 import { at, h } from './dom';
-import { formatPresence, type IdentityType, type PresenceInput } from './presence';
+import { formatPresence, type IdentityType, type PresenceDisplay, type PresenceInput } from './presence';
 import css from './profile.css?inline';
 
 /** What an agent runs on. Empty values are left out. */
@@ -38,8 +38,20 @@ export interface IdentityCard {
   presence?: Omit<PresenceInput, 'type'> | null;
   /** Shown beside the state, and only with one. */
   workItem?: string | null;
+  /** The status they set themselves, such as 🤒 and "Out sick". Either can be there without the other. Leave out one that is over. */
+  statusEmoji?: string | null;
+  statusText?: string | null;
+  /**
+   * The picture of an emoji of their own, over HTTP(S) or as a path. Wins over `statusEmoji`, which takes its place when
+   * it doesn't load.
+   */
+  statusEmojiUrl?: string | null;
+  /** The same picture without motion, for somebody who asked for less of it. Only used with `statusEmojiUrl`. */
+  statusEmojiStillUrl?: string | null;
   /** RFC 3339. */
   lastSeen?: string | null;
+  /** They chose "Show me as offline": then there is no "Last seen", also when `lastSeen` is set. */
+  hideLastSeen?: boolean;
   /** For agents: what the message says it was written with. */
   recorded?: AgentRuntime | null;
   /** For agents: what it runs on now. */
@@ -85,22 +97,59 @@ function identityHead(card: IdentityCard): HTMLElement {
   const username = bare(card.username);
   const shown = text(card.displayName) || username;
   const badge = BADGES[card.type];
+  const presence = formatPresence(card.presence && { ...card.presence, type: card.type });
+  const held = text(card.heldHandle);
   return h('div', { class: 'wf-profile-head' },
-    // The name is beside it, so it has none of its own.
+    // The name and the state are beside it, so it has none of its own. `lg` is 56px.
     h('void-avatar', {
-      size: 'sm', color: 'auto', 'color-key': avatarColorKey(username), src: text(card.avatarUrl), alt: '', initials: initials(shown), 'aria-hidden': 'true',
+      size: 'lg', color: 'auto', 'color-key': avatarColorKey(username), src: text(card.avatarUrl), alt: '', initials: initials(shown),
+      status: presence?.tone, 'aria-hidden': 'true',
     }),
-    name(shown),
-    badge && h('void-badge', { size: 'sm', variant: 'outline', color: badge.color }, badge.label));
+    h('div', { class: 'wf-profile-who' },
+      h('div', { class: 'wf-profile-title' },
+        name(shown),
+        badge && h('void-badge', { size: 'sm', variant: 'outline', color: badge.color }, badge.label)),
+      presence && presenceLine(presence, text(card.workItem)),
+      held && line(`Holds ${at(held)}`)));
 }
 
-function presenceLine(card: IdentityCard): HTMLElement | null {
-  const shown = formatPresence(card.presence && { ...card.presence, type: card.type });
-  const workItem = text(card.workItem);
-  return shown && h('div', { class: 'wf-profile-status' },
-    h('void-status-dot', { status: shown.tone, 'aria-hidden': 'true' }),
-    h('span', {}, shown.label),
-    workItem && h('code', {}, workItem));
+const presenceLine = (presence: PresenceDisplay, workItem: string) => h('div', { class: 'wf-profile-presence' },
+  h('void-status-dot', { status: presence.tone, 'aria-hidden': 'true' }),
+  h('span', {}, presence.label),
+  workItem && h('code', {}, workItem));
+
+/** The address of a picture, or nothing when it isn't HTTP(S) or relative. The base only stands in for the page's own. */
+function pictureUrl(value: unknown): string {
+  const url = text(value);
+  try {
+    return url && /^https?:$/.test(new URL(url, 'https://page.invalid').protocol) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The status they set themselves. */
+function statusLine(card: IdentityCard): HTMLElement | null {
+  const emoji = text(card.statusEmoji);
+  const phrase = text(card.statusText);
+  const url = pictureUrl(card.statusEmojiUrl);
+  if (!emoji && !phrase && !url) return null;
+  const mark = (emoji || url) && h('span', { class: 'wf-profile-emoji' }, !url && emoji);
+  const row = h('div', { class: 'wf-profile-status' }, mark, phrase && h('span', {}, phrase));
+  if (mark && url) {
+    const image = h('img', { src: url, alt: '', 'aria-hidden': 'true' });
+    // Such as an emoji that was removed: never a broken picture.
+    image.addEventListener('error', () => {
+      if (emoji) mark.replaceChildren(emoji);
+      else (phrase ? mark : row).remove();
+    });
+    const still = pictureUrl(card.statusEmojiStillUrl);
+    // A space would end the address in a `srcset`.
+    mark.append(still
+      ? h('picture', {}, h('source', { media: '(prefers-reduced-motion: reduce)', srcset: still.replace(/\s/g, '%20') }), image)
+      : image);
+  }
+  return row;
 }
 
 /** "Last seen", and what keeps it right when the host's time settings change. */
@@ -175,9 +224,8 @@ export function createCard(card: ProfileCardProps): { el: HTMLElement; dispose: 
       el.append(head(bare(card.name)), line('No details available'));
       break;
     default: {
-      const held = text(card.heldHandle);
-      const seen = lastSeenLine(text(card.lastSeen));
-      const lines = [identityHead(card), held && line(`Holds ${at(held)}`), presenceLine(card), seen?.el, runtimeSection(card)];
+      const seen = card.hideLastSeen ? null : lastSeenLine(text(card.lastSeen));
+      const lines = [identityHead(card), statusLine(card), seen?.el, runtimeSection(card)];
       el.append(...lines.filter((l): l is HTMLElement => Boolean(l)));
       if (seen) return { el, dispose: subscribeTimeSettings(seen.update) };
     }

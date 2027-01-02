@@ -87,6 +87,10 @@
   .wf-mention:has(> button:focus-visible) { outline-color: Highlight; }
 }
 
+/* Voidable keeps the open card clear of the mention only. This keeps it clear of the edge of the screen too, on the
+   side away from the mention: the margin changes sides when the card does. */
+.wf-mention-card > void-hover-card-content[data-void-position="anchor"] { margin-inline-end: var(--void-overlay-gap); }
+
 /* ── The card ── */
 
 /* As wide as its text, up to a limit. It can open from inside any text, so it takes none of that text's style. */
@@ -113,13 +117,28 @@
 .wf-profile-head {
   display: flex;
   align-items: center;
+  gap: var(--void-space-3);
+}
+
+.wf-profile-head > void-avatar { flex: none; }
+
+/* What is beside the avatar. */
+.wf-profile-who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--void-space-1);
+  min-inline-size: 0;
+}
+
+.wf-profile-title {
+  display: flex;
+  align-items: center;
   gap: var(--void-space-2);
 }
 
-.wf-profile-head > * { flex: none; }
+.wf-profile-title > void-badge { flex: none; }
 
-.wf-profile-head > .wf-profile-name {
-  flex: 0 1 auto;
+.wf-profile-name {
   min-inline-size: 0;
   font-family: var(--void-type-heading-family);
   font-size: var(--void-type-body-size);
@@ -130,21 +149,26 @@
 
 .wf-profile-text { color: var(--void-color-text-secondary); }
 
-.wf-profile-status {
+/* A work item that doesn't fit beside the state goes below it. */
+.wf-profile-presence {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--void-space-2);
+  column-gap: var(--void-space-2);
 }
 
 /* In the middle of the first line. */
-.wf-profile-status > void-status-dot {
+.wf-profile-presence > void-status-dot {
   align-self: flex-start;
   margin-block-start: calc((1lh - 0.5rem) / 2);
 }
 
-.wf-profile-status > span { flex: none; }
+.wf-profile-presence > span {
+  flex: none;
+  max-inline-size: calc(100% - 0.5rem - var(--void-space-2)); /* beside the dot */
+}
 
-.wf-profile-status > code {
+.wf-profile-presence > code {
   min-inline-size: 0;
   padding: 0;
   border: 0;
@@ -152,6 +176,29 @@
   font-family: var(--void-font-mono);
   font-size: var(--void-type-caption-size);
   color: var(--void-color-text-secondary);
+}
+
+/* The status they set themselves. */
+.wf-profile-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--void-space-2);
+}
+
+/* In colour, also an emoji that is a plain sign by default. */
+.wf-profile-emoji {
+  flex: none;
+  max-inline-size: 100%;
+  font-variant-emoji: emoji;
+}
+
+/* As large as an emoji of the font, and as high on the line. */
+.wf-profile-emoji img {
+  display: inline-block;
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  object-fit: contain;
+  vertical-align: -0.2em;
 }
 
 .wf-profile-runtime {
