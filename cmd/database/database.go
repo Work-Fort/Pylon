@@ -46,6 +46,9 @@ func (d Database) String() string { return d.location }
 // GoString keeps the credentials out of %#v too.
 func (d Database) GoString() string { return d.location }
 
+// Postgres reports whether it is a PostgreSQL database.
+func (d Database) Postgres() bool { return d.url != "" }
+
 // Open opens the database, bringing its schema up to date. It creates a SQLite
 // file that doesn't exist, with its directory.
 func (d Database) Open(ctx context.Context) (domain.Store, error) {

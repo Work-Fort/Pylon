@@ -71,6 +71,14 @@ type CertificateRenewalStore interface {
 	DeleteCertificateRenewal(ctx context.Context) error
 }
 
+// JWKSStore keeps the last JWKS fetched from an OIDC issuer, as it was received.
+type JWKSStore interface {
+	// GetJWKS returns ErrNotFound when nothing is stored for key.
+	GetJWKS(ctx context.Context, key string) ([]byte, error)
+	// PutJWKS creates or replaces the JWKS for key.
+	PutJWKS(ctx context.Context, key string, jwks []byte) error
+}
+
 // PolicyStore persists policy grants and group memberships.
 type PolicyStore interface {
 	ListGrants(ctx context.Context) ([]Grant, error)
@@ -182,6 +190,7 @@ type Store interface {
 	ThemeStore
 	FortIconStore
 	CertificateRenewalStore
+	JWKSStore
 	UpdateNoticeStore
 	TelemetryStore
 	PolicyStore

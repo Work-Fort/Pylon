@@ -71,7 +71,7 @@ doesn't have it.
 | `oidc_jwks_url` | string? | `http(s)://` URL of the keys: `--oidc-jwks-url`, else the `jwks_uri` Pylon last fetched the issuer's keys from. With `--local-auth`, `<issuer>/.well-known/jwks.json`. |
 
 - `oidc_jwks_url` is omitted when the URL has a user name or password in it, and while Pylon hasn't reached the issuer
-  since it started and runs on the keys in `--jwks-cache-file`. Handle its absence.
+  since it started and runs on the keys it stored earlier. Handle its absence.
 - With `--local-auth` the issuer is a loopback address, so containers usually can't fetch keys from `oidc_jwks_url`; they need
   Pylon's address on the container network (`pylon skills show pylon-local`).
 - Both come from Pylon's own configuration and token validator, never from a service's health answer. Pylon makes no

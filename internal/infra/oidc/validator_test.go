@@ -461,6 +461,86 @@ func TestValidator_DirectJWKSURLHasNoFallback(t *testing.T) {
 	}
 }
 
+// memoryCache is a JWKSCache whose every use fails with err, if set.
+type memoryCache struct {
+	stored map[string][]byte
+	err    error
+}
+
+func (c *memoryCache) GetJWKS(_ context.Context, key string) ([]byte, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if jwks, ok := c.stored[key]; ok {
+		return jwks, nil
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (c *memoryCache) PutJWKS(_ context.Context, key string, jwks []byte) error {
+	if c.err == nil {
+		c.stored[key] = jwks
+	}
+	return c.err
+}
+
+func TestValidator_JWKSCache(t *testing.T) {
+	p, cache := newPassport(t), &memoryCache{stored: map[string][]byte{}}
+	// The URL has a password, which must not get into the cache.
+	jwksURL := strings.Replace(p.url, "://", "://u:s3cr3t@", 1) + "/v1/jwks"
+	cfg := oidc.Config{IssuerURL: p.url, JWKSURL: jwksURL, Audiences: []string{fortAudience}, JWKSCache: cache}
+	start := func(cfg oidc.Config) error {
+		t.Helper()
+		v, err := oidc.New(t.Context(), cfg)
+		if err != nil {
+			return err
+		}
+		_, err = v.Validate(t.Context(), p.sign(t, jwa.EdDSA(), "u1", p.url, time.Now().Add(time.Hour), fortAudience))
+		return err
+	}
+
+	// A cache that fails does no harm while the issuer answers.
+	cache.err = errors.New("database is down")
+	if err := start(cfg); err != nil {
+		t.Errorf("with a failing cache: %v", err)
+	}
+	p.broken.Store(true)
+	if err := start(cfg); err == nil || !strings.Contains(err.Error(), "database is down") {
+		t.Errorf("with neither issuer nor cache: %v", err)
+	}
+	cache.err = nil
+	if err := start(cfg); err == nil || !strings.Contains(err.Error(), "initial JWKS fetch failed") {
+		t.Errorf("with an empty cache: %v", err)
+	}
+
+	p.broken.Store(false)
+	if err := start(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.stored) != 1 {
+		t.Fatalf("%d entries in the cache, want 1", len(cache.stored))
+	}
+	for key := range cache.stored {
+		if strings.Contains(key, "s3cr3t") {
+			t.Errorf("the key %q has the password", key)
+		}
+	}
+
+	p.broken.Store(true)
+	if err := start(cfg); err != nil {
+		t.Errorf("from the cache: %v", err)
+	}
+	// A missing file, as before the first fetch, doesn't hide the other cache.
+	cfg.JWKSCacheFile = filepath.Join(t.TempDir(), "jwks.json")
+	if err := start(cfg); err != nil {
+		t.Errorf("from the cache, without the file: %v", err)
+	}
+	cfg.JWKSURL = p.url + "/v1/jwks?other=1"
+	if err := start(cfg); err == nil {
+		t.Error("used the keys of another JWKS URL")
+	}
+}
+
 func TestNew_RefusesBadConfig(t *testing.T) {
 	p := newPassport(t)
 	jwks := p.url + "/v1/jwks"

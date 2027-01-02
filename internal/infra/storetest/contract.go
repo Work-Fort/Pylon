@@ -34,6 +34,7 @@ func Run(t *testing.T, newDB New) {
 		{"FortIcon", testFortIcon},
 		{"FortIconGrants", testFortIconGrants},
 		{"CertificateRenewal", testCertificateRenewal},
+		{"JWKS", testJWKS},
 		{"ServiceCommandsPathRoundTrip", testServiceCommandsPathRoundTrip},
 		{"Ping", testPing},
 		{"SettingsBeforeSeed", testSettingsBeforeSeed},

@@ -141,6 +141,7 @@ func TestDatabaseFlags(t *testing.T) {
 	const secret = "s3cr3t"
 	const dsn = "postgres://workfort:" + secret + "@db:5432/pylon?sslmode=disable"
 	const both, local, invalid = "--database-url (PYLON_DATABASE_URL) cannot be combined with --db-path", "--local-auth cannot be combined with --database-url", "--database-url: not a valid"
+	const cacheFile = "--jwks-cache-file cannot be combined with --database-url"
 	oidc := []string{"--oidc-issuer=https://id.example.com", "--oidc-client-id=pylon"}
 	for _, tt := range []struct {
 		name string
@@ -163,6 +164,9 @@ func TestDatabaseFlags(t *testing.T) {
 		{"flag and environment", map[string]string{"PYLON_DB_PATH": "/data/pylon.db"}, append([]string{"--database-url=" + dsn}, oidc...), both},
 
 		{"--local-auth", nil, []string{"--local-auth", "--database-url=" + dsn}, local},
+		{"--jwks-cache-file", nil, append([]string{"--database-url=" + dsn, "--jwks-cache-file=/data/jwks.json"}, oidc...), cacheFile},
+		{"PYLON_JWKS_CACHE_FILE", map[string]string{"PYLON_DATABASE_URL": dsn, "PYLON_JWKS_CACHE_FILE": "/data/jwks.json"}, oidc, cacheFile},
+		{"--jwks-cache-file with SQLite", nil, append([]string{"--db-path=/data/pylon.db", "--jwks-cache-file=/data/jwks.json"}, oidc...), accepted},
 		{"--local-auth from the environment", map[string]string{"PYLON_LOCAL_AUTH": "true", "PYLON_DATABASE_URL": dsn}, nil, local},
 
 		{"another scheme", nil, append([]string{"--database-url=mysql://u:" + secret + "@db/pylon"}, oidc...), invalid},

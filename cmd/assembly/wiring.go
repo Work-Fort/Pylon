@@ -67,8 +67,9 @@ func (s signIn) serverConfig() pylonDaemon.ServerConfig {
 
 // externalSignIn relies on the identity provider given with --oidc-issuer.
 // Without a client ID Pylon only validates tokens: discovery then has no client
-// ID and no scopes, so that clients don't offer sign-in.
-func externalSignIn(ctx context.Context, opts Options) (signIn, error) {
+// ID and no scopes, so that clients don't offer sign-in. cache keeps the keys of
+// the provider for a start without it; optional.
+func externalSignIn(ctx context.Context, opts Options, cache oidc.JWKSCache) (signIn, error) {
 	audiences := startup.ParseCSV(opts.OIDCAudiences)
 	validator, err := oidc.New(ctx, oidc.Config{
 		IssuerURL:     opts.OIDCIssuer,
@@ -76,6 +77,7 @@ func externalSignIn(ctx context.Context, opts Options) (signIn, error) {
 		ClientID:      opts.OIDCClientID,
 		Audiences:     audiences,
 		CACertPath:    opts.OIDCCACert,
+		JWKSCache:     cache,
 		JWKSCacheFile: opts.JWKSCacheFile,
 	})
 	if err != nil {

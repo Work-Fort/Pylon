@@ -47,7 +47,7 @@ func TestExternalSignInDiscovery(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			auth, err := externalSignIn(t.Context(), tc.opts)
+			auth, err := externalSignIn(t.Context(), tc.opts, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

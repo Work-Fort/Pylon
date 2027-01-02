@@ -30,7 +30,7 @@ Precedence: command-line flag > `PYLON_*` environment variable > YAML config fil
 | `--oidc-scopes` | `openid,profile,email,groups` | Scopes advertised in discovery; not without `--oidc-client-id`. |
 | `--oidc-ca-cert` | | PEM CA bundle for OIDC discovery/JWKS. |
 | `--probe-ca-cert` | `--oidc-ca-cert` | PEM CA bundle for HTTPS service probes. |
-| `--jwks-cache-file` | | Persist fetched JWKS across issuer outages. |
+| `--jwks-cache-file` | | File to keep the fetched JWKS in, besides the database, which always keeps them so that Pylon can start while the issuer is down. Read before the database. Not with `--database-url`. |
 | `--poll-interval` | `10s` | Service polling interval (seed only). |
 | `--probe-timeout` | `5s` | Per-probe timeout (seed only). |
 | `--metrics-addr` | | Plain-HTTP address for `GET /metrics`, e.g. `127.0.0.1:9464`; empty disables. |
@@ -94,13 +94,18 @@ Pylon keeps its state in one database, SQLite or PostgreSQL:
   ```
 
   The database must exist, and the user must be allowed to create tables in it. Percent-encode special characters in the
-  password. Pylon logs only the host, port and database name.
+  password. Pylon logs only the host, port and database name. All state is then in PostgreSQL, so
+  `--jwks-cache-file` is refused. The daemon still creates its config and state directories, and writes its log there
+  unless `--log-stderr` is set.
 
 Pylon doesn't start if both `--database-url` and `--db-path` (or `--db`) are given, in whatever way, if the URL isn't
 valid, or if the database can't be reached: it never falls back to SQLite. At each start it applies the schema
 migrations that the database lacks. Instances that share a PostgreSQL database wait for each other then, and for each
 other's writes. Nothing copies a SQLite database to PostgreSQL. Single-host installs (`--local-auth`, `local-init`,
 `local-secret`) use SQLite only.
+
+Either database also keeps the last JWKS fetched from the OIDC issuer, so that Pylon can start while the issuer is down.
+Without stored keys for that issuer and `--oidc-jwks-url`, such a start fails.
 
 The first start on an empty database seeds it from the startup configuration: services, `poll-interval`,
 `probe-timeout`, `public-url`, and an `operator` grant for group `agent-operations`. **Later starts ignore those values**; change them

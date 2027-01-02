@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +37,12 @@ type Config struct {
 	JWKSURL string
 	// ClientID is accepted as an audience, like each of Audiences. At least
 	// one of them must be set.
-	ClientID        string
-	Audiences       []string
-	CACertPath      string
+	ClientID   string
+	Audiences  []string
+	CACertPath string
+	// JWKSCache and JWKSCacheFile each keep the fetched JWKS for a start without
+	// the issuer. Both are optional; the file is read first.
+	JWKSCache       JWKSCache
 	JWKSCacheFile   string
 	RefreshInterval time.Duration
 	HTTPTimeout     time.Duration
@@ -52,7 +53,8 @@ type Validator struct {
 	issuerURL        string
 	jwksURL          string // empty: ask the issuer
 	allowedAudiences map[string]struct{}
-	jwksCacheFile    string
+	caches           []JWKSCache
+	cacheKey         string
 	client           *http.Client
 
 	mu            sync.RWMutex
@@ -104,18 +106,25 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 		issuerURL:        cfg.IssuerURL,
 		jwksURL:          jwksURL,
 		allowedAudiences: audiences,
-		jwksCacheFile:    cfg.JWKSCacheFile,
+		cacheKey:         cacheKey(cfg.IssuerURL, jwksURL),
 		client:           httpClient,
+	}
+	if cfg.JWKSCacheFile != "" {
+		v.caches = append(v.caches, fileCache(cfg.JWKSCacheFile))
+	}
+	if cfg.JWKSCache != nil {
+		v.caches = append(v.caches, cfg.JWKSCache)
 	}
 
 	if err := v.refresh(ctx); err != nil {
-		if cfg.JWKSCacheFile == "" {
+		cacheErr := v.loadFromCaches(ctx)
+		if errors.Is(cacheErr, domain.ErrNotFound) {
 			return nil, fmt.Errorf("initial JWKS fetch failed: %w", err)
 		}
-		if cacheErr := v.loadFromCache(); cacheErr != nil {
-			return nil, fmt.Errorf("initial JWKS fetch failed (%v) and cache load failed: %w", err, cacheErr)
+		if cacheErr != nil {
+			return nil, fmt.Errorf("initial JWKS fetch failed (%w) and cache load failed: %w", err, cacheErr)
 		}
-		log.Warn("initial JWKS fetch failed; using cached JWKS", "err", err, "cache_file", cfg.JWKSCacheFile)
+		log.Warn("initial JWKS fetch failed; using cached JWKS", "err", err)
 	}
 
 	v.refreshes.Go(func() { v.refreshLoop(ctx, refreshInterval) })
@@ -128,8 +137,8 @@ func New(ctx context.Context, cfg Config) (*Validator, error) {
 func (v *Validator) Wait() { v.refreshes.Wait() }
 
 // JWKSURL returns the configured JWKS URL, else the one from which the issuer's
-// keys were last fetched. It is empty while Pylon only has keys from the cache
-// file. It makes no request. The URL may hold credentials.
+// keys were last fetched. It is empty while Pylon only has keys from a cache. It
+// makes no request. The URL may hold credentials.
 func (v *Validator) JWKSURL() string {
 	if v.jwksURL != "" {
 		return v.jwksURL
@@ -334,12 +343,7 @@ func (v *Validator) refresh(ctx context.Context) error {
 	}
 	v.mu.Unlock()
 
-	if v.jwksCacheFile != "" {
-		if err := writeFileAtomic(v.jwksCacheFile, jwksBytes); err != nil {
-			log.Warn("failed to persist JWKS cache file", "path", v.jwksCacheFile, "err", err)
-		}
-	}
-
+	v.saveToCaches(ctx, jwksBytes)
 	return nil
 }
 
@@ -388,21 +392,6 @@ func (v *Validator) fetchBytes(ctx context.Context, url string) ([]byte, error) 
 	return body, nil
 }
 
-func (v *Validator) loadFromCache() error {
-	raw, err := os.ReadFile(v.jwksCacheFile)
-	if err != nil {
-		return err
-	}
-	set, err := parseJWKS(raw)
-	if err != nil {
-		return fmt.Errorf("parse cached JWKS: %w", err)
-	}
-	v.mu.Lock()
-	v.keySet = set
-	v.mu.Unlock()
-	return nil
-}
-
 // parseJWKS skips keys of kinds unknown here, as RFC 7517, section 5 advises, so
 // that one of them doesn't make the issuer's other keys unusable. It fails if no
 // key is left.
@@ -416,39 +405,4 @@ func parseJWKS(raw []byte) (jwk.Set, error) {
 		return nil, err
 	}
 	return known, nil
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".jwks-cache-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			os.Remove(tmpName)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }

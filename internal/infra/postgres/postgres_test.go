@@ -99,7 +99,7 @@ func TestMigrationAllowsFortIconGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DROP TABLE fort_icon, fort_icon_images;
+	if _, err := db.Exec(`DROP TABLE fort_icon, fort_icon_images, oidc_jwks_cache;
 		ALTER TABLE policy_grants DROP CONSTRAINT policy_grants_role_check,
 			ADD CONSTRAINT policy_grants_role_check CHECK (role IN ('super_admin', 'operator'));
 		DELETE FROM schema_migrations WHERE version >= 6`); err != nil {
