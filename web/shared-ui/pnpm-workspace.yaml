@@ -1,4 +1,4 @@
 minimumReleaseAgeExclude:
   - '@workfort/proto@0.203.0'
-  - '@voidable/theme@0.95.0'
-  - '@voidable/ui@0.95.0'
+  - '@voidable/theme@0.97.1'
+  - '@voidable/ui@0.97.1'
