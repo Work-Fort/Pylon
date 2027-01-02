@@ -12,7 +12,11 @@ export default defineConfig({
     outDir: 'dist/lib',
     emptyOutDir: true,
     minify: false,
-    lib: { entry: 'src/library/access.ts', formats: ['es'], fileName: () => 'access.js' },
-    rolldownOptions: { external: /^[^./\0]/ },
+    lib: {
+      entry: { access: 'src/library/access.ts', profile: 'src/library/profile.ts', time: 'src/time/index.ts' },
+      formats: ['es'],
+      fileName: (_, name) => `${name}.js`,
+    },
+    rolldownOptions: { external: /^[^./\0]/, output: { chunkFileNames: '[name].js' } },
   },
 });
