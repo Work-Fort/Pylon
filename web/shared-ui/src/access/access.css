@@ -20,8 +20,10 @@
 :is(.access, .access-dialog) .stack > * { min-inline-size: 0; }
 /* The stack's own gap is enough. */
 :is(.access, .access-dialog) .stack > :is(h2, h3) { margin-block-end: 0; }
-/* At least 24px, the smallest target that is easy to touch. */
-:is(.access, .access-dialog) void-segmented-control-item { min-block-size: 24px; }
+/* At least 24px, the smallest target that is easy to touch. With the touch interface, Voidable's own height: the control's, without its padding and border. */
+:is(.access, .access-dialog) void-segmented-control-item {
+  min-block-size: max(24px, var(--void-control-least, 0px) - 4px - 2 * var(--void-control-border-width, 1px));
+}
 /* What someone may use, and where, is never cut off: both lines wrap. */
 :is(.access, .access-dialog) void-identity > void-row-text > * { white-space: normal; overflow-wrap: anywhere; }
 :is(.access, .access-dialog) .between { display: flex; align-items: center; justify-content: space-between; gap: var(--void-space-3); }
@@ -52,9 +54,9 @@
 :is(.access, .access-dialog) void-list-item > void-row-text { flex: 1; }
 :is(.access, .access-dialog) void-list-item > void-badge { flex: none; }
 
-/* Badges: facts to scan. A long name or pattern wraps instead of being cut off. */
+/* Badges: facts to scan. A long name or pattern wraps instead of being cut off, so its lines keep the space above and below that Voidable trims. */
 :is(.access, .access-dialog) .chips { display: inline-flex; flex-wrap: wrap; gap: var(--void-space-1); min-inline-size: 0; }
-:is(.access, .access-dialog) .chip { max-inline-size: 100%; padding-block: 2px; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-align: start; font-weight: 400; }
+:is(.access, .access-dialog) .chip { max-inline-size: 100%; padding-block: 2px; text-box: normal; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; text-align: start; font-weight: 400; }
 :is(.access, .access-dialog) :is(.chip, .count) { --void-badge-border: var(--void-color-border); background: var(--void-color-bg-hover); color: var(--void-color-text); }
 :is(.access, .access-dialog) .figure { font-weight: 600; }
 :is(.access, .access-dialog) .reach { flex: 1; display: flex; flex-direction: column; gap: var(--void-space-2); min-inline-size: 0; }
