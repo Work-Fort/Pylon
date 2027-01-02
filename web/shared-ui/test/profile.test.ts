@@ -88,7 +88,7 @@ describe('the card', () => {
       live: { model: 'm-2', account: 'team-b' },
     });
     expect(lines()).toEqual([
-      '@archive-devAgent', 'Holds @archive', 'Workingwi_12', `Last seen ${formatLocalizedTimestamp(lastSeen)}`,
+      'archive-devagent', 'Holds @archive', 'Workingwi_12', `Last seen ${formatLocalizedTimestamp(lastSeen)}`,
       expect.stringMatching(/^When this message was sent.*Currently: m-2$/),
     ]);
     expect(dot()).toBe('online');
@@ -125,7 +125,7 @@ describe('the card', () => {
 
   it('has no state line when presence isn’t known, and no "Last seen" without a time', () => {
     show({ type: 'agent', username: 'archive-dev', presence: null, workItem: 'wi_12', lastSeen: 'soon' });
-    expect(lines()).toEqual(['@archive-devAgent']);
+    expect(lines()).toEqual(['archive-devagent']);
     expect(dot()).toBeUndefined();
   });
 
@@ -138,7 +138,7 @@ describe('the card', () => {
   it('shows a person with their picture, or initials on their colour when there is none or it doesn’t load', async () => {
     const person: IdentityCard = { type: 'user', username: 'mara', displayName: 'Mara Lind', presence: { online: true, state: 'idle' }, live: { model: 'm' } };
     show({ ...person, avatarUrl: '/mara.png' });
-    expect(lines()).toEqual(['Mara Lind', 'Away']);
+    expect(lines()).toEqual(['Mara Linduser', 'Away']);
     const avatar = () => el.querySelector<HTMLElement>('void-avatar')!;
     await vi.waitFor(() => expect(avatar().querySelector('img')!.getAttribute('src')).toBe('/mara.png'));
     avatar().querySelector('img')!.dispatchEvent(new Event('error'));
@@ -146,40 +146,44 @@ describe('the card', () => {
     expect(avatar().getAttribute('data-void-color')).toMatch(/^[1-8]$/);
     show({ type: 'user', username: '@mara' });
     await vi.waitFor(() => expect(avatar().textContent).toBe('MA'));
-    expect(el.querySelector('.wf-profile-name')!.textContent).toBe('@mara');
+    expect(el.querySelector('.wf-profile-name')!.textContent).toBe('mara');
   });
 
   it('gives somebody the same colour with and without their name beside the avatar', async () => {
-    expect(avatarColorKey(' Mara Lind ', 'mara')).toBe('Mara Lind');
-    for (const none of ['', ' ', null, undefined]) expect(avatarColorKey(none, '@mara')).toBe('mara');
+    for (const username of ['mara', '@mara', ' mara ']) expect(avatarColorKey(username)).toBe('mara');
+    const colors = new Set<string | null>();
     for (const displayName of ['Mara Lind', null]) {
       show({ type: 'user', username: 'mara', displayName });
       const beside = el.querySelector('void-avatar')!;
       expect(beside.getAttribute('color')).toBe('auto');
-      expect(beside.getAttribute('color-key')).toBe(displayName ?? 'mara');
+      expect(beside.getAttribute('color-key')).toBe('mara');
       expect(beside.getAttribute('alt')).toBe('');
       expect(beside.getAttribute('aria-hidden')).toBe('true');
       const alone = document.createElement('void-avatar');
       // Another name for screen readers must not matter.
-      for (const [name, value] of Object.entries({ color: 'auto', 'color-key': avatarColorKey(displayName, 'mara'), alt: 'Mara, on call', initials: 'X' })) alone.setAttribute(name, value);
+      for (const [name, value] of Object.entries({ color: 'auto', 'color-key': avatarColorKey('mara'), alt: 'Mara, on call', initials: 'X' })) alone.setAttribute(name, value);
       document.body.append(alone);
       await vi.waitFor(() => expect(alone.getAttribute('data-void-color')).toMatch(/^[1-8]$/));
       expect(beside.getAttribute('data-void-color')).toBe(alone.getAttribute('data-void-color'));
+      colors.add(alone.getAttribute('data-void-color'));
     }
+    // Nor does a new display name.
+    expect(colors.size).toBe(1);
   });
 
-  it('marks a service', () => {
-    show({ type: 'service', username: 'tide-bot', presence: { online: true, state: 'idle' } });
-    expect(el.querySelector('void-badge')!.textContent).toBe('Service');
-    expect(el.querySelector('.wf-profile-status')!.textContent).toBe('Online');
+  it.each([['agent', 'agent', 'info'], ['service', 'bot', 'warning'], ['user', 'user', null]] as const)('marks a(n) %s as %j', (type, label, color) => {
+    show({ type, username: 'tide' });
+    const badge = el.querySelector('.wf-profile-name + void-badge')!;
+    expect(badge.textContent).toBe(label);
+    expect(badge.getAttribute('color')).toBe(color);
   });
 
   it.each<[ProfileCardProps, string[]]>([
-    [{ kind: 'unheld', handle: 'archive' }, ['@archive', 'Nobody holds this role right now']],
-    [{ kind: 'group', handle: 'night-crew', memberCount: 6 }, ['@night-crew', '6 members']],
+    [{ kind: 'unheld', handle: '@archive' }, ['archive', 'Nobody holds this role right now']],
+    [{ kind: 'group', handle: 'night-crew', memberCount: 6 }, ['night-crew', '6 members']],
     [{ kind: 'group', handle: 'night-crew', label: 'Night crew', memberCount: 1 }, ['Night crew', '1 member']],
-    [{ kind: 'group', handle: 'night-crew', memberCount: 0 }, ['@night-crew', '0 members']],
-    [{ kind: 'unknown', name: '@nobody' }, ['@nobody', 'No details available']],
+    [{ kind: 'group', handle: 'night-crew', memberCount: 0 }, ['night-crew', '0 members']],
+    [{ kind: 'unknown', name: '@nobody' }, ['nobody', 'No details available']],
   ])('has two lines and no state for %j', (props, want) => {
     show(props);
     expect(lines()).toEqual(want);
@@ -238,7 +242,7 @@ describe('the mention', () => {
     ]) {
       button().click();
       await opened();
-      expect(lines()).toEqual(['@archive-devAgent', 'Holds @archive', 'Working']);
+      expect(lines()).toEqual(['archive-devagent', 'Holds @archive', 'Working']);
       el.querySelector('.wf-profile')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
       expect(hover().open).toBe(true);
       close();
@@ -263,7 +267,7 @@ describe('the mention', () => {
     await opened();
     mountMention(el, { name: 'archive', profile: { ...agent, presence: { online: false } } });
     expect(hover().open).toBe(true);
-    expect(lines()).toEqual(['@archive-devAgent', 'Offline']);
+    expect(lines()).toEqual(['archive-devagent', 'Offline']);
   });
 
   it('leaves nothing behind', async () => {

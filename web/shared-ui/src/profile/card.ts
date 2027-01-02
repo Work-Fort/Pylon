@@ -65,28 +65,32 @@ function initials(name: string): string {
 const name = (value: string) => h('span', { class: 'wf-profile-name' }, value);
 const line = (...children: Parameters<typeof h>[2][]) => h('div', { class: 'wf-profile-text' }, ...children);
 
-const BADGES: Partial<Record<IdentityType, { label: string; color: string }>> = {
-  agent: { label: 'Agent', color: 'info' },
-  service: { label: 'Service', color: 'warning' },
+/** In Chat's words and colours. */
+const BADGES: Partial<Record<IdentityType, { label: string; color?: string }>> = {
+  agent: { label: 'agent', color: 'info' },
+  service: { label: 'bot', color: 'warning' },
+  user: { label: 'user' },
 };
 
+/** A username, role or group without the `@` it may come with. */
+const bare = (value: unknown): string => text(value).replace(/^@/, '');
+
 /**
- * What picks the colour of somebody's initials: the `color-key` of every `<void-avatar color="auto">`. From `alt`
- * alone, which is empty beside a name, one person would get two colours.
+ * What picks the colour of somebody's initials: the `color-key` of every `<void-avatar color="auto">`. It is the
+ * username, so that a new display name doesn't change the colour. `alt` can't pick it: it is empty beside a name.
  */
-export const avatarColorKey = (displayName: string | null | undefined, username: string): string =>
-  text(displayName) || text(username).replace(/^@/, '');
+export const avatarColorKey = (username: string): string => bare(username);
 
 function identityHead(card: IdentityCard): HTMLElement {
-  const username = text(card.username).replace(/^@/, '');
-  const displayName = text(card.displayName);
+  const username = bare(card.username);
+  const shown = text(card.displayName) || username;
   const badge = BADGES[card.type];
   return h('div', { class: 'wf-profile-head' },
     // The name is beside it, so it has none of its own.
     h('void-avatar', {
-      size: 'sm', color: 'auto', 'color-key': avatarColorKey(displayName, username), src: text(card.avatarUrl), alt: '', initials: initials(displayName || username), 'aria-hidden': 'true',
+      size: 'sm', color: 'auto', 'color-key': avatarColorKey(username), src: text(card.avatarUrl), alt: '', initials: initials(shown), 'aria-hidden': 'true',
     }),
-    name(displayName || at(username)),
+    name(shown),
     badge && h('void-badge', { size: 'sm', variant: 'outline', color: badge.color }, badge.label));
 }
 
@@ -162,13 +166,13 @@ export function createCard(card: ProfileCardProps): { el: HTMLElement; dispose: 
   const head = (value: string) => h('div', { class: 'wf-profile-head' }, name(value));
   switch (card.kind) {
     case 'unheld':
-      el.append(head(at(card.handle)), line('Nobody holds this role right now'));
+      el.append(head(bare(card.handle)), line('Nobody holds this role right now'));
       break;
     case 'group':
-      el.append(head(text(card.label) || at(card.handle)), line(`${card.memberCount} ${card.memberCount === 1 ? 'member' : 'members'}`));
+      el.append(head(text(card.label) || bare(card.handle)), line(`${card.memberCount} ${card.memberCount === 1 ? 'member' : 'members'}`));
       break;
     case 'unknown':
-      el.append(head(at(card.name)), line('No details available'));
+      el.append(head(bare(card.name)), line('No details available'));
       break;
     default: {
       const held = text(card.heldHandle);

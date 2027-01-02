@@ -89,14 +89,14 @@
 
 /* ── The card ── */
 
-/* Its width doesn't follow the text. It can open from inside any text, so it takes none of that text's style. */
+/* As wide as its text, up to a limit. It can open from inside any text, so it takes none of that text's style. */
 .wf-profile {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--void-space-2);
   box-sizing: border-box;
-  inline-size: 17rem;
-  max-inline-size: 100%;
+  inline-size: fit-content;
+  max-inline-size: 17rem;
   font-family: var(--void-font-sans);
   font-size: var(--void-type-caption-size);
   font-style: normal;
@@ -119,7 +119,7 @@
 .wf-profile-head > * { flex: none; }
 
 .wf-profile-head > .wf-profile-name {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-inline-size: 0;
   font-family: var(--void-type-heading-family);
   font-size: var(--void-type-body-size);

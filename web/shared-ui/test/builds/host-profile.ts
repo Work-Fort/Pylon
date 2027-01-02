@@ -8,7 +8,7 @@ import {
 const presence: PresenceInput = { type: 'agent', online: true, state: 'working', holdState: null };
 export const shown: PresenceDisplay | null = formatPresence(presence);
 export const hold: string = holdStateLabel('holding');
-export const colorKey: string = avatarColorKey(null, 'mara');
+export const colorKey: string = avatarColorKey('@mara');
 const cards: ProfileCardProps[] = [
   { type: 'agent', username: 'archive-dev', presence, recorded: { model: 'm-1' }, live: { model: 'm-2' } },
   { kind: 'unheld', handle: 'archive' },
