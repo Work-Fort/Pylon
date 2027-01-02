@@ -197,7 +197,8 @@ describe('keyboard and touch reachability', () => {
   it('a narrow screen can go to a person and back, and keeps the save buttons on one line', () => {
     const css = readFileSync('src/access/access.css', 'utf8');
     const narrow = css.slice(css.indexOf('@media (max-width: 48rem)'));
-    expect(css).toMatch(/void-segmented-control-item \{ min-block-size: 24px; \}/);
+    // 24px at least, and no less than Voidable's own height with the touch interface.
+    expect(css).toMatch(/void-segmented-control-item \{\s*min-block-size: max\(24px, var\(--void-control-least, 0px\)/);
     expect(narrow).toMatch(/\.people-back \{ display: block; \}/);
     expect(narrow).toMatch(/\.change-bar \{ flex-wrap: wrap;/);
     expect(narrow).toMatch(/\.change-bar void-actions \{ flex-wrap: nowrap;/);
